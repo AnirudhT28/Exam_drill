@@ -101,3 +101,14 @@ def question(**overrides):
     base = {"id": "1", "first_number": 1, "setup": "", "parts": [part()], "figures": []}
     base.update(overrides)
     return base
+
+
+def paper_with(ids):
+    """A Paper whose questions each have one part labelled "a"."""
+    return {"paper": "blank",
+            "questions": [question(id=i, parts=[part("a")]) for i in ids],
+            "error": None}
+
+
+def answer(id, label, answer_text):
+    return {"id": id, "label": label, "answer": answer_text, "steps": [], "legible": True}
