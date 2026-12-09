@@ -112,3 +112,13 @@ def paper_with(ids):
 
 def answer(id, label, answer_text):
     return {"id": id, "label": label, "answer": answer_text, "steps": [], "legible": True}
+
+
+def paper(name, ids):
+    """A Paper called `name` whose questions have the given ids."""
+    return dict(paper_with(ids), paper=name)
+
+
+def topic(name, question_ids):
+    return {"name": name, "question_ids": question_ids, "types": [],
+            "toolkit": [], "usual_mistakes": []}
