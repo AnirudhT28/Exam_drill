@@ -79,18 +79,25 @@ def candidate_regions(pdf_path):
 
 
 def annotate_page(png_path, boxes, out_path):
-    """Draw each box in red with its 0-based index in the corner."""
+    """Draw each box in red with its 0-based index; output keeps the input's pixel size."""
+    source = fitz.Pixmap(png_path)
+    pixel_w, pixel_h = source.width, source.height
     with fitz.open(png_path) as img:
         pdf = fitz.open("pdf", img.convert_to_pdf())
-    page = pdf[0]
-    w, h = page.rect.width, page.rect.height
-    red = (1, 0, 0)
-    for i, b in enumerate(boxes):
-        r = fitz.Rect(b[0] * w, b[1] * h, b[2] * w, b[3] * h)
-        page.draw_rect(r, color=red, width=2)
-        page.insert_text((r.x0 + 3, r.y0 + 14), str(i), fontsize=14, color=red)
-    page.get_pixmap(dpi=72).save(out_path)
-    pdf.close()
+    with pdf:
+        page = pdf[0]
+        w, h = page.rect.width, page.rect.height
+        scale = pixel_w / w  # output pixels per PDF point
+        unit = (pixel_w / 935.0) / scale  # points that are 1 px at 935 px wide
+        red = (1, 0, 0)
+        for i, b in enumerate(boxes):
+            r = fitz.Rect(b[0] * w, b[1] * h, b[2] * w, b[3] * h)
+            page.draw_rect(r, color=red, width=2 * unit)
+            page.insert_text((r.x0 + 3 * unit, r.y0 + 20 * unit), str(i), fontsize=20 * unit, color=red)
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+        if (pix.width, pix.height) != (round(pixel_w), round(pixel_h)):
+            pix = page.get_pixmap(matrix=fitz.Matrix(round(pixel_w) / w, round(pixel_h) / h))
+        pix.save(out_path)
 
 
 def crop(pdf_path, page, box, out_path, dpi=200):

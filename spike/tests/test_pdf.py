@@ -1,3 +1,5 @@
+import fitz
+
 from spike.ingest.pdf import annotate_page, candidate_regions, crop, render_pages
 from spike.tests.fixtures import (
     make_adjacent_pdf,
@@ -51,3 +53,12 @@ def test_annotate_page_writes_file(tmp_path):
 def test_page_sized_background_does_not_swallow_figures(tmp_path):
     regions = candidate_regions(make_background_pdf(tmp_path))
     assert len(regions) == 1 and len(regions[0]) == 2
+
+
+def test_annotate_page_keeps_resolution(tmp_path):
+    pdf = make_structured_pdf(tmp_path)
+    png = render_pages(pdf, str(tmp_path), dpi=110)[0]
+    out = str(tmp_path / "ann.png")
+    annotate_page(png, candidate_regions(pdf)[0], out)
+    before, after = fitz.Pixmap(png), fitz.Pixmap(out)
+    assert (after.width, after.height) == (before.width, before.height)
