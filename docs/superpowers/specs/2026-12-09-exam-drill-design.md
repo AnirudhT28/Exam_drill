@@ -70,15 +70,20 @@ The throwaway scripts in `spike/ingest/` ran on 4 PHYS 212 papers and 8 Math 241
 | Blocks found, of the hand reference | 38 of 38 | 52 of 52 (three papers: 2010, 2018, 2025) | Script against the hand reference |
 | Blocks matching the reference exactly | 37 of 38 | 29 of 52 | Script: same parts, same kind per part, same figure count |
 | Blocks wrong after a reviewer read each mismatch | 1 of 38 | 2 of 52 | Reviewer looked at the page for every mismatch |
-| Figure crops wrong | 10 of 42 (24%) | 45 of 81 (56%) | Reviewer viewed every crop against its page, strictly |
+| Figure crops wrong | 10 of 42 (24%) | 45 of 81 (56%) | Reviewer viewed every crop against its page, strictly. The denominator is crops produced, not reference figures (the Math reference counts 37 figures; grids were split one crop per option) |
+| Wrong, where the box came from a region found in the PDF | 10 of 40 | 36 of 72 | Script, joining the verdicts to the extraction |
+| Wrong, where the model drew the box itself | 0 of 2 | 9 of 9 | Same |
 | Sampled questions with faithful text | 20 of 20 | 20 of 20 | Reviewer compared 20 random questions with the page |
 | Sampled paired answers correct | no keys | 19 of 20 | Reviewer compared 20 random answers with the solution copy |
 | Questions not in exactly one topic | 0 | 0 | Script |
-| Time and cost | 354 s, $1.32 | 1174 s, $4.58 | Script, from token usage |
+| Whole pipeline, time and cost | 354 s, $1.32 | 1174 s, $4.58 | Script. Dollars from token usage; seconds are wall-clock for the course, including rendering, cropping, the map, pairing and the solving pass |
+| Extraction request alone, per paper | 33 to 43 s | 41 to 66 s | Gaps between cache file times |
 
 The hand reviews were done by a fresh reviewer agent per course, not by Ani. The controller checked three of the flagged PHYS crops by eye and agreed with the verdicts.
 
-**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built.
+**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
+
+The two extra-credit blocks of the 2010 Math paper are outside the hand reference, but their crops and any sample that drew them are included in the 81 crops and the 20 sampled questions.
 
 **What goes wrong with figures.**
 
@@ -87,6 +92,7 @@ The hand reviews were done by a fresh reviewer agent per course, not by Ani. The
 - A block of given values printed beside a figure is cut off (PHYS 18SP questions 11 to 13 and 14 to 15).
 - Two separate figures are returned as one box (PHYS 14SP questions 17 to 20), and five Math crops hold two pictured options.
 - Tables of values are returned as figures (three in Math).
+- Every box the model drew itself on a Math page was wrong (9 of 9); both it drew on PHYS pages were right. Model-drawn boxes cannot be relied on as the fallback.
 - No figure was missing, and none was attached to the wrong question.
 
 **Other findings.**
@@ -95,7 +101,8 @@ The hand reviews were done by a fresh reviewer agent per course, not by Ani. The
 - **Part kinds are a judgement.** Of the 23 strict mismatches in Math, 13 were counting conventions in the hand reference (a grid of six pictures returned as six figures; four yes/no boxes returned as four parts) and 8 were a debatable kind. The review screen must make kind and part edits quick.
 - **Grids of pictured options** come back as one figure per option. The design wants the whole grid as one figure with labelled slots.
 - **The topic map is coarser than a hand count but consistent.** PHYS came back as 6 topics where the hand count had 9; each merged topic's question count equals the sum of the hand-counted topics it covers.
-- **One request per paper works** at about 35 seconds and $0.33 per PHYS paper and $0.57 per Math paper including pairing and the solving pass.
+- **One request per paper works.** The whole pipeline averaged 88 seconds and $0.33 per PHYS paper, and 147 seconds and $0.57 per Math paper including pairing. The extraction request itself is under half of that time.
+- **The solving pass dropped choices past the tenth** on at least one Math part with 13 choices. Its stored answers should not be reused.
 - **Not measured:** the accuracy of the solving pass, the quality of the usual mistakes and toolkit lists, and the five unreferenced Math years.
 
 ## Approaches
