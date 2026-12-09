@@ -49,6 +49,13 @@ def _page_regions(page):
     rects += [fitz.Rect(d["rect"]) for d in page.get_drawings()]
     bounds = page.rect
     page_area = bounds.width * bounds.height
+    # Drop degenerate boxes and page-sized backgrounds before merging, so they
+    # cannot swallow the real figures.
+    rects = [
+        r for r in rects
+        if r.width > 0 and r.height > 0
+        and r.width * r.height <= MAX_PAGE_FRACTION * page_area
+    ]
     boxes = []
     for r in _merge(rects, MERGE_GAP):
         if r.width < MIN_SIZE or r.height < MIN_SIZE:

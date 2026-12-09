@@ -34,6 +34,17 @@ def make_structured_pdf(tmp_path):
     return _save(doc, tmp_path, "structured.pdf")
 
 
+def make_background_pdf(tmp_path):
+    """Like the structured page, with a full-page filled rectangle drawn first."""
+    doc = fitz.open()
+    page = doc.new_page(width=PAGE_W, height=PAGE_H)
+    page.draw_rect(page.rect, color=None, fill=(0.95, 0.95, 0.95))
+    page.insert_text((72, 80), "1. Consider the figure below.", fontsize=12)
+    page.draw_rect(fitz.Rect(72, 200, 172, 280), color=(0, 0, 0), width=1)
+    page.insert_image(fitz.Rect(300, 200, 420, 320), pixmap=_gray_pixmap(120, 120))
+    return _save(doc, tmp_path, "background.pdf")
+
+
 def make_two_page_pdf(tmp_path):
     """Two pages, each like the structured page."""
     doc = fitz.open()

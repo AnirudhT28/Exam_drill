@@ -1,6 +1,7 @@
 from spike.ingest.pdf import annotate_page, candidate_regions, crop, render_pages
 from spike.tests.fixtures import (
     make_adjacent_pdf,
+    make_background_pdf,
     make_scanned_pdf,
     make_structured_pdf,
     make_two_page_pdf,
@@ -45,3 +46,8 @@ def test_annotate_page_writes_file(tmp_path):
     out = tmp_path / "ann.png"
     annotate_page(png, candidate_regions(pdf)[0], str(out))
     assert out.stat().st_size > 0
+
+
+def test_page_sized_background_does_not_swallow_figures(tmp_path):
+    regions = candidate_regions(make_background_pdf(tmp_path))
+    assert len(regions) == 1 and len(regions[0]) == 2
