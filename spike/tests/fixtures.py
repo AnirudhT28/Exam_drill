@@ -1,4 +1,5 @@
 """Shared fixture PDF builders for the ingestion test suite."""
+import copy
 import os
 
 import fitz
@@ -68,3 +69,35 @@ def make_adjacent_pdf(tmp_path):
     page.draw_rect(fitz.Rect(100, 200, 160, 260), color=(0, 0, 0), width=1)
     page.draw_rect(fitz.Rect(168, 200, 228, 260), color=(0, 0, 0), width=1)
     return _save(doc, tmp_path, "adjacent.pdf")
+
+
+class FakeAsk:
+    """Stand-in for llm.ask: records the content, returns a copy of `returning`."""
+
+    def __init__(self, returning):
+        self.returning = returning
+        self.content = None
+
+    def __call__(self, content, schema, ledger, effort="medium"):
+        self.content = content
+        return copy.deepcopy(self.returning)
+
+
+def raising(exc):
+    def _ask(content, schema, ledger, effort="medium"):
+        raise exc
+
+    return _ask
+
+
+def part(label="1", **overrides):
+    base = {"label": label, "prompt": "p", "kind": "choice", "choices": ["a", "b"],
+            "points": None, "figures": []}
+    base.update(overrides)
+    return base
+
+
+def question(**overrides):
+    base = {"id": "1", "first_number": 1, "setup": "", "parts": [part()], "figures": []}
+    base.update(overrides)
+    return base
