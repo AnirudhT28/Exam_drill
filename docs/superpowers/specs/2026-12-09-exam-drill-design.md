@@ -1,0 +1,275 @@
+# Exam Drill: design
+
+Dec 9, 2026 · Anirudh Tiwari
+
+This design replaces the original product spec, which is kept for reference at `docs/original-product-spec.md`. Where the two differ, this document wins. Everything marked **(call)** was decided by the assistant and not yet confirmed by Ani.
+
+## Intent
+
+Exam Drill is a single-user study app that runs locally and opens in the browser. It drills one student on new questions written in a real exam's format, chosen to fit what the student currently gets wrong, with a chat beside the question that does not degrade over a long session.
+
+It replaces study packs that Ani generates with Claude from past papers. He likes the questions in those packs. The limits are that a pack is static, and that asking follow-up questions in the same chat fills the context and the answers get worse.
+
+It is a general tool. A course is data built from PDFs the student supplies. No course is special in the code. PHYS 212 (multiple choice, figure-heavy) and Math 241 (written answers) are the two test courses because they are unlike each other.
+
+It is also a project Ani can show, in his own repository.
+
+## Goals, non-goals, anti-goals
+
+**Goals**
+
+- A new course is set up by giving the app past-paper PDFs, and a formula sheet if there is one.
+- Every question is in the real exam's format, on a topic the past papers test, weighted by how often it appears.
+- The next question depends on the student's level per topic and their logged mistakes.
+- Questions about the current block are asked on the same screen, and what they reveal updates the student's record.
+- Quality is constant over a long session: no request carries the session history.
+- Progress is saved locally and survives closing the app.
+
+**Non-goals for version 1**
+
+- Other users, accounts, hosting, payment, a phone layout.
+- Grading handwritten working.
+- Teaching a course from zero.
+- Inventing new figures. Version 1 reuses figures from the papers (see Approaches).
+- Serving original past-paper questions verbatim as drill items.
+
+**Anti-goals**
+
+- Questions that do not look like the real exam, or test material the exam does not.
+- A wrong answer key.
+- A figure that does not match its question.
+- Flattering levels.
+- Course-specific code.
+- Setting up a course takes longer than writing the old study pack did.
+
+## What has been measured
+
+A throwaway script (`spike/stage0.py`) generated and verified 20 blocks on one PHYS 212 topic, using three style examples from a study pack and `claude-opus-5-5` at medium effort for both requests.
+
+| Measure | Result |
+| --- | --- |
+| Verifier agrees with the key | 20 of 20 blocks (66 parts) |
+| Hand-checked keys | 5 blocks (17 parts), all correct; the other 15 not hand-checked |
+| Verifier with the correct choice deleted | answered "none" 20 of 20 times |
+| Time to generate and verify | median 28 s, max 46 s; 5 of 20 over 30 s |
+| Cost per block | about $0.08 |
+
+Defects the verifier did not catch: repeated numbers across blocks (4 blocks shared one circuit), one block that repeated its choices inside the question text, and mixed number formats in 6 blocks.
+
+Four PHYS 212 Hour Exam 2 papers (99 questions) were then read by hand. Nearly every block has a figure, and for roughly a third of the questions the figure carries information the text does not. The exam reuses the same figure and setup across years with changed numbers. The PDFs are typed, have no answer keys, and their extracted text loses some symbols.
+
+Eight Math 241 finals with solutions (2010 to 2025, 105 pages) were then supplied; five pages across four papers were read. They are mostly scans with little or no text layer. The solutions are handwritten over the printed exam, including on the figures (circled choices, labels written in answer boxes, notes drawn on diagrams). The recent papers are short-answer, not long-form: circle the best answer, fill one box, fill in the limits of an integral, match integrals to pictured solids. The 2010 paper is long-form written work with points per part, so the format has drifted over the years.
+
+### Stage 0b: ingestion test (Dec 9, 2026)
+
+The throwaway scripts in `spike/ingest/` ran on 4 PHYS 212 papers and 8 Math 241 blank finals with their solution copies, using `claude-opus-5-5` at medium effort, one request per paper. No paper failed.
+
+| Measure | PHYS 212 | Math 241 | How it was measured |
+| --- | --- | --- | --- |
+| Papers, question blocks, parts | 4, 38, 99 | 8, 141, 316 | Counted by the script |
+| Blocks found, of the hand reference | 38 of 38 | 52 of 52 (three papers: 2010, 2018, 2025) | Script against the hand reference |
+| Blocks matching the reference exactly | 37 of 38 | 29 of 52 | Script: same parts, same kind per part, same figure count |
+| Blocks wrong after a reviewer read each mismatch | 1 of 38 | 2 of 52 | Reviewer looked at the page for every mismatch |
+| Figure crops wrong | 10 of 42 (24%) | 45 of 81 (56%) | Reviewer viewed every crop against its page, strictly. The denominator is crops produced, not reference figures (the Math reference counts 37 figures; grids were split one crop per option) |
+| Wrong, where the box came from a region found in the PDF | 10 of 40 | 36 of 72 | Script, joining the verdicts to the extraction |
+| Wrong, where the model drew the box itself | 0 of 2 | 9 of 9 | Same |
+| Sampled questions with faithful text | 20 of 20 | 20 of 20 | Reviewer compared 20 random questions with the page |
+| Sampled paired answers correct | no keys | 19 of 20 | Reviewer compared 20 random answers with the solution copy |
+| Questions not in exactly one topic | 0 | 0 | Script |
+| Whole pipeline, time and cost | 354 s, $1.32 | 1174 s, $4.58 | Script. Dollars from token usage; seconds are wall-clock for the course, including rendering, cropping, the map, pairing and the solving pass |
+| Extraction request alone, per paper | 33 to 43 s | 41 to 66 s | Gaps between cache file times |
+
+The hand reviews were done by a fresh reviewer agent per course, not by Ani. The controller checked three of the flagged PHYS crops by eye and agreed with the verdicts.
+
+**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
+
+The two extra-credit blocks of the 2010 Math paper are outside the hand reference, but their crops and any sample that drew them are included in the 81 crops and the 20 sampled questions.
+
+**What goes wrong with figures.**
+
+- Edges are a few pixels off. Most wrong PHYS crops hold the whole figure plus a sliver of the next line of text.
+- Regions found from the PDF's drawings leave out the text that belongs to a figure. Most wrong Math crops are plots with their axis, tick or point labels clipped.
+- A block of given values printed beside a figure is cut off (PHYS 18SP questions 11 to 13 and 14 to 15).
+- Two separate figures are returned as one box (PHYS 14SP questions 17 to 20), and five Math crops hold two pictured options.
+- Tables of values are returned as figures (three in Math).
+- Every box the model drew itself on a Math page was wrong (9 of 9); both it drew on PHYS pages were right. Model-drawn boxes cannot be relied on as the fallback.
+- No figure was missing, and none was attached to the wrong question.
+
+**Other findings.**
+
+- **Pairing by question number is wrong.** The 2010 solution copy numbers four questions differently from the blank copy. Seven stored answers are attached to the wrong question, four answers that exist were not found, and a spot sample of 20 caught only one of these. Pairing must match on question content, with the number as a hint. The 2018 and 2025 samples all matched; the other five years were not checked.
+- **Part kinds are a judgement.** Of the 23 strict mismatches in Math, 13 were counting conventions in the hand reference (a grid of six pictures returned as six figures; four yes/no boxes returned as four parts) and 8 were a debatable kind. The review screen must make kind and part edits quick.
+- **Grids of pictured options** come back as one figure per option. The design wants the whole grid as one figure with labelled slots.
+- **The topic map is coarser than a hand count but consistent.** PHYS came back as 6 topics where the hand count had 9; each merged topic's question count equals the sum of the hand-counted topics it covers.
+- **One request per paper works.** The whole pipeline averaged 88 seconds and $0.33 per PHYS paper, and 147 seconds and $0.57 per Math paper including pairing. The extraction request itself is under half of that time.
+- **The solving pass dropped choices past the tenth** on at least one Math part with 13 choices. Its stored answers should not be reused.
+- **Not measured:** the accuracy of the solving pass, the quality of the usual mistakes and toolkit lists, and the five unreferenced Math years.
+
+## Approaches
+
+### How figures are produced
+
+| Approach | Trade-off |
+| --- | --- |
+| **1. Reuse the paper's own figures (picked by Ani)** | Ingestion crops each figure and stores it with its question type. A new question keeps the figure and changes numbers and parts. No per-course code, and it matches how the real exam varies. It cannot invent a layout, and numbers printed on a figure are fixed. |
+| 2. A small set of general drawing kinds | The model sends data for a function plot, contour map, circuit or labelled geometry, and fixed components draw it. Allows new layouts. Each kind is real work; circuits are the hardest. Deferred: add a kind only when a course shows the need. |
+| 3. Model-drawn figures | Most flexible. Breaks the rule that the model writes data and never pages, and a wrong figure is as damaging as a wrong key. Rejected. |
+
+The original spec's approach, one drawing component per question type, was dropped because it needs new code for every course.
+
+### What is built first
+
+| Approach | Trade-off |
+| --- | --- |
+| **Ingestion first (call)** | The hardest general problem is turning arbitrary PDFs into a usable exam map with figure crops. Building it first tests generality early. First drill arrives later. |
+| Hand-written map for one course first (original spec) | First drill arrives sooner, but the structure is shaped by one course and ingestion risk is found last. |
+
+### Where it runs
+
+The local web app was picked in the original spec over a Claude-hosted page, a chat skill and a terminal tool, because Ani owns the code and data and it is a showable project. Unchanged.
+
+## Design
+
+### Records
+
+All records live in one SQLite file. Paper PDFs, page images and figure crops live in a data folder beside it. Both are git-ignored.
+
+| Record | Holds | Written by |
+| --- | --- | --- |
+| Course | Name, exam facts (format, length, time limit, allowed aids) | Ingestion; student reviews |
+| Paper | Source PDF, rendered page images | Ingestion |
+| Source question | One real block from a paper: setup, parts, choices, topic, question type, figure references, official answer if supplied | Ingestion; student reviews |
+| Figure | A cropped image, its source page and box, the labels and values printed on it, a description in words | Ingestion; student can fix the crop |
+| Topic | Name, share of questions, typical points, toolkit rules (on the sheet or remembered), usual mistakes | Ingestion; student reviews |
+| Question type | A recurring shape within a topic, its source questions as style references, its figure if any, its part kinds | Ingestion; student reviews |
+| Question | One generated block (below). Never changed after creation | Generation |
+| Learner state | Level per topic, evidence, mistake log, side-lane notes, seen list | The app, after every answer |
+
+**Question.** Topic, question type, difficulty (easy, exam level, stretch), shared setup, optional figure reference, and one or more parts. Each part has a kind:
+
+- `choice`: choices, the correct one, and for each wrong choice the named mistake that produces it.
+- `value`: a typed number with unit and tolerance.
+- `expression`: a typed formula or short answer, graded by Claude for equivalence against the solution.
+- `self_marked`: the student compares their work with the shown solution and marks it themselves. Used for sketches and worked steps.
+
+A question with several blanks in one line, such as the limits and integrand of an integral, is stored as several `expression` parts that share a display template. A matching question is a `choice` part whose choices are the labelled slots of its figure.
+
+Each part also has solution steps and the single step that decides the answer. Maths is TeX between `$` signs.
+
+**Learner state.** Level per topic 0 to 5 (0 unseen, 1 recognises it, 2 follows a solution, 3 solves with a hint, 4 solves alone at exam level, 5 solves stretch variants). Evidence per topic: recent results with date, difficulty and hint use. Mistake log with counts. One-line notes from the side lane. Seen list of question types and the setups already served.
+
+### Ingestion
+
+1. The student creates a course and adds PDFs.
+2. The app renders every page to an image and finds candidate figure regions from the PDF's own structure (embedded images and drawing clusters).
+3. Claude reads each paper as page images plus extracted text, and returns the source questions: block boundaries, setup, parts, choices, and which figure regions belong to which block. Images are needed because text extraction loses symbols.
+4. A second pass over all source questions returns the draft exam map: topics with counts, question types grouping blocks that share a shape, toolkit rules, and usual mistakes inferred from the wrong choices.
+5. For each figure, Claude lists the labels and values printed on it and writes a description in words.
+6. The student reviews on one screen: topic table, question types with their source questions and figures side by side with the page. They can rename, merge and split topics and types, fix a crop by dragging its box, and exclude a type.
+7. Question types whose answer choices are themselves figures are kept only when the whole set of pictures can be reused as one figure with labelled slots (for example six solids, with the student saying which slot matches a new integral). Otherwise they are excluded by default.
+
+**Solution copies (call).** A paper may be a blank exam or a copy with solutions written on it. For a solution copy, ingestion separates the printed question from the handwriting, and stores the handwritten result as the official answer with its steps. A figure with handwriting on it is flagged as marked. A marked figure is not reused unless the student approves it in review, because the marks can give the answer away. If a blank copy of the same paper is also supplied, the two are paired: questions, text and figures come from the blank copy, and only the answers and steps come from the solution copy. Pairing is by question number, not by page, because the two copies can have different page counts. The student confirms the pairing when adding the files.
+
+**Paper weighting (call).** Each paper has a weight in the review screen, defaulting to 1, and can be excluded. Topic weights and style references use it, so the student can lean on recent papers when the format has changed.
+
+**Usual mistakes (call).** For multiple-choice papers, ingestion solves each source question once, stores that answer as unofficial, and names the mistake behind each wrong choice. For written papers, which have no wrong choices, Claude proposes the usual mistakes from the topic's rules and the student's own logged errors add to them over time. Both are shown for review. The cost of this solving pass is measured in stage 0b.
+
+**Formula sheet.** Optional. If supplied, its PDF is stored, toolkit rules are marked as on the sheet or remembered, and the Sheet button shows its pages. Without one, every rule is marked remembered and the button shows the toolkit list.
+
+If the student supplies official answer keys, they are stored on the source questions and used only for measurement (see How to tell it works).
+
+### The drill loop
+
+Each block is produced by fresh, self-contained requests.
+
+1. **Choose the topic.** Score each topic as exam weight × (4 − level) and take the highest. Every fourth block is a review of a topic at level 3 or above, chosen by how long ago it was tested.
+2. **Choose the type and difficulty.** A type not recently seen. Easy below level 2, exam level at 2 to 3, stretch at 4.
+3. **Generate.** The request carries the topic's toolkit and usual mistakes, the type's source questions as style references, the type's figure image with its printed labels and values, the student's logged mistakes and notes on the topic, and the setups on the seen list to avoid. It returns one question record. Wrong choices each come from a named mistake, preferring the student's own.
+4. **Check in code.** Exactly one correct choice per choice part, distinct choices, no choice list inside the prompt text, TeX number format, and a figure reference only if the type has a figure.
+5. **Verify.** A second request sees the setup, the figure image and the parts with shuffled choices and no key. It solves the block and may answer "none" or "ambiguous". For blocks with a figure it also reports any conflict between the text and the figure. Any disagreement discards the block.
+6. **Retry.** After two discards for one type, pick another type and log the failure.
+7. **Serve and grade.** `choice` and `value` parts are graded by the app. `expression` parts are graded by Claude. `self_marked` parts are marked by the student.
+8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason.
+9. **Update the state** and apply the level rule.
+
+**Verifying parts that are not multiple choice (call).** The verifier solves every part without seeing the key. A `value` part agrees if the two numbers match within tolerance, checked in code. For `expression` and `self_marked` parts, a small request judges whether the verifier's final answer and the key are equivalent. This path is unmeasured: stage 4 starts by repeating the stage 0 test on one Math 241 topic, with the same stop rule of at most 1 wrong key in 20.
+
+**Figure reuse rule.** The generator may change only quantities stated in the text. Labels and values printed on the figure are fixed and the text must agree with them. A type can hold several figures, one per source question, and the app rotates through them. When a figure fixes every number, variety comes from asking for different quantities. The seen list records the figure, the stated values and the quantities asked. When a type has no unseen variant left, it may repeat, but not within the same session.
+
+**Hints.** A hint names the rule the part needs and shows the first solution step. It is available before the student commits, and is off in mock mode. A block answered after any hint counts as "with a hint".
+
+**Evidence (call).** The unit is the block. A block is correct if every part is right, a miss if fewer than half its parts are right, and otherwise changes nothing.
+
+**Level rule.** Up one after two correct blocks at that level's difficulty on different question types, at least one without a hint. Down one after two misses in a row or one missed review block. Level 4 is the target.
+
+**Worked blocks and the low levels (call).** At levels 0 to 1 the app serves a block with its solution steps revealed one at a time, as the study packs do. Finishing one worked block moves a topic from 0 to 1. One correct easy block, with or without a hint, moves it from 1 to 2. From level 2 the level rule above applies. Worked blocks are not evidence for anything else.
+
+**Buffer.** The app keeps two verified blocks ready per course and refills in the background, including at the end of a session for the next one. The speed rule becomes: the student never waits more than 30 seconds for a block, except the first block of a brand-new course.
+
+**Placement.** The first visit to a course serves 6 to 10 blocks, one or two per topic, with no feedback until the end, and sets starting levels. Placement blocks are exam level. A correct block starts the topic at 3, a block that is neither correct nor a miss at 2, and a miss at 1. Placement never starts a topic above 3.
+
+### The side lane
+
+The chat resets on every new block. Each message is its own request carrying the current block, its figure, the topic's toolkit and the last few turns. Before the student commits an answer it guides without giving the answer unless asked. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. Nothing else is kept.
+
+### Mock mode
+
+A full paper in the exam's proportions and time limit, with the side lane and hints off. Results feed the same skill map.
+
+### The screen
+
+One screen, two lanes: the block on the left with its figure, the chat on the right, and a strip along the bottom with the skill map, a button for the formula sheet, and mock mode. A course picker and the ingestion review screen are separate views.
+
+### Platform (call)
+
+| Part | Choice |
+| --- | --- |
+| Language | TypeScript throughout |
+| Screen | React single-page app |
+| Server | Small local Node server. Holds the API key, builds every request, applies the selection and level rules |
+| Storage | One SQLite file plus a data folder |
+| Model | `claude-opus-5-5` through the Anthropic SDK with structured output. The model name and effort are settings |
+| PDF handling | MuPDF for rendering pages and cropping figures |
+| Formulas | KaTeX |
+
+Node is not installed on Ani's machine and must be installed first. Model output is placed as text, never as markup. Papers and figure crops stay local and are never committed.
+
+**Spend ceiling (call).** The app records the cost of every request from its token usage and stops generating at a monthly ceiling, default $20, editable in settings.
+
+## Build stages
+
+| Stage | Scope | Done when |
+| --- | --- | --- |
+| 0. Generation test | Done. Results above |  |
+| 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
+| 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
+| 2. Drill | Generation with figure reuse, code checks, verification, buffer, grading, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
+| 3. Side lane and mock mode | Chat with notes into the learner state; timed mock papers | A side question changes a later block; a timed mock runs |
+| 4. Second course and write-up | Math 241 through the same pipeline with no code changes specific to it; measurements; README | Math 241 goes from PDFs to first block in under 30 minutes; the repository shows the numbers |
+
+**Stop rule for stage 0b.** If fewer than 9 in 10 questions are extracted correctly, or more than 1 in 5 figures is cropped or matched wrongly before review, ingestion is reworked before any screen is built.
+
+## How to tell it works
+
+- **Key accuracy:** of 30 served blocks checked by hand, none has a wrong key. If official keys are supplied, the verifier is also run on the real questions and its agreement with the official keys is reported.
+- **Figure match:** of 30 served blocks with a figure, none contradicts its figure.
+- **Exam likeness:** Ani judges at least 8 in 10 blocks as ones that could appear on the real paper.
+- **Adaptation:** after a session, the three weakest topics on the skill map match what a timed past paper shows.
+- **No decay:** the last 10 blocks of a two-hour session are as good as the first 10.
+- **Generality:** the second course needs no code written for it.
+- **Setup cost:** a new course goes from PDFs to first block in under 30 minutes.
+
+## Left to the builder
+
+- Server framework, database library, schema details, folder layout, test approach.
+- The exact prompts, and whether ingestion sends a paper whole or page by page.
+- How candidate figure regions are detected, provided the student can fix any crop.
+- Tolerance rules for `value` parts.
+- Visual design of the screens within the layout above.
+
+## Open
+
+- Ani has not confirmed the items marked (call): ingestion first, the TypeScript platform, worked blocks and the low-level rules, the evidence unit, how usual mistakes are found, how non-choice parts are verified, and the $20 default ceiling.
+- Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
+- The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.
+- Blank copies of all eight Math 241 finals are in `papers/math241/blank/`. They are typed, with a text layer and clean figures. In five of the eight years the blank and solution copies have different page counts (2010: 5 and 9 pages; 2012: 9 and 17).
