@@ -43,6 +43,22 @@ def _cached(path, compute):
     return value
 
 
+def _cached_for(path, signature, compute):
+    """Like _cached, but the file also records what the result was built from.
+
+    A file with a different signature, or in the old unwrapped format, is a miss."""
+    signature = json.loads(json.dumps(signature))
+    if os.path.exists(path):
+        with open(path) as f:
+            stored = json.load(f)
+        if isinstance(stored, dict) and stored.get("signature") == signature and "result" in stored:
+            return stored["result"]
+    value = compute()
+    if not value.get("error"):
+        _write_json(path, {"signature": signature, "result": value})
+    return value
+
+
 def _stem(pdf_path):
     return os.path.splitext(os.path.basename(pdf_path))[0]
 
@@ -105,14 +121,16 @@ def run_course(name, blank_pdfs, solution_pdfs, out_dir, ask=llm.ask, ledger=Non
             if paper is None:
                 continue
             say("[%s] reading answers for %s" % (name, stem))
-            result["answers"][stem] = _cached(
-                os.path.join(cache, "answers-%s.json" % stem),
+            parts = ["%s/%s" % (q["id"], p["label"]) for q in paper["questions"] for p in q["parts"]]
+            result["answers"][stem] = _cached_for(
+                os.path.join(cache, "answers-%s.json" % stem), parts,
                 lambda: extract_answers(solution, paper, work, ask=ask, ledger=ledger))
 
         say("[%s] building the exam map" % name)
         try:
-            result["map"] = _cached(os.path.join(cache, "map.json"),
-                                    lambda: build_map(good, ask=ask, ledger=ledger))
+            keys = sorted("%s:%s" % (p["paper"], q["id"]) for p in good for q in p["questions"])
+            result["map"] = _cached_for(os.path.join(cache, "map.json"), keys,
+                                        lambda: build_map(good, ask=ask, ledger=ledger))
         except llm.StoppedEarly as error:
             result["map"] = {"topics": [], "error": _error_text(error)}
 
@@ -126,8 +144,9 @@ def run_course(name, blank_pdfs, solution_pdfs, out_dir, ask=llm.ask, ledger=Non
                         for n in range(1, len(figures_of(q)) + 1)
                         if crop_key(paper["paper"], q["id"], n) in result["crops"]]
                 try:
-                    result["solved"][key] = _cached(
-                        os.path.join(cache, "solve-%s.json" % _safe(key)),
+                    shape = [[p["label"], p["choices"]] for p in q["parts"]]
+                    result["solved"][key] = _cached_for(
+                        os.path.join(cache, "solve-%s.json" % _safe(key)), shape,
                         lambda: solve(q, pngs, ask=ask, ledger=ledger))
                 except llm.StoppedEarly as error:
                     result["solved"][key] = {"error": _error_text(error)}

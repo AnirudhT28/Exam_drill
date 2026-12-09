@@ -1,7 +1,7 @@
 import json
 import os
 
-from spike.ingest.llm import OverBudget
+from spike.ingest.llm import OverBudget, StoppedEarly
 from spike.ingest.run import run_course
 from spike.ingest.sheets import write_sheet
 from spike.tests.fixtures import (
@@ -101,3 +101,42 @@ def test_solutions_are_paired_with_their_blank_paper(tmp_path):
     assert result["answers"]["structured"]["error"] is None
     assert (tmp_path / "out" / "cache" / "answers-structured.json").exists()
     assert json.load(open(str(tmp_path / "out" / "answers.json")))["structured"]["unmatched"] == ["1/1"]
+
+
+def _scripted_ask(map_calls, fail_first=False):
+    """An ask that serves papers, maps (numbered by call) and solves by schema."""
+    state = {"calls": 0}
+
+    def ask(content, schema, ledger, effort="medium"):
+        state["calls"] += 1
+        props = schema["properties"]
+        if "questions" in props:
+            if fail_first and state["calls"] == 1:
+                raise StoppedEarly("max_tokens")
+            return canned_paper()
+        if "topics" in props:
+            map_calls.append(1)
+            return {"topics": [], "call": len(map_calls)}
+        return {"answers": []}
+
+    return ask
+
+
+def test_the_map_is_rebuilt_when_a_failed_paper_succeeds_on_rerun(tmp_path):
+    out = str(tmp_path / "out")
+    pdfs = [pdf_a(tmp_path), pdf_b(tmp_path)]
+    calls = []
+    first = run_course("c", pdfs, {}, out, ask=_scripted_ask(calls, fail_first=True))
+    assert first["papers"][0]["error"] and first["map"]["call"] == 1
+    second = run_course("c", pdfs, {}, out, ask=_scripted_ask(calls))
+    assert [p["error"] for p in second["papers"]] == [None, None]
+    assert len(calls) == 2 and second["map"]["call"] == 2
+
+
+def test_an_old_format_cache_file_is_a_miss(tmp_path):
+    out = tmp_path / "out"
+    (out / "cache").mkdir(parents=True)
+    (out / "cache" / "map.json").write_text(json.dumps({"topics": [], "call": 0}))
+    calls = []
+    result = run_course("c", [pdf_a(tmp_path)], {}, str(out), ask=_scripted_ask(calls))
+    assert len(calls) == 1 and result["map"]["call"] == 1
