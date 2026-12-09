@@ -4,6 +4,8 @@ import os
 
 import fitz
 
+from spike.ingest.llm import StoppedEarly
+
 PAGE_W, PAGE_H = 595, 842
 
 
@@ -122,3 +124,54 @@ def paper(name, ids):
 def topic(name, question_ids):
     return {"name": name, "question_ids": question_ids, "types": [],
             "toolkit": [], "usual_mistakes": []}
+
+
+def refq(id, parts, figures, kinds=None):
+    """A reference question; kinds default to all "choice"."""
+    return {"id": id, "parts": parts, "kinds": kinds or ["choice"] * parts,
+            "figures": figures, "topic": "t"}
+
+
+def _figure(box=(0.1, 0.1, 0.5, 0.3)):
+    return {"page": 1, "box": list(box), "region_id": None}
+
+
+def srcq(id, parts, figures, part_figures=0, setup="s", kinds=None):
+    """A SourceQuestion with `parts` parts and `figures` question-level figures.
+
+    `part_figures` extra figures sit on the first part."""
+    kinds = kinds or ["choice"] * parts
+    built = [part(str(i + 1), kind=kinds[i]) for i in range(parts)]
+    if built:
+        built[0]["figures"] = [_figure() for _ in range(part_figures)]
+    return question(id=id, setup=setup, parts=built, figures=[_figure() for _ in range(figures)])
+
+
+def paper_of(questions):
+    return {"paper": "blank", "questions": questions, "error": None}
+
+
+def canned_paper():
+    """A model reply: one choice question with one figure given as a box."""
+    return {"questions": [srcq("1", parts=1, figures=1)]}
+
+
+def pdf_a(tmp_path):
+    return make_structured_pdf(tmp_path)
+
+
+def pdf_b(tmp_path):
+    return make_two_page_pdf(tmp_path)
+
+
+def fail_on_first_call_then(fake):
+    """An ask that raises StoppedEarly("max_tokens") once, then delegates to `fake`."""
+    state = {"calls": 0}
+
+    def _ask(content, schema, ledger, effort="medium"):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise StoppedEarly("max_tokens")
+        return fake(content, schema, ledger, effort)
+
+    return _ask
