@@ -60,6 +60,44 @@ Four PHYS 212 Hour Exam 2 papers (99 questions) were then read by hand. Nearly e
 
 Eight Math 241 finals with solutions (2010 to 2025, 105 pages) were then supplied; five pages across four papers were read. They are mostly scans with little or no text layer. The solutions are handwritten over the printed exam, including on the figures (circled choices, labels written in answer boxes, notes drawn on diagrams). The recent papers are short-answer, not long-form: circle the best answer, fill one box, fill in the limits of an integral, match integrals to pictured solids. The 2010 paper is long-form written work with points per part, so the format has drifted over the years.
 
+### Stage 0b: ingestion test (Dec 9, 2026)
+
+The throwaway scripts in `spike/ingest/` ran on 4 PHYS 212 papers and 8 Math 241 blank finals with their solution copies, using `claude-opus-5-5` at medium effort, one request per paper. No paper failed.
+
+| Measure | PHYS 212 | Math 241 | How it was measured |
+| --- | --- | --- | --- |
+| Papers, question blocks, parts | 4, 38, 99 | 8, 141, 316 | Counted by the script |
+| Blocks found, of the hand reference | 38 of 38 | 52 of 52 (three papers: 2010, 2018, 2025) | Script against the hand reference |
+| Blocks matching the reference exactly | 37 of 38 | 29 of 52 | Script: same parts, same kind per part, same figure count |
+| Blocks wrong after a reviewer read each mismatch | 1 of 38 | 2 of 52 | Reviewer looked at the page for every mismatch |
+| Figure crops wrong | 10 of 42 (24%) | 45 of 81 (56%) | Reviewer viewed every crop against its page, strictly |
+| Sampled questions with faithful text | 20 of 20 | 20 of 20 | Reviewer compared 20 random questions with the page |
+| Sampled paired answers correct | no keys | 19 of 20 | Reviewer compared 20 random answers with the solution copy |
+| Questions not in exactly one topic | 0 | 0 | Script |
+| Time and cost | 354 s, $1.32 | 1174 s, $4.58 | Script, from token usage |
+
+The hand reviews were done by a fresh reviewer agent per course, not by Ani. The controller checked three of the flagged PHYS crops by eye and agreed with the verdicts.
+
+**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built.
+
+**What goes wrong with figures.**
+
+- Edges are a few pixels off. Most wrong PHYS crops hold the whole figure plus a sliver of the next line of text.
+- Regions found from the PDF's drawings leave out the text that belongs to a figure. Most wrong Math crops are plots with their axis, tick or point labels clipped.
+- A block of given values printed beside a figure is cut off (PHYS 18SP questions 11 to 13 and 14 to 15).
+- Two separate figures are returned as one box (PHYS 14SP questions 17 to 20), and five Math crops hold two pictured options.
+- Tables of values are returned as figures (three in Math).
+- No figure was missing, and none was attached to the wrong question.
+
+**Other findings.**
+
+- **Pairing by question number is wrong.** The 2010 solution copy numbers four questions differently from the blank copy. Seven stored answers are attached to the wrong question, four answers that exist were not found, and a spot sample of 20 caught only one of these. Pairing must match on question content, with the number as a hint. The 2018 and 2025 samples all matched; the other five years were not checked.
+- **Part kinds are a judgement.** Of the 23 strict mismatches in Math, 13 were counting conventions in the hand reference (a grid of six pictures returned as six figures; four yes/no boxes returned as four parts) and 8 were a debatable kind. The review screen must make kind and part edits quick.
+- **Grids of pictured options** come back as one figure per option. The design wants the whole grid as one figure with labelled slots.
+- **The topic map is coarser than a hand count but consistent.** PHYS came back as 6 topics where the hand count had 9; each merged topic's question count equals the sum of the hand-counted topics it covers.
+- **One request per paper works** at about 35 seconds and $0.33 per PHYS paper and $0.57 per Math paper including pairing and the solving pass.
+- **Not measured:** the accuracy of the solving pass, the quality of the usual mistakes and toolkit lists, and the five unreferenced Math years.
+
 ## Approaches
 
 ### How figures are produced
