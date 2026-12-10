@@ -1,9 +1,9 @@
 import type { Ask, Content } from "../llm/ask.js";
 import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../types.js";
-import { BLOCK_SCHEMA, type Difficulty } from "./block.js";
+import { BLOCK_SCHEMA, type Block, type Difficulty } from "./block.js";
 
 /** Bump when the instructions or schema change in a way that should redo stored blocks. */
-export const GENERATE_VERSION = 1;
+export const GENERATE_VERSION = 2;
 
 const MAX_REFERENCES = 3;
 
@@ -11,7 +11,7 @@ const INSTRUCTIONS = `\
 Write one new exam question block of the question type described below, for a student preparing for this exam.
 
 - Match the reference questions from real past papers: the same format, length, notation and kinds of parts. Use only the kinds of parts the references use.
-- It must be a new question: change the numbers, functions or what is asked. Do not copy a reference, and do not repeat anything in the list of questions already asked.
+- It must be a new question: change the numbers, functions or what is asked. Do not copy a reference, and do not repeat anything in the list of questions already asked. The list of questions already asked shows what this student has seen: use a different function, region, curve or set of numbers from every one of them, not the same one reworded.
 - Every part has exactly one correct answer that follows from the setup, the figure and the toolkit rules. Solve every part yourself before writing its answer.
 - A choice part has the same number of choices as the references. Give correct_choice as the 1-based position of the correct one. Each wrong choice comes from one specific mistake a student would make; name that mistake in mistakes, in the same order as the choices, with an empty string for the correct choice. Do not list the choices inside the prompt text.
 - A value part has one number as its answer, in the unit you state, and a relative tolerance (0.02 unless the question needs another).
@@ -33,6 +33,13 @@ function showPart(part: StoredPart): string {
 
 function showReference(q: StoredQuestion, n: number): string {
   return [`Reference ${n}:`, `Setup: ${q.setup}`, ...q.parts.map(showPart)].join("\n");
+}
+
+const SUMMARY_LENGTH = 400;
+
+/** What the generator is told about a block already asked: the setup followed by each part's prompt, cut to 400 characters. */
+export function summaryOf(block: Block): string {
+  return [block.setup, ...block.parts.map((p) => p.prompt)].join(" ").slice(0, SUMMARY_LENGTH);
 }
 
 const list = (items: string[]) => (items.length === 0 ? "  (none)" : items.map((i) => `  - ${i}`).join("\n"));

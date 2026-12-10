@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Db } from "../db/open.js";
 import { courseByName, lastSpendId, questionTypesOf, spendSince, typeForGeneration } from "../db/records.js";
 import type { Block, ChoicePart, Difficulty, Part } from "../drill/block.js";
+import { summaryOf } from "../drill/generate.js";
 import { produceBlock, type Attempt, type Produced } from "../drill/produce.js";
 import { findPart, verifyBlock, type Verification } from "../drill/verify.js";
 import { limiter } from "../ingest/pipeline.js";
@@ -13,7 +14,7 @@ export type GentestArgs = { courseName: string; typeIds: number[] | null; types:
 export type GentestReport = {
   types: Array<{ typeId: number; name: string; kinds: Kind[]; skipped: string | null; produced: number; served: number }>;
   blocks: number; served: number; attempts: number;
-  discards: { unparsable: number; failedChecks: number; disagreed: number; stoppedEarly: number };
+  discards: { unparsable: number; failedChecks: number; repeat: number; disagreed: number; stoppedEarly: number };
   plant: { parts: number; caught: number } | null;
   secondsPerServedBlock: { median: number; max: number };
   dollars: number; dollarsPerServedBlock: number;
@@ -195,7 +196,8 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
       log(`${tag} skipped: ${report.skipped}`);
       return;
     }
-    const avoid: string[] = [];
+    // Blocks of this type served so far in this run, newest first.
+    const earlier: Block[] = [];
     for (let number = 1; number <= args.perType && !halting(); number++) {
       const figure: StoredFigure | null = source.figures.length > 0 ? source.figures[(number - 1) % source.figures.length]! : null;
       const seed = seedFor(report.typeId, number);
@@ -209,7 +211,7 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
       let produced: Produced;
       try {
         produced = await produceBlock({
-          db, source, figure, difficulty: DIFFICULTY, avoid: [...avoid], seed, courseId: course.id, ask: guarded,
+          db, source, figure, difficulty: DIFFICULTY, avoid: earlier.map(summaryOf).reverse(), earlier: [...earlier], seed, courseId: course.id, ask: guarded,
           onAttempt: (a) => record.attempts.push(a),
         });
       } catch (error) {
@@ -220,7 +222,7 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
       record.served = produced.served !== null;
       if (produced.served) {
         report.served++;
-        avoid.push(produced.served.setup);
+        earlier.unshift(produced.served);
         served.push({ record, block: produced.served });
       }
       log(`${tag} block ${number}: ${produced.attempts.map((a) => a.outcome).join(", ")}`);
@@ -273,7 +275,7 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
     blocks: records.length,
     served: served.length,
     attempts: attempts.length,
-    discards: { unparsable: count("unparsable"), failedChecks: count("failed checks"), disagreed: count("disagreed"), stoppedEarly: count("stopped early") },
+    discards: { unparsable: count("unparsable"), failedChecks: count("failed checks"), repeat: count("repeat"), disagreed: count("disagreed"), stoppedEarly: count("stopped early") },
     plant: plantRuns ? { parts: plants.length, caught: plants.filter((p) => p.caught).length } : null,
     secondsPerServedBlock: { median: median(servedSeconds), max: servedSeconds.length === 0 ? 0 : Math.max(...servedSeconds) },
     dollars: spendSince(db, course.id, spendBefore).dollars,

@@ -101,7 +101,7 @@ function expectTotalsAddUp(report: GentestReport): void {
   expect(report.blocks).toBe(sum((t) => t.produced));
   expect(report.served).toBe(sum((t) => t.served));
   const d = report.discards;
-  expect(report.attempts).toBe(report.served + d.unparsable + d.failedChecks + d.disagreed + d.stoppedEarly);
+  expect(report.attempts).toBe(report.served + d.unparsable + d.failedChecks + d.repeat + d.disagreed + d.stoppedEarly);
 }
 
 const noRequest: Ask = async () => { throw new Error("no request expected"); };
@@ -152,8 +152,8 @@ describe("runGentest", () => {
     expect(generates.map(imagesOf)).toEqual([["/f/a.png"], ["/f/b.png"], ["/f/a.png"]]);
     expect(verifies.map(imagesOf)).toEqual([["/f/a.png"], ["/f/b.png"], ["/f/a.png"]]);
     expect(textOf(generates[0]!)).not.toContain("Setup number");
-    expect(textOf(generates[2]!)).toContain("  - Setup number 1.\n  - Setup number 2.");
-    expect(report).toMatchObject({ blocks: 3, served: 3, attempts: 3, discards: { unparsable: 0, failedChecks: 0, disagreed: 0, stoppedEarly: 0 } });
+    expect(textOf(generates[2]!)).toContain("  - Setup number 1. Pick one. Find $y$.\n  - Setup number 2. Pick one. Find $y$.");
+    expect(report).toMatchObject({ blocks: 3, served: 3, attempts: 3, discards: { unparsable: 0, failedChecks: 0, repeat: 0, disagreed: 0, stoppedEarly: 0 } });
     expect(report.types[0]).toMatchObject({ skipped: null, produced: 3, served: 3 });
 
     const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
@@ -303,8 +303,28 @@ describe("runGentest", () => {
     };
     const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
     expect(report.types.map((t) => [t.name, t.produced, t.served])).toEqual([["good", 2, 2], ["wrong", 2, 0], ["garbled", 2, 2]]);
-    expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 10, discards: { unparsable: 2, failedChecks: 0, disagreed: 4, stoppedEarly: 0 } });
+    expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 12, discards: { unparsable: 2, failedChecks: 0, repeat: 0, disagreed: 6, stoppedEarly: 0 } });
     expectTotalsAddUp(report);
+  });
+
+  it("gentest counts repeats and still satisfies attempts === served + sum of discards", async () => {
+    const { db, typeIds } = seedCourse([{ name: "good", refs: 1 }]);
+    const respond = responder();
+    // Generates, in order: integral A, integral A again (a repeat), integral B.
+    const integrals = ["$\\iint_R xy \\, dA$", "$\\iint_R xy \\, dA$", "$\\int_0^3 e^{2t} \\, dt$"];
+    let made = 0;
+    const requests: AskRequest[] = [];
+    const ask: Ask = async (request) => {
+      requests.push(request);
+      const text = textOf(request);
+      const reply = respond(request.step, text) as ReturnType<typeof blockReply>;
+      return request.step === "generate" ? { ...reply, setup: `Compute ${integrals[made++]}.` } : reply;
+    };
+    const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
+    expect(report).toMatchObject({ blocks: 2, served: 2, attempts: 3, discards: { repeat: 1, disagreed: 0 } });
+    expectTotalsAddUp(report);
+    // The repeat never reached the verifier: 3 generates and 2 verifies.
+    expect(requests.map((r) => r.step)).toEqual(["generate", "verify", "generate", "generate", "verify"]);
   });
 
   it("an error other than the ceiling stops the run, writes run.json and blocks.md with stopped error, then rethrows", async () => {
