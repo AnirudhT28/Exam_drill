@@ -1,6 +1,7 @@
 import type { Db } from "./open.js";
+import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Box, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Box, QuestionRow, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -122,7 +123,7 @@ function figureOf(r: Row): StoredFigure {
     box: JSON.parse(r.box_json) as Box, startBox: JSON.parse(r.start_box_json) as Box, source: r.source,
     slots: JSON.parse(r.slots_json) as string[], verdict: r.verdict as Verdict | null, reason: r.reason,
     imagePath: r.image_path, printed: parse<string[]>(r.printed_json), description: r.description,
-    marked: r.marked === 1,
+    marked: r.marked === 1, excluded: r.excluded === 1,
   };
 }
 
@@ -346,7 +347,7 @@ export function typeForGeneration(db: Db, typeId: number): GenerationSource | nu
     typeId: type.id, typeName: type.name, topicName: type.topic,
     toolkit: JSON.parse(type.toolkit) as string[], usualMistakes: JSON.parse(type.mistakes) as string[],
     kinds, references,
-    figures: all.filter((f) => f.imagePath !== null && !f.marked && f.verdict !== "not_a_figure"),
+    figures: all.filter((f) => f.imagePath !== null && !f.marked && f.verdict !== "not_a_figure" && !f.excluded),
     needsFigure: all.length > 0,
   };
 }
@@ -369,4 +370,131 @@ export function questionTypesOf(db: Db, courseId: number): Array<{ id: number; n
 
 export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void {
   db.prepare("UPDATE question_type SET excluded = ? WHERE id = ?").run(excluded ? 1 : 0, typeId);
+}
+
+// ---- generated questions ----
+
+function questionRow(r: Row): QuestionRow {
+  return {
+    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, figureId: r.figure_id,
+    difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
+    createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, secondsToProduce: r.seconds_to_produce,
+    answers: parse<unknown>(r.answers_json), result: parse<unknown>(r.result_json),
+  };
+}
+
+/** Stores a freshly produced block as `ready`; returns its id. */
+export function addQuestion(
+  db: Db,
+  row: {
+    courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
+    block: Block; secondsToProduce: number; createdAt: Date;
+  },
+): number {
+  const info = db.prepare(
+    `INSERT INTO question (course_id, topic_id, type_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce)
+     VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?)`,
+  ).run(row.courseId, row.topicId, row.typeId, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce);
+  return Number(info.lastInsertRowid);
+}
+
+export function questionById(db: Db, id: number): QuestionRow | null {
+  const row = db.prepare("SELECT * FROM question WHERE id = ?").get(id) as Row | undefined;
+  return row ? questionRow(row) : null;
+}
+
+/** The block being worked on: the oldest `served` one, if a fault left several. */
+export function currentQuestion(db: Db, courseId: number): QuestionRow | null {
+  const row = db.prepare("SELECT * FROM question WHERE course_id = ? AND status = 'served' ORDER BY id LIMIT 1").get(courseId) as Row | undefined;
+  return row ? questionRow(row) : null;
+}
+
+/** Blocks produced and not yet shown, oldest first. */
+export function readyQuestions(db: Db, courseId: number): QuestionRow[] {
+  return (db.prepare("SELECT * FROM question WHERE course_id = ? AND status = 'ready' ORDER BY created_at, id").all(courseId) as Row[]).map(questionRow);
+}
+
+export function markServed(db: Db, id: number, at: Date): void {
+  db.prepare("UPDATE question SET status = 'served', served_at = ? WHERE id = ?").run(at.toISOString(), id);
+}
+
+/** Commits a served block with its answers and result; false (and no change) from any other status. */
+export function commitQuestion(db: Db, id: number, answers: unknown, result: unknown, at: Date): boolean {
+  const info = db.prepare(
+    "UPDATE question SET status = 'committed', answers_json = ?, result_json = ?, committed_at = ? WHERE id = ? AND status = 'served'",
+  ).run(json(answers), json(result), at.toISOString(), id);
+  return info.changes === 1;
+}
+
+export function reportQuestion(db: Db, id: number): void {
+  db.prepare("UPDATE question SET status = 'reported' WHERE id = ?").run(id);
+}
+
+/** Replaces the result of a committed block. */
+export function setQuestionResult(db: Db, id: number, result: unknown): void {
+  db.prepare("UPDATE question SET result_json = ? WHERE id = ? AND status = 'committed'").run(json(result), id);
+}
+
+/** Committed blocks of one topic, oldest first, for recomputing its level. */
+export function committedQuestionsOfTopic(db: Db, courseId: number, topicId: number): QuestionRow[] {
+  return (db.prepare(
+    "SELECT * FROM question WHERE course_id = ? AND topic_id = ? AND status = 'committed' ORDER BY committed_at, id",
+  ).all(courseId, topicId) as Row[]).map(questionRow);
+}
+
+/** Blocks of a type that were shown (served, committed or reported), newest first. */
+export function servedBlocksOfType(db: Db, courseId: number, typeId: number): Block[] {
+  return (db.prepare(
+    `SELECT block_json FROM question WHERE course_id = ? AND type_id = ? AND status IN ('served', 'committed', 'reported')
+     ORDER BY served_at DESC, id DESC`,
+  ).all(courseId, typeId) as Row[]).map((r) => JSON.parse(r.block_json) as Block);
+}
+
+/** Topic ids of the most recent blocks (ready, served, committed or reported), newest first. */
+export function lastTopics(db: Db, courseId: number, n: number): number[] {
+  return (db.prepare(
+    `SELECT topic_id FROM question WHERE course_id = ? AND status IN ('ready', 'served', 'committed', 'reported')
+     ORDER BY created_at DESC, id DESC LIMIT ?`,
+  ).all(courseId, n) as Row[]).map((r) => r.topic_id);
+}
+
+const DEFAULT_LEVEL = 2;
+
+/** Every topic of the course with its exam share, level (2 when never set) and recent evidence. */
+export function levelsOf(db: Db, courseId: number): Array<{ topicId: number; name: string; share: number; level: number; streak: StreakEntry[] }> {
+  const shares = new Map(topicShares(db, courseId).map((s) => [s.topicId, s.share]));
+  const levels = new Map(
+    (db.prepare("SELECT * FROM topic_level WHERE course_id = ?").all(courseId) as Row[]).map((r) => [r.topic_id as number, r]),
+  );
+  return (db.prepare("SELECT id, name FROM topic WHERE course_id = ? ORDER BY id").all(courseId) as Row[]).map((t) => {
+    const stored = levels.get(t.id);
+    return {
+      topicId: t.id, name: t.name, share: shares.get(t.id) ?? 0, level: stored?.level ?? DEFAULT_LEVEL,
+      streak: stored ? (JSON.parse(stored.streak_json) as StreakEntry[]) : [],
+    };
+  });
+}
+
+export function setLevel(db: Db, courseId: number, topicId: number, level: number, streak: StreakEntry[]): void {
+  db.prepare(
+    `INSERT INTO topic_level (course_id, topic_id, level, streak_json) VALUES (?, ?, ?, ?)
+     ON CONFLICT (course_id, topic_id) DO UPDATE SET level = excluded.level, streak_json = excluded.streak_json`,
+  ).run(courseId, topicId, level, json(streak));
+}
+
+// ---- figure review ----
+
+/** Figures of the course with their paper and question, flagged verdicts (not `ok`) first, then by id. */
+export function figuresForReview(db: Db, courseId: number): Array<StoredFigure & { paper: string; question: string; excluded: boolean }> {
+  const rows = db.prepare(
+    `SELECT f.*, p.stem AS paper, q.ref AS question
+     FROM figure f JOIN source_question q ON q.id = f.question_id JOIN paper p ON p.id = q.paper_id
+     WHERE p.course_id = ?
+     ORDER BY (f.verdict IS NOT NULL AND f.verdict != 'ok') DESC, f.id`,
+  ).all(courseId) as Row[];
+  return rows.map((r) => ({ ...figureOf(r), paper: r.paper, question: r.question, excluded: r.excluded === 1 }));
+}
+
+export function setFigureExcluded(db: Db, figureId: number, excluded: boolean): void {
+  db.prepare("UPDATE figure SET excluded = ? WHERE id = ?").run(excluded ? 1 : 0, figureId);
 }

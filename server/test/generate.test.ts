@@ -14,7 +14,7 @@ const question = (n: number, parts: StoredPart[] = [part()]): StoredQuestion => 
 const figure = (over: Partial<StoredFigure> = {}): StoredFigure => ({
   id: 1, questionId: 1, partId: null, position: 0, page: 1, box: [0, 0, 1, 1], startBox: [0, 0, 1, 1], source: "region",
   slots: [], verdict: "ok", reason: null, imagePath: "/tmp/fig.png", printed: ["$5$ m", "$A$"], description: "A beam on two supports.",
-  marked: false, ...over,
+  marked: false, excluded: false, ...over,
 });
 const source = (over: Partial<GenerationSource> = {}): GenerationSource => ({
   typeId: 1, typeName: "Beams", topicName: "Statics", toolkit: ["sum of moments is zero"], usualMistakes: ["wrong sign"],
