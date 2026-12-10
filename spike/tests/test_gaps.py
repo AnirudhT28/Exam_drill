@@ -33,11 +33,22 @@ def test_window_is_clipped_to_the_page(tmp_path):
     assert candidate_lines(png, [0.02, 0.02, 0.35, 0.35])["window"][:2] == [0.0, 0.0]
 
 
-def test_a_few_stray_pixels_do_not_break_a_gap(tmp_path):
-    # as the first test, plus one black pixel at (100, 105) inside the gap
-    png = make_ink_png(tmp_path, _FIG_AND_TEXT + [(100, 105, 101, 106)])
-    lines = candidate_lines(png, [0.20, 0.20, 0.80, 0.56])
-    assert any(100 <= round(y * 200) < 110 for y in lines["h"])
+_WIDE = [(100, 40, 700, 100), (100, 110, 700, 120)]   # figure and text line, 600 px wide
+_WIDE_BOX = [0.125, 0.20, 0.875, 0.56]                # box x-range is 600 px: allowance 1 px
+
+
+def _gap_lines(lines):
+    return [y * 200 for y in lines["h"] if 100 <= y * 200 < 110]
+
+
+def test_one_stray_pixel_does_not_break_a_gap(tmp_path):
+    png = make_ink_png(tmp_path, _WIDE + [(400, 105, 401, 106)], size=(800, 200))
+    assert _gap_lines(candidate_lines(png, _WIDE_BOX)) == [104]
+
+
+def test_a_three_pixel_mark_splits_a_gap(tmp_path):
+    png = make_ink_png(tmp_path, _WIDE + [(400, 105, 403, 106)], size=(800, 200))
+    assert len(_gap_lines(candidate_lines(png, _WIDE_BOX))) == 2
 
 
 def test_at_most_twelve_lines_per_axis(tmp_path):
