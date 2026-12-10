@@ -158,6 +158,106 @@ In pilots 1 and 2 the model described the fault correctly but would not trust a 
 
 **Not covered.** The five other Math years; storing a grid of pictured options as one figure with labelled slots; keeping the text of a table once it is no longer a figure; scanned papers with no clean white gaps (both test sets are typed). The first three need the extraction prompt changed and belong to stage 1.
 
+### Stage 1a: ingestion pipeline (Dec 10, 2026)
+
+The spike was rebuilt as the app's pipeline in TypeScript (`server/src`), storing into SQLite, and run from a command on the 4 PHYS 212 papers and on 2 Math 241 finals (2018 and 2025) with their solution copies. Model `claude-opus-5-5`; medium effort, with low effort for the figure check and description. Plan: `docs/superpowers/plans/2026-12-10-stage-1a-ingestion-pipeline.md`.
+
+| Measure | PHYS 212 (4 papers) | Math 241 (2 papers) | How it was measured |
+| --- | --- | --- | --- |
+| Papers without error | 4 of 4 | 2 of 2, both paired | The command's report |
+| Time, cost, model requests | 185 s, $3.20, 145 | 212 s, $2.81, 109 | The command's report; dollars from token usage. Papers ran 4 at a time and figures 6 at a time |
+| A second run of the same command | 0 requests, under 1 s | 0 requests, under 1 s | The command's report, after the last fix |
+| Blocks found, of the hand reference | 38 of 38 | no reference for these two years alone | `spike/ingest/score.py` on the exported questions |
+| Blocks matching the reference exactly | 37 of 38 | not scored | Same. The one mismatch is the missed graph below |
+| Figure crops wrong | 6 of 42 (14%) | 6 of 29 (21%) | A fresh reviewer per course viewed every crop against its page with the stage 0b standard, without seeing the check's verdicts |
+| Figures on the page with no crop | 1 (plus a repeat of a figure already stored) | 0 | Same reviewer |
+| Wrong, of those the check passed | 6 of 41 | 2 of 25 | Script, joining the review to the database |
+| Wrong, of those the check flagged | 0 of 1 | 4 of 4 | Same |
+| Sets of pictured options kept as one figure | 1, right | 10, of which 3 wrong | Same |
+| Boxes the model drew itself | 0 | 5, all right | Same |
+| Tables cropped as figures | none on these papers | 0 of 2 tables | Math reviewer looked at every page |
+| Parts with an official answer | no solutions | 85 of 85 | Database count. Not checked against the solution copies in this stage |
+| Multiple-choice parts solved | 99 of 99 | 60 of 63 | Database count, after the two fixes below. The 3 Math parts sit in questions that also have written parts, which are not sent to the solving pass. The answers were not checked |
+| Topics, question types | 6, 15 | 10, 22 | Database count. Every question is in exactly one type |
+
+Total spend was $8.89 of a $12 cap, including $2.85 to repeat the solving pass twice after fixes and $0.03 on a probe.
+
+**Against the pass marks.**
+
+| Check | Mark | Result |
+| --- | --- | --- |
+| PHYS 212 pipeline | 4 papers, under 8 minutes, under $4.50 | Pass: 3 minutes 5 seconds, $3.20 |
+| PHYS 212 questions | 38 found, at least 36 exact | Pass: 38 and 37 |
+| Rerun | no model requests | Pass |
+| Figures, PHYS 212 | at most 1 in 5 wrong | Pass: 6 of 42, or 7 of 43 counting the missed graph |
+| Figures, Math 241 | at most 1 in 5 wrong | **Fail by one crop:** 6 of 29. Five wrong would have passed |
+| Generality | Math 241 runs with no code change | Pass |
+
+The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of its passes as borderline. It is about at the line, as it was in stage 0c (15 of 81). No fix was made after the review; the plan says a failed mark is reported first. Ani decided on Dec 10 to leave Math figure cropping as it is and rely on the review screen to fix crops.
+
+**What goes wrong with figures now.**
+
+- PHYS, 4 crops: a one-to-three pixel trace of a neighbouring text line at the top or bottom edge. The check passed all four. This is the boundary-row fault recorded in stage 0c, and it is not fixed.
+- PHYS, 1 crop and the 1 missed figure: a question that uses two separate pictures (a loop and a graph of the field against time) got a crop of the first only. Extraction listed one of the two regions.
+- PHYS, 1 crop: a list of given values beside the figure is left out (the same block as in stage 0c). The reviewer called it a judgement.
+- Math, 2 crops: a point label or tick labels cut at an edge, as in stage 0c.
+- Math, 3 of the 10 sets of pictured options: one set is missing its first option, one has a cut label, and one includes the border of the answer box above.
+- Math, 1 crop: two panels with the question's text and answer boxes between them.
+- The check's "unsettled" flag was right every time on Math (4 of 4 wrong), so the review screen should show flagged figures first.
+
+**What the three extraction changes did.** They are measured only here, on six papers.
+
+- Joining numbered boxes: 5 of 71 figures needed a model-drawn box (stage 0b: 11 of 123), and all 5 were right.
+- Pictured options as one figure: 11 sets came back as one figure each, where stage 0b returned one crop per option; 8 of the 11 are right.
+- Tables as text: neither Math table became a figure (stage 0c: 3 tables cropped on three papers). Whether the copied table text is faithful was not checked.
+
+**Found by the real run.** The solving pass stored nothing for 74 of the 99 PHYS parts on the first run: the model answered with labels written "Part 1" and the code expected "1". The unit tests had used matching labels. After that fix 4 parts that were sent still had no stored answer, and nothing in the report said so; the final code review found them in the database. The solving pass now asks once more when a part is missing, the report counts parts left unsolved or unpaired, and labels are matched the same forgiving way when pairing. On the repeat run every part sent was solved (one question needed the second ask). Other steps may hide similar faults: only the figure crops and the question counts were checked against the pages.
+
+**Not measured.** The quality of the topic map, the toolkit lists, the usual mistakes, the figure descriptions, the exam facts (the time limit came back empty for both courses) and the solved answers; the accuracy of the paired answers; the six other Math years; formula sheets; a paper that exists only as a solution copy.
+
+### Stage 2a: generation and verification on Math 241 (Dec 10, 2026)
+
+First, all eight Math 241 finals were ingested with their solution copies: 141 questions and 316 parts (191 multiple choice, 60 numbers, 39 formulas, 26 self-marked), 110 figures (the check passed 100 and flagged 10), 13 topics and 33 question types, in 392 seconds for $7.59. Five parts have no official answer (four in 2010, one in 2016). Nothing in that run was checked against the pages beyond what stage 1a checked on two of the years.
+
+Then the app's own generation path (`server/src/drill`) wrote 24 new blocks, 4 for each of 6 question types chosen to cover every part kind: flux and the Divergence theorem, setting up a triple integral, evaluating a double integral, matching an integral to a pictured solid, deciding whether a limit exists, and Green's theorem. Each block was checked in code and then solved by a second request that never sees the key; any disagreement discards it. Model `claude-opus-5-5` at medium effort. Plan: `docs/superpowers/plans/2026-12-10-stage-2a-generation.md`.
+
+| Measure | Result | How it was measured |
+| --- | --- | --- |
+| Blocks asked for, served | 24, 24 | The command's report |
+| Attempts, and discards | 28 attempts; 4 discarded: 2 replies that broke the format, 1 where the verifier worked out the key's answer but entered the wrong choice number, 1 where the verifier found the text disagreeing with the figure | Same. Each discard was replaced on the second attempt |
+| Parts served, by kind | 55: 25 multiple choice, 19 numbers, 9 formulas, 2 self-marked | Script over the run file |
+| Blocks with a reused figure | 20 of 24 | Same |
+| Parts with a wrong key | 0 of 55 (0 of 24 blocks) | Two fresh reviewers, 12 blocks each, solved every part and wrote their answers down before opening the keys, then compared. They confirmed the numbers by numerical integration |
+| Wrong keys among numbers and formulas alone | 0 of 28 (19 numbers, 9 formulas) | Same |
+| Blocks contradicting their figure | 0 of 20 | Same reviewers, looking at each figure |
+| Planted errors caught | 25 of 25 | For each multiple-choice part with at least three choices the right choice was deleted and the block verified again; the verifier answered "none" or "ambiguous" every time |
+| Judge verdicts wrong | 0 of 11 | Reviewers read each pair. The 9 formula pairs were written almost identically, so the judge was not tested on formulas that are equal but look different; the 2 self-marked pairs were differently worded prose |
+| Time per served block | median 35 s, longest 117 s | The command's report: wall-clock for all attempts of a block, with three types running at once |
+| Cost per served block | $0.11 ($3.31 for the run, the planted test included) | From token usage |
+
+**Against the pass marks.** Key accuracy, figure match, planted errors, the non-multiple-choice parts counted alone, and yield all pass. Speed misses the design's target of 30 seconds without a buffer, as expected.
+
+**What the reviewers found wrong that is not a wrong key.**
+
+- **Repeats.** Two of the four double-integral blocks are the same integral with the same answer; four triple-integral blocks share the same limits; two solid-matching blocks reuse the same integrals. The list of questions already asked is passed to the generator and did not prevent it. This is the stage 0 defect again (4 of 20 blocks shared one circuit) and it is not fixed.
+- **One misleading hint.** A part says to use two earlier parts, but the answer needs a third quantity. A student following the hint lands outside the tolerance. The key is right; the question is flawed, and neither the code checks nor the verifier caught it.
+- **Test-wise patterns.** In the four limit blocks the right choice is always the only one naming a curved path.
+- **Two loose explanations:** one solution step describes a picture wrongly, and one named mistake does not match its wrong choice.
+- One mild giveaway, where an earlier part's wording answers a later self-marked part.
+
+**Limits.**
+
+- The keys were checked by model reviewers, not by Ani, and the reviewers are the same model family as the generator and verifier. Their numerical checks are independent of that; their reading of the solid-matching figures is not.
+- 24 blocks from 6 of 33 question types, all at exam difficulty. Only 2 self-marked parts were produced. Easy and stretch blocks were not produced.
+- The equivalence judge is untested on formulas in different forms.
+- Each block was solved by one reviewer. The plan's second reviewer was to re-solve parts marked wrong, and none was. The final code reviewer also solved 4 blocks by hand and agreed with every key.
+- The planted test covers multiple-choice parts only, and 11 of its 25 parts are solid-matching parts, where a missing label is easy to spot. Nothing tests whether the verifier catches a wrong key on a number or formula part.
+- No block failed a code check, so the code checks were not exercised on real output. The check that a set of pictured options is complete did not run on 2 of the 4 solid-matching blocks, because the generator wrote "Solid 1" where the figure's label is "1"; this was fixed after the run.
+- One reused figure has a printed corner label cut off by its crop, and the generated text supplied the missing label.
+
+**Changed after the measurement.** The final code review led to three changes: the verifier now sees lettered choices and must give both the letter and the text of its choice, which must agree; the pictured-options check accepts labels such as "Solid 1"; and a run that hits an unexpected error still writes its results. Because the first changes how answers are checked, 12 more blocks (2 per type) were produced with the new code: 12 of 12 served on the first attempt, 13 of 13 planted errors caught, median 31 seconds, $0.08 a block. The keys of those 12 were not reviewed.
+- Whether the blocks look like the real paper is for Ani to judge from `data/gentest/Math-241/blocks.md`. The reviewers thought the flux, triple-integral, solid-matching, limit and Green's theorem blocks read like real final questions, and the four double-integral blocks were short and routine. The controller read one block.
+
 ## Approaches
 
 ### How figures are produced
@@ -327,7 +427,8 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | 0. Generation test | Done. Results above |  |
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
 | 0c. Figure-cropping retest | Done; both courses pass on one reviewer's reading, Math at the line (see the limits above). Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
-| 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
+| 1. Ingestion | Database, PDF pipeline, review screen. Built in two parts (Dec 10): 1a is the pipeline and database, run from a command (plan: `docs/superpowers/plans/2026-12-10-stage-1a-ingestion-pipeline.md`); 1b is the review screen, planned once 1a is measured. 1a is built and measured (see Stage 1a): every mark passes except Math 241 figures, which miss by one crop | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
+| 2a. Generation in the app | Cut-down path (Dec 10): generation, code checks and verification as app code, measured on Math 241 including parts that are not multiple choice. Math 241 and a stats course are the priority courses; PHYS 212 is now only a regression check. Plan: `docs/superpowers/plans/2026-12-10-stage-2a-generation.md`. A bare screen and drill loop follow as 2b. Done (see Stage 2a): 0 wrong keys in 24 blocks; repeated questions are the open defect | At most 1 wrong key in 20 served blocks, no block contradicting its figure |
 | 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, starting levels, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
 | 3. Side lane | Chat with no answer before commit, raw exchanges and notes into the learner state | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail |
 | 4. Second course and write-up | Math 241 through the same pipeline with no code changes specific to it; measurements; README | Math 241 goes from PDFs to first block in under 30 minutes; the repository shows the numbers |

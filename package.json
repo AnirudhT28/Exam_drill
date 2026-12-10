@@ -1,0 +1,25 @@
+{
+  "name": "exam-harness",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "ingest": "tsx server/src/cli.ts ingest",
+    "export": "tsx server/src/cli.ts export",
+    "gentest": "tsx server/src/cli.ts gentest"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "better-sqlite3": "^13.2.0",
+    "mupdf": "^1.28.6",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

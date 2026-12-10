@@ -1,0 +1,372 @@
+import type { Db } from "./open.js";
+import type {
+  Box, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  StoredQuestion, Verdict,
+} from "../types.js";
+
+export type PaperRow = {
+  id: number; courseId: number; stem: string; kind: "blank" | "solution"; blankId: number | null;
+  sha256: string; pdfPath: string; pageCount: number | null; weight: number; excluded: boolean;
+  facts: PaperFacts | null; error: string | null;
+};
+export type PageRow = { number: number; imagePath: string; regions: Box[] };
+
+type Row = Record<string, any>;
+
+const json = (value: unknown): string => JSON.stringify(value);
+const parse = <T>(text: string | null): T | null => (text === null ? null : (JSON.parse(text) as T));
+
+// ---- courses, settings ----
+
+export function createCourse(db: Db, name: string): { id: number; name: string } {
+  const info = db.prepare("INSERT INTO course (name, created_at) VALUES (?, ?)").run(name, new Date().toISOString());
+  return { id: Number(info.lastInsertRowid), name };
+}
+
+export function courseByName(db: Db, name: string): { id: number; name: string } | null {
+  const row = db.prepare("SELECT id, name FROM course WHERE name = ?").get(name) as { id: number; name: string } | undefined;
+  return row ?? null;
+}
+
+export function getSetting(db: Db, key: string, fallback: string): string {
+  const row = db.prepare("SELECT value FROM setting WHERE key = ?").get(key) as { value: string } | undefined;
+  return row?.value ?? fallback;
+}
+
+export function setSetting(db: Db, key: string, value: string): void {
+  db.prepare("INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+}
+
+// ---- papers and pages ----
+
+function paperRow(r: Row): PaperRow {
+  return {
+    id: r.id, courseId: r.course_id, stem: r.stem, kind: r.kind, blankId: r.blank_id, sha256: r.sha256,
+    pdfPath: r.pdf_path, pageCount: r.page_count, weight: r.weight, excluded: r.excluded === 1,
+    facts: parse<PaperFacts>(r.facts_json), error: r.error,
+  };
+}
+
+export function addPaper(
+  db: Db,
+  p: { courseId: number; stem: string; kind: "blank" | "solution"; blankId: number | null; sha256: string; pdfPath: string },
+): PaperRow {
+  db.prepare(
+    `INSERT INTO paper (course_id, stem, kind, blank_id, sha256, pdf_path) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (course_id, sha256) DO NOTHING`,
+  ).run(p.courseId, p.stem, p.kind, p.blankId, p.sha256, p.pdfPath);
+  return paperRow(db.prepare("SELECT * FROM paper WHERE course_id = ? AND sha256 = ?").get(p.courseId, p.sha256) as Row);
+}
+
+export function papersOf(db: Db, courseId: number): PaperRow[] {
+  return (db.prepare("SELECT * FROM paper WHERE course_id = ? ORDER BY id").all(courseId) as Row[]).map(paperRow);
+}
+
+export function setPaperError(db: Db, paperId: number, error: string | null): void {
+  db.prepare("UPDATE paper SET error = ? WHERE id = ?").run(error, paperId);
+}
+
+export function setPaperFacts(db: Db, paperId: number, facts: PaperFacts): void {
+  db.prepare("UPDATE paper SET facts_json = ? WHERE id = ?").run(json(facts), paperId);
+}
+
+export function setPages(db: Db, paperId: number, pages: PageRow[]): void {
+  db.transaction(() => {
+    db.prepare("DELETE FROM page WHERE paper_id = ?").run(paperId);
+    const insert = db.prepare("INSERT INTO page (paper_id, number, image_path, regions_json) VALUES (?, ?, ?, ?)");
+    for (const p of pages) insert.run(paperId, p.number, p.imagePath, json(p.regions));
+    db.prepare("UPDATE paper SET page_count = ? WHERE id = ?").run(pages.length, paperId);
+  })();
+}
+
+export function pagesOf(db: Db, paperId: number): PageRow[] {
+  return (db.prepare("SELECT * FROM page WHERE paper_id = ? ORDER BY number").all(paperId) as Row[]).map((r) => ({
+    number: r.number, imagePath: r.image_path, regions: JSON.parse(r.regions_json) as Box[],
+  }));
+}
+
+// ---- questions ----
+
+export function replaceQuestions(db: Db, paperId: number, questions: ExtractedQuestion[]): void {
+  db.transaction(() => {
+    db.prepare("DELETE FROM source_question WHERE paper_id = ?").run(paperId);
+    const insQuestion = db.prepare(
+      "INSERT INTO source_question (paper_id, position, ref, first_number, setup) VALUES (?, ?, ?, ?, ?)",
+    );
+    const insPart = db.prepare(
+      "INSERT INTO source_part (question_id, position, label, prompt, kind, choices_json, points) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    const insFigure = db.prepare(
+      "INSERT INTO figure (question_id, part_id, position, page, box_json, start_box_json, source, slots_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    const figures = (questionId: number, partId: number | null, list: ExtractedFigure[]) =>
+      list.forEach((f, i) =>
+        insFigure.run(questionId, partId, i, f.page, json(f.box), json(f.box), f.source, json(f.slots)),
+      );
+    questions.forEach((q, qi) => {
+      const questionId = Number(insQuestion.run(paperId, qi, q.ref, q.firstNumber, q.setup).lastInsertRowid);
+      figures(questionId, null, q.figures);
+      q.parts.forEach((part, pi) => {
+        const partId = Number(
+          insPart.run(questionId, pi, part.label, part.prompt, part.kind, json(part.choices), part.points).lastInsertRowid,
+        );
+        figures(questionId, partId, part.figures);
+      });
+    });
+  })();
+}
+
+function figureOf(r: Row): StoredFigure {
+  return {
+    id: r.id, questionId: r.question_id, partId: r.part_id, position: r.position, page: r.page,
+    box: JSON.parse(r.box_json) as Box, startBox: JSON.parse(r.start_box_json) as Box, source: r.source,
+    slots: JSON.parse(r.slots_json) as string[], verdict: r.verdict as Verdict | null, reason: r.reason,
+    imagePath: r.image_path, printed: parse<string[]>(r.printed_json), description: r.description,
+    marked: r.marked === 1,
+  };
+}
+
+function partOf(r: Row, figures: StoredFigure[]): StoredPart {
+  return {
+    id: r.id, questionId: r.question_id, position: r.position, label: r.label, prompt: r.prompt,
+    kind: r.kind as Kind, choices: JSON.parse(r.choices_json) as string[], points: r.points,
+    officialAnswer: r.official_answer, officialSteps: parse<string[]>(r.official_steps_json),
+    answerLegible: r.answer_legible === null ? null : r.answer_legible === 1,
+    unofficialAnswer: r.unofficial_answer,
+    mistakes: parse<Array<{ choice: string; mistake: string }>>(r.mistakes_json), figures,
+  };
+}
+
+export function questionsOf(db: Db, paperId: number): StoredQuestion[] {
+  const questions = db.prepare("SELECT * FROM source_question WHERE paper_id = ? ORDER BY position").all(paperId) as Row[];
+  const parts = db.prepare(
+    "SELECT p.* FROM source_part p JOIN source_question q ON q.id = p.question_id WHERE q.paper_id = ? ORDER BY p.position",
+  ).all(paperId) as Row[];
+  const figures = (db.prepare(
+    "SELECT f.* FROM figure f JOIN source_question q ON q.id = f.question_id WHERE q.paper_id = ? ORDER BY f.position",
+  ).all(paperId) as Row[]).map(figureOf);
+
+  return questions.map((q) => ({
+    id: q.id, paperId: q.paper_id, position: q.position, ref: q.ref, firstNumber: q.first_number,
+    setup: q.setup, typeId: q.type_id,
+    figures: figures.filter((f) => f.questionId === q.id && f.partId === null),
+    parts: parts
+      .filter((p) => p.question_id === q.id)
+      .map((p) => partOf(p, figures.filter((f) => f.partId === p.id))),
+  }));
+}
+
+function update(db: Db, table: string, id: number, columns: Array<[column: string, value: unknown]>): void {
+  if (columns.length === 0) return;
+  const set = columns.map(([c]) => `${c} = ?`).join(", ");
+  db.prepare(`UPDATE ${table} SET ${set} WHERE id = ?`).run(...columns.map(([, v]) => v), id);
+}
+
+/** Writes each field present in `fields` (an explicit `undefined` is skipped; `null` clears). */
+function present<T extends object>(fields: T, spec: { [K in keyof T]-?: [string, (v: NonNullable<T[K]>) => unknown] }): Array<[string, unknown]> {
+  const out: Array<[string, unknown]> = [];
+  for (const key of Object.keys(spec) as Array<keyof T>) {
+    const value = fields[key];
+    if (value === undefined) continue;
+    const [column, encode] = spec[key];
+    out.push([column, value === null ? null : encode(value as NonNullable<T[typeof key]>)]);
+  }
+  return out;
+}
+
+export function updateFigure(
+  db: Db,
+  figureId: number,
+  fields: Partial<{
+    box: Box; verdict: Verdict | null; reason: string | null; imagePath: string | null;
+    printed: string[] | null; description: string | null; marked: boolean;
+  }>,
+): void {
+  update(db, "figure", figureId, present(fields, {
+    box: ["box_json", json], verdict: ["verdict", (v) => v], reason: ["reason", (v) => v],
+    imagePath: ["image_path", (v) => v], printed: ["printed_json", json],
+    description: ["description", (v) => v], marked: ["marked", (v) => (v ? 1 : 0)],
+  }));
+}
+
+export function setPartAnswers(
+  db: Db,
+  partId: number,
+  fields: Partial<{
+    officialAnswer: string | null; officialSteps: string[] | null; answerLegible: boolean | null;
+    unofficialAnswer: string | null; mistakes: Array<{ choice: string; mistake: string }> | null;
+  }>,
+): void {
+  update(db, "source_part", partId, present(fields, {
+    officialAnswer: ["official_answer", (v) => v], officialSteps: ["official_steps_json", json],
+    answerLegible: ["answer_legible", (v) => (v ? 1 : 0)], unofficialAnswer: ["unofficial_answer", (v) => v],
+    mistakes: ["mistakes_json", json],
+  }));
+}
+
+// ---- exam map ----
+
+export function replaceMap(db: Db, courseId: number, map: ExamMap): void {
+  db.transaction(() => {
+    db.prepare("DELETE FROM topic WHERE course_id = ?").run(courseId);
+    const insTopic = db.prepare("INSERT INTO topic (course_id, name, toolkit_json, usual_mistakes_json) VALUES (?, ?, ?, ?)");
+    const insType = db.prepare("INSERT INTO question_type (topic_id, name) VALUES (?, ?)");
+    const assign = db.prepare(
+      `UPDATE source_question SET type_id = ?
+       WHERE id IN (SELECT q.id FROM source_question q JOIN paper p ON p.id = q.paper_id
+                    WHERE p.course_id = ? AND p.kind = 'blank' AND p.stem || ':' || q.ref = ?)`,
+    );
+    for (const topic of map.topics) {
+      const topicId = Number(insTopic.run(courseId, topic.name, json(topic.toolkit), json(topic.usualMistakes)).lastInsertRowid);
+      for (const type of topic.types) {
+        const typeId = Number(insType.run(topicId, type.name).lastInsertRowid);
+        for (const key of type.questionKeys) assign.run(typeId, courseId, key);
+      }
+    }
+  })();
+}
+
+export function mapOf(db: Db, courseId: number): {
+  topics: Array<{
+    id: number; name: string; toolkit: string[]; usualMistakes: string[];
+    types: Array<{ id: number; name: string; excluded: boolean; questionKeys: string[] }>;
+  }>;
+} {
+  const topics = db.prepare("SELECT * FROM topic WHERE course_id = ? ORDER BY id").all(courseId) as Row[];
+  const types = db.prepare(
+    "SELECT t.* FROM question_type t JOIN topic o ON o.id = t.topic_id WHERE o.course_id = ? ORDER BY t.id",
+  ).all(courseId) as Row[];
+  const keys = db.prepare(
+    `SELECT q.type_id AS type_id, p.stem || ':' || q.ref AS key
+     FROM source_question q JOIN paper p ON p.id = q.paper_id
+     WHERE p.course_id = ? AND q.type_id IS NOT NULL ORDER BY p.id, q.position`,
+  ).all(courseId) as Array<{ type_id: number; key: string }>;
+  return {
+    topics: topics.map((t) => ({
+      id: t.id, name: t.name, toolkit: JSON.parse(t.toolkit_json) as string[],
+      usualMistakes: JSON.parse(t.usual_mistakes_json) as string[],
+      types: types.filter((ty) => ty.topic_id === t.id).map((ty) => ({
+        id: ty.id, name: ty.name, excluded: ty.excluded === 1,
+        questionKeys: keys.filter((k) => k.type_id === ty.id).map((k) => k.key),
+      })),
+    })),
+  };
+}
+
+// ---- step bookkeeping and spend ----
+
+export function stepDone(db: Db, courseId: number, scope: string, step: string, signature: string): boolean {
+  const row = db.prepare("SELECT signature FROM step_done WHERE course_id = ? AND scope = ? AND step = ?")
+    .get(courseId, scope, step) as { signature: string } | undefined;
+  return row?.signature === signature;
+}
+
+export function markStep(db: Db, courseId: number, scope: string, step: string, signature: string): void {
+  db.prepare(
+    `INSERT INTO step_done (course_id, scope, step, signature) VALUES (?, ?, ?, ?)
+     ON CONFLICT (course_id, scope, step) DO UPDATE SET signature = excluded.signature`,
+  ).run(courseId, scope, step, signature);
+}
+
+/** Forget every step recorded for each of `scopes`, so those steps run again. */
+export function clearSteps(db: Db, courseId: number, scopes: string[]): void {
+  const remove = db.prepare("DELETE FROM step_done WHERE course_id = ? AND scope = ?");
+  db.transaction(() => {
+    for (const scope of scopes) remove.run(courseId, scope);
+  })();
+}
+
+/** Forget one step of one scope, so it runs again. */
+export function clearStep(db: Db, courseId: number, scope: string, step: string): void {
+  db.prepare("DELETE FROM step_done WHERE course_id = ? AND scope = ? AND step = ?").run(courseId, scope, step);
+}
+
+/** The id of the newest spend row, or 0; spend rows added later have larger ids. */
+export function lastSpendId(db: Db): number {
+  return (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM spend").get() as { id: number }).id;
+}
+
+/** Requests made and dollars spent for the course in spend rows after `afterId`. */
+export function spendSince(db: Db, courseId: number, afterId: number): { requests: number; dollars: number } {
+  return db.prepare(
+    "SELECT count(*) AS requests, COALESCE(SUM(dollars), 0) AS dollars FROM spend WHERE course_id = ? AND id > ?",
+  ).get(courseId, afterId) as { requests: number; dollars: number };
+}
+
+export function addSpend(
+  db: Db,
+  row: { at: Date; courseId: number | null; step: string; tokensIn: number; tokensOut: number; dollars: number },
+): void {
+  db.prepare("INSERT INTO spend (at, course_id, step, tokens_in, tokens_out, dollars) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(row.at.toISOString(), row.courseId, row.step, row.tokensIn, row.tokensOut, row.dollars);
+}
+
+/** Dollars spent in the calendar month (UTC) containing `now`. */
+export function spentThisMonth(db: Db, now: Date): number {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+  const row = db.prepare("SELECT COALESCE(SUM(dollars), 0) AS total FROM spend WHERE at >= ? AND at < ?")
+    .get(start, end) as { total: number };
+  return row.total;
+}
+
+/** Each topic's share of the exam: paper-weighted question counts, skipping excluded and failed papers. Empty when nothing counts. */
+export function topicShares(db: Db, courseId: number): Array<{ topicId: number; name: string; share: number }> {
+  const rows = db.prepare(
+    `SELECT o.id AS topic_id, o.name AS name, COALESCE(SUM(p.weight), 0) AS weight
+     FROM topic o
+     LEFT JOIN question_type t ON t.topic_id = o.id
+     LEFT JOIN source_question q ON q.type_id = t.id
+     LEFT JOIN paper p ON p.id = q.paper_id AND p.excluded = 0 AND p.error IS NULL
+     WHERE o.course_id = ? GROUP BY o.id ORDER BY o.id`,
+  ).all(courseId) as Array<{ topic_id: number; name: string; weight: number }>;
+  const total = rows.reduce((sum, r) => sum + r.weight, 0);
+  if (total === 0) return [];
+  return rows.map((r) => ({ topicId: r.topic_id, name: r.name, share: r.weight / total }));
+}
+
+// ---- generation ----
+
+/** Everything needed to write a new block of one question type, or null when the type does not exist. */
+export function typeForGeneration(db: Db, typeId: number): GenerationSource | null {
+  const type = db.prepare(
+    `SELECT t.id AS id, t.name AS name, o.name AS topic, o.toolkit_json AS toolkit, o.usual_mistakes_json AS mistakes
+     FROM question_type t JOIN topic o ON o.id = t.topic_id WHERE t.id = ?`,
+  ).get(typeId) as Row | undefined;
+  if (!type) return null;
+  // Stems end in a year or term, so the later paper sorts last in stem order; position breaks ties within a paper.
+  const papers = db.prepare(
+    `SELECT DISTINCT p.id AS id, p.stem AS stem FROM source_question q JOIN paper p ON p.id = q.paper_id
+     WHERE q.type_id = ? AND p.excluded = 0 AND p.error IS NULL ORDER BY p.stem DESC, p.id DESC`,
+  ).all(typeId) as Row[];
+  const references = papers.flatMap((p) => questionsOf(db, p.id).filter((q) => q.typeId === typeId));
+  const all = references.flatMap((q) => [...q.figures, ...q.parts.flatMap((part) => part.figures)]);
+  const kinds = [...new Set(references.flatMap((q) => q.parts.map((part) => part.kind)))];
+  return {
+    typeId: type.id, typeName: type.name, topicName: type.topic,
+    toolkit: JSON.parse(type.toolkit) as string[], usualMistakes: JSON.parse(type.mistakes) as string[],
+    kinds, references,
+    figures: all.filter((f) => f.imagePath !== null && !f.marked && f.verdict !== "not_a_figure"),
+    needsFigure: all.length > 0,
+  };
+}
+
+/**
+ * The course's question types with how many reference questions each has (on papers that are not excluded and have
+ * no error, as `typeForGeneration` counts them), most first, ties by id.
+ */
+export function questionTypesOf(db: Db, courseId: number): Array<{ id: number; name: string; excluded: boolean; references: number }> {
+  const rows = db.prepare(
+    `SELECT t.id AS id, t.name AS name, t.excluded AS excluded, COUNT(p.id) AS refs
+     FROM question_type t
+     JOIN topic o ON o.id = t.topic_id
+     LEFT JOIN source_question q ON q.type_id = t.id
+     LEFT JOIN paper p ON p.id = q.paper_id AND p.excluded = 0 AND p.error IS NULL
+     WHERE o.course_id = ? GROUP BY t.id ORDER BY refs DESC, t.id`,
+  ).all(courseId) as Row[];
+  return rows.map((r) => ({ id: r.id, name: r.name, excluded: r.excluded === 1, references: r.refs }));
+}
+
+export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void {
+  db.prepare("UPDATE question_type SET excluded = ? WHERE id = ?").run(excluded ? 1 : 0, typeId);
+}

@@ -1,0 +1,70 @@
+import type { Ask, Content } from "../llm/ask.js";
+import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../types.js";
+import { BLOCK_SCHEMA, type Difficulty } from "./block.js";
+
+/** Bump when the instructions or schema change in a way that should redo stored blocks. */
+export const GENERATE_VERSION = 1;
+
+const MAX_REFERENCES = 3;
+
+const INSTRUCTIONS = `\
+Write one new exam question block of the question type described below, for a student preparing for this exam.
+
+- Match the reference questions from real past papers: the same format, length, notation and kinds of parts. Use only the kinds of parts the references use.
+- It must be a new question: change the numbers, functions or what is asked. Do not copy a reference, and do not repeat anything in the list of questions already asked.
+- Every part has exactly one correct answer that follows from the setup, the figure and the toolkit rules. Solve every part yourself before writing its answer.
+- A choice part has the same number of choices as the references. Give correct_choice as the 1-based position of the correct one. Each wrong choice comes from one specific mistake a student would make; name that mistake in mistakes, in the same order as the choices, with an empty string for the correct choice. Do not list the choices inside the prompt text.
+- A value part has one number as its answer, in the unit you state, and a relative tolerance (0.02 unless the question needs another).
+- An expression part has a formula or short answer in answer_text. A self_marked part has the model solution in answer_text.
+- steps is the worked solution, one step per entry. deciding_step is the one step that settles the answer.
+- Write maths as TeX between $ signs, and write every number the same way throughout.
+- Difficulty: easy means one rule applied directly; exam means the level of the references; stretch means one step beyond them.
+`;
+
+const WITH_FIGURE = `The figure shown above will be shown to the student with your question, exactly as it is. You may change only quantities stated in your text. Labels and values printed on the figure are fixed, and your text must agree with them. Refer to it as "the figure".`;
+const NO_FIGURE = "There is no figure. Do not refer to one.";
+
+function showPart(part: StoredPart): string {
+  const lines = [`Part (${part.label}) [${part.kind}]: ${part.prompt}`];
+  part.choices.forEach((c, i) => lines.push(`  ${i + 1}. ${c}`));
+  if (part.officialAnswer !== null) lines.push(`  Official answer: ${part.officialAnswer}`);
+  return lines.join("\n");
+}
+
+function showReference(q: StoredQuestion, n: number): string {
+  return [`Reference ${n}:`, `Setup: ${q.setup}`, ...q.parts.map(showPart)].join("\n");
+}
+
+const list = (items: string[]) => (items.length === 0 ? "  (none)" : items.map((i) => `  - ${i}`).join("\n"));
+
+/** Ask for one new block of the source's question type; the reply is raw, for `parseBlock`. */
+export async function generateBlock(args: {
+  source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number; ask: Ask;
+}): Promise<unknown> {
+  const { source, figure, difficulty, avoid, courseId, ask } = args;
+  const sections = [INSTRUCTIONS];
+  if (figure) {
+    sections.push(WITH_FIGURE);
+    if (figure.slots.length > 0) {
+      sections.push(`The figure is a set of pictured options labelled ${figure.slots.join(", ")}. A matching part is a choice part whose choices are exactly those labels.`);
+    }
+  } else {
+    sections.push(NO_FIGURE);
+  }
+  sections.push(
+    `Topic: ${source.topicName}\nQuestion type: ${source.typeName}`,
+    `Toolkit:\n${list(source.toolkit)}`,
+    `Mistakes students usually make in this topic:\n${list(source.usualMistakes)}`,
+    `Kinds of parts the references use: ${source.kinds.join(", ")}`,
+    source.references.slice(0, MAX_REFERENCES).map((q, i) => showReference(q, i + 1)).join("\n\n"),
+  );
+  if (figure) {
+    sections.push(`Printed on the figure:\n${list(figure.printed ?? [])}\nWhat the figure shows: ${figure.description ?? ""}`);
+  }
+  sections.push(`Difficulty: ${difficulty}`, `Questions already asked, which you must not repeat:\n${list(avoid)}`);
+
+  const content: Content = [];
+  if (figure?.imagePath) content.push({ type: "image", path: figure.imagePath });
+  content.push({ type: "text", text: sections.join("\n\n") });
+  return ask({ step: "generate", courseId, content, schema: BLOCK_SCHEMA, effort: "medium", maxTokens: 16000 });
+}
