@@ -258,6 +258,38 @@ Then the app's own generation path (`server/src/drill`) wrote 24 new blocks, 4 f
 **Changed after the measurement.** The final code review led to three changes: the verifier now sees lettered choices and must give both the letter and the text of its choice, which must agree; the pictured-options check accepts labels such as "Solid 1"; and a run that hits an unexpected error still writes its results. Because the first changes how answers are checked, 12 more blocks (2 per type) were produced with the new code: 12 of 12 served on the first attempt, 13 of 13 planted errors caught, median 31 seconds, $0.08 a block. The keys of those 12 were not reviewed.
 - Whether the blocks look like the real paper is for Ani to judge from `data/gentest/Math-241/blocks.md`. The reviewers thought the flux, triple-integral, solid-matching, limit and Green's theorem blocks read like real final questions, and the four double-integral blocks were short and routine. The controller read one block.
 
+### Stage 2b: the drill screen and loop on Math 241 (Dec 10, 2026)
+
+The app now runs as a local server with a page (`npm start`, then `http://127.0.0.1:5175`): pick the course, answer a block, check it, read the feedback, go on. Levels per topic are stored and move by the level rule. The next block is prepared while the current one is answered. Plan: `docs/superpowers/plans/2026-12-10-stage-2b-drill.md`. The look was chosen by having three directions drawn and scored by an independent reviewer (`docs/design/2026-12-10-drill-screen.md`).
+
+It was measured by a script that plays a student through the app's API on the real Math 241 database, answering two blocks in three correctly. The script reads each key from the database to do so; it is not a student.
+
+| Measure | Result | How it was measured |
+| --- | --- | --- |
+| Session with instant answers | 12 of 12 blocks served and graded, no error | Script, run 1. $1.56 including grading |
+| Restart in the middle | The block left open before the restart came back with the same id and no wait; ready blocks were kept | Script: the server was stopped after block 5 and started again |
+| Answer leaked before commit | 0 of 20 blocks | Script searched every pre-commit response for the block's steps, deciding steps, named mistakes and key field names; unit tests assert the same |
+| Wait before a block, instant answers | 20 to 105 seconds before 11 of 12 blocks | Run 1. An instant answer gives the app no time to prepare ahead, so this is the time to produce a block, not what a student would see |
+| Wait before a block, 75 seconds of thinking per block | none before 7 of 8 blocks; 50 seconds before the first, when nothing was ready | Run 2 |
+| Time to produce one block in the app | mean 41 s, longest 105 s | Database, all blocks of both runs |
+| Topics reached | 4 of 13 in run 1; 7 of 13 over both runs (20 blocks) | Script log |
+| Levels | moved up on two correct blocks on different question types and down on two misses running, as the rule says | Script log, read by the controller |
+| Repeats among served blocks | 1 of 10, a borderline case (same region, different density, order and second part) | `gentest` on the three types that repeated in stage 2a, read by a reviewer. Stage 2a had about 6 of 12 |
+| Repeats caught and discarded | 6, all of them real | Same reviewer read each discarded attempt |
+
+**Against the pass marks.** The session, the restart, the leak check and repeats pass. The waiting mark (no wait before at least 8 of 12 blocks) was written for the instant-answer run and fails there, 1 of 12; with thinking time it is 7 of 8. The honest reading: a student who takes about a minute or more per block will rarely wait, and one who answers in a few seconds always will.
+
+**What is not right yet.**
+
+- **A type runs out of questions.** The double-integral type has two usable figures, and each figure fixes the region. After one block per figure every further attempt was a repeat and was discarded, so that type served 2 blocks of 4 and paid for 6 wasted attempts. The design's answer (ask a different quantity about the same figure, and let a type repeat only in a later session) is not built.
+- **Topics are uneven at the start.** With every level at 2 the rule picks by exam share, so the largest topics alternate: Flux was 5 of the first 12 blocks. It spreads as levels rise. Review blocks and retests, which would widen it, are not built.
+- **The first block of a session takes about a minute** when nothing is ready.
+- Key accuracy was not measured again. Stage 2a's result stands for the same generator and checker, apart from the tighter instruction about repeats.
+
+**Not measured.** A real student. Whether the feedback helps. Grading of typed formulas by the judge on answers a student would actually type (the script typed the key or "0"). The page itself beyond unit tests, an accessibility audit and screenshots of a fixture; no session was driven through the browser.
+
+**Spend.** $3.66 for this stage. $24.81 in total so far.
+
 ## Approaches
 
 ### How figures are produced
@@ -428,7 +460,7 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
 | 0c. Figure-cropping retest | Done; both courses pass on one reviewer's reading, Math at the line (see the limits above). Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
 | 1. Ingestion | Database, PDF pipeline, review screen. Built in two parts (Dec 10): 1a is the pipeline and database, run from a command (plan: `docs/superpowers/plans/2026-12-10-stage-1a-ingestion-pipeline.md`); 1b is the review screen, planned once 1a is measured. 1a is built and measured (see Stage 1a): every mark passes except Math 241 figures, which miss by one crop | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
-| 2a. Generation in the app | Cut-down path (Dec 10): generation, code checks and verification as app code, measured on Math 241 including parts that are not multiple choice. Math 241 and a stats course are the priority courses; PHYS 212 is now only a regression check. Plan: `docs/superpowers/plans/2026-12-10-stage-2a-generation.md`. A bare screen and drill loop follow as 2b. Done (see Stage 2a): 0 wrong keys in 24 blocks; repeated questions are the open defect | At most 1 wrong key in 20 served blocks, no block contradicting its figure |
+| 2a. Generation in the app | Cut-down path (Dec 10): generation, code checks and verification as app code, measured on Math 241 including parts that are not multiple choice. Math 241 and a stats course are the priority courses; PHYS 212 is now only a regression check. Plan: `docs/superpowers/plans/2026-12-10-stage-2a-generation.md`. The screen and drill loop are stage 2b (plan: `docs/superpowers/plans/2026-12-10-stage-2b-drill.md`), built and measured: see Stage 2b. Done (see Stage 2a): 0 wrong keys in 24 blocks; repeated questions are the open defect | At most 1 wrong key in 20 served blocks, no block contradicting its figure |
 | 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, starting levels, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
 | 3. Side lane | Chat with no answer before commit, raw exchanges and notes into the learner state | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail |
 | 4. Second course and write-up | Math 241 through the same pipeline with no code changes specific to it; measurements; README | Math 241 goes from PDFs to first block in under 30 minutes; the repository shows the numbers |
