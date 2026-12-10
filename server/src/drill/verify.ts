@@ -12,6 +12,10 @@ export type Solved = {
 };
 /** `order[i]` is the shown order of part i's choices, as original indexes; empty for a part that is not a choice part. */
 export type Verification = { parts: Solved[]; figureConflict: string; order: number[][] };
+/** A part whose written answer went to the judge: the key, the verifier's answer and the judge's verdict. */
+export type Judged = { label: string; key: string; answer: string; equivalent: boolean };
+/** `judged` lists every part the judge was asked about, in part order. */
+export type Comparison = { agrees: boolean; reasons: string[]; judged: Judged[] };
 
 const INSTRUCTIONS = `\
 Solve the exam question below. You are checking it before it is given to a student, and it may be faulty.
@@ -118,7 +122,9 @@ export async function verifyBlock(args: { block: Block; figurePath: string | nul
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Why the verifier's answer to this part does not match the key, or null if it matches. Never throws on a bad reply. */
-async function disagreement(part: Part, s: Record<string, unknown>, order: unknown, courseId: number, ask: Ask): Promise<string | null> {
+async function disagreement(
+  part: Part, s: Record<string, unknown>, order: unknown, courseId: number, ask: Ask, judged: Judged[],
+): Promise<string | null> {
   if (s.status !== "answered") return `the verifier's status is ${typeof s.status === "string" ? s.status : "missing"}`;
   if (s.giveaway !== false) return s.giveaway === true ? "the verifier says it can be answered without solving it" : "the verifier's giveaway flag is missing";
   switch (part.kind) {
@@ -141,6 +147,7 @@ async function disagreement(part: Part, s: Record<string, unknown>, order: unkno
     case "self_marked": {
       if (typeof s.answerText !== "string" || s.answerText.trim() === "") return "the verifier gave no written answer";
       const same = await judgeEquivalent({ prompt: part.prompt, key: part.answer, answer: s.answerText, courseId, ask });
+      judged.push({ label: part.label, key: part.answer, answer: s.answerText, equivalent: same });
       return same ? null : "the verifier's answer is not equivalent to the key";
     }
   }
@@ -148,8 +155,8 @@ async function disagreement(part: Part, s: Record<string, unknown>, order: unkno
 
 const unwrapped = (label: string): string => normalLabel(label).replace(/^\((.*)\)$|^\[(.*)\]$/, (_m, a?: string, b?: string) => (a ?? b ?? "").trim());
 
-/** The block part a reply label names: exact, then normalised, then normalised without surrounding brackets. */
-function findPart(block: Block, label: string): number {
+/** The index of the block part a reply label names: exact, then normalised, then normalised without surrounding brackets; -1 if none. */
+export function findPart(block: Block, label: string): number {
   const tiers: Array<(l: string) => string> = [(l) => l, normalLabel, unwrapped];
   for (const norm of tiers) {
     const at = block.parts.findIndex((p) => norm(p.label) === norm(label));
@@ -159,9 +166,10 @@ function findPart(block: Block, label: string): number {
 }
 
 /** Decides in code whether the verifier's answers agree with the key. Only errors from `ask` propagate. */
-export async function compareBlock(args: { block: Block; verification: Verification; courseId: number; ask: Ask }): Promise<{ agrees: boolean; reasons: string[] }> {
+export async function compareBlock(args: { block: Block; verification: Verification; courseId: number; ask: Ask }): Promise<Comparison> {
   const { block, verification, courseId, ask } = args;
   const reasons: string[] = [];
+  const judged: Judged[] = [];
   const v: unknown = verification;
   const solved = isObject(v) && Array.isArray(v.parts) ? v.parts : [];
   const order = isObject(v) && Array.isArray(v.order) ? v.order : [];
@@ -185,7 +193,7 @@ export async function compareBlock(args: { block: Block; verification: Verificat
       reasons.push(`part ${part.label}: answered twice by the verifier`);
       continue;
     }
-    const why = await disagreement(part, found[0] as Record<string, unknown>, order[i], courseId, ask);
+    const why = await disagreement(part, found[0] as Record<string, unknown>, order[i], courseId, ask, judged);
     if (why) reasons.push(`part ${part.label}: ${why}`);
   }
   const conflict = isObject(v) ? v.figureConflict : undefined;
@@ -193,5 +201,5 @@ export async function compareBlock(args: { block: Block; verification: Verificat
     reasons.push(`figure conflict: ${typeof conflict === "string" ? conflict : "the verifier's figure note is malformed"}`);
   }
   if (!isObject(v)) reasons.push("the verification is malformed");
-  return { agrees: reasons.length === 0, reasons };
+  return { agrees: reasons.length === 0, reasons, judged };
 }

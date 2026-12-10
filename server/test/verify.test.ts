@@ -117,6 +117,15 @@ describe("compareBlock", () => {
     expect((await compare(block(expr()), s, [[]], mk(false).ask)).agrees).toBe(false);
   });
 
+  it("lists each judged part with its key, the verifier's answer and the verdict; others are not listed", async () => {
+    const fake = new FakeAskSeq([{ equivalent: false, reason: "r" }]);
+    const parts = [camel(solved({ choice: 3 })), camel(solved({ label: "c", answer_text: "VER-ANSWER" }))];
+    const r = await compare(block(choice(), expr()), parts, [[0, 1, 2, 3, 4], []], fake.ask);
+    expect(r.judged).toEqual([{ label: "c", key: "KEY-EXPR", answer: "VER-ANSWER", equivalent: false }]);
+    const none = await compare(block(value()), [camel(solved({ label: "b", value: 0.5 }))], [[]], never);
+    expect(none.judged).toEqual([]);
+  });
+
   it("self_marked parts are judged too", async () => {
     const fake = new FakeAskSeq([{ equivalent: true, reason: "" }]);
     const b = block({ ...expr(), kind: "self_marked" });

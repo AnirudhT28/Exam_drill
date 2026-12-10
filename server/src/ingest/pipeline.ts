@@ -57,7 +57,7 @@ class PaperFailure extends Error {
 }
 
 /** Runs at most `n` tasks at once; a finished task hands its slot to the next one waiting. */
-function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
+export function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
   let active = 0;
   const waiting: Array<() => void> = [];
   return async (task) => {

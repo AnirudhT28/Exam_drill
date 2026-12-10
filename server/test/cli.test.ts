@@ -42,4 +42,17 @@ describe("cli", () => {
     expect(missing.code).toBe(1);
     expect(missing.err).toMatch(/no course named "Nope"/);
   }, 30_000);
+
+  it("gentest names a missing course and exits 1, and rejects a bad number", () => {
+    const dir = tmpDir();
+    const missing = cli(dir, "gentest", "--course", "Nope", "--data", "store");
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/no course named "Nope"/);
+    const bad = cli(dir, "gentest", "--course", "Nope", "--per-type", "x");
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/--per-type/);
+    const ids = cli(dir, "gentest", "--course", "Nope", "--type-ids", "3,x");
+    expect(ids.code).toBe(1);
+    expect(ids.err).toMatch(/--type-ids/);
+  }, 30_000);
 });

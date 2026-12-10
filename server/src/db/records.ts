@@ -350,3 +350,23 @@ export function typeForGeneration(db: Db, typeId: number): GenerationSource | nu
     needsFigure: all.length > 0,
   };
 }
+
+/**
+ * The course's question types with how many reference questions each has (on papers that are not excluded and have
+ * no error, as `typeForGeneration` counts them), most first, ties by id.
+ */
+export function questionTypesOf(db: Db, courseId: number): Array<{ id: number; name: string; excluded: boolean; references: number }> {
+  const rows = db.prepare(
+    `SELECT t.id AS id, t.name AS name, t.excluded AS excluded, COUNT(p.id) AS refs
+     FROM question_type t
+     JOIN topic o ON o.id = t.topic_id
+     LEFT JOIN source_question q ON q.type_id = t.id
+     LEFT JOIN paper p ON p.id = q.paper_id AND p.excluded = 0 AND p.error IS NULL
+     WHERE o.course_id = ? GROUP BY t.id ORDER BY refs DESC, t.id`,
+  ).all(courseId) as Row[];
+  return rows.map((r) => ({ id: r.id, name: r.name, excluded: r.excluded === 1, references: r.refs }));
+}
+
+export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void {
+  db.prepare("UPDATE question_type SET excluded = ? WHERE id = ?").run(excluded ? 1 : 0, typeId);
+}
