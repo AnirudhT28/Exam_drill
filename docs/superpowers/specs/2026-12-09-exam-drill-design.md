@@ -34,6 +34,7 @@ It is also a project Ani can show, in his own repository.
 - Teaching a course from zero.
 - Inventing new figures. Version 1 reuses figures from the papers (see Approaches).
 - Serving original past-paper questions verbatim as drill items.
+- Placement and mock mode (cut on Dec 10; see Later versions).
 
 **Anti-goals**
 
@@ -243,7 +244,7 @@ Each block is produced by fresh, self-contained requests.
 7. **Serve and grade.** With each answer the student taps a confidence (guess, unsure, sure) and may write a thinking note (see Confidence). `choice` and `value` parts are graded by the app. `expression` parts are graded by Claude. `self_marked` parts are marked by the student.
 8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason. Every wrong part is given a mistake class. The solution is always shown, even if the student skips the narrower question. A named mistake is worded as a possibility ("this answer can come from..."), because one wrong choice can have several causes.
 
-**Commit and reveal (Dec 10).** A block is committed as a whole, never part by part. No key, solution step or named mistake leaves the server before the commit, so one part's explanation cannot answer another. In placement and mock mode nothing is revealed until the whole run is submitted.
+**Commit and reveal (Dec 10).** A block is committed as a whole, never part by part. No key, solution step or named mistake leaves the server before the commit, so one part's explanation cannot answer another.
 
 **Report a block (Dec 10).** Every served block has a "this is wrong" button. It removes the block from the evidence, the mistake log and the retest queue, and stores it for inspection. The verify step can still pass a block whose key or explanation is wrong when both requests share a mistake; this is the way out.
 9. **Update the state** and apply the level rule.
@@ -259,9 +260,9 @@ Each block is produced by fresh, self-contained requests.
 3. The rule the part needs, by name.
 4. The first solution step.
 
-Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint. A block where rung 3 or 4 was shown on any part, or where the student sent a side-lane message before committing, counts as "with a hint". The deepest rung used is stored as evidence. Hints are available before the student commits and are off in mock mode. The verifier never sees the rungs.
+Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint. A block where rung 3 or 4 was shown on any part, or where the student sent a side-lane message before committing, counts as "with a hint". The deepest rung used is stored as evidence. Hints are available before the student commits. The verifier never sees the rungs.
 
-**Confidence and thinking note (Dec 10, call).** Before committing a block the student taps guess, unsure or sure for it, and may type a line on how they got there. A correct block marked guess changes nothing, as if it were neither correct nor a miss. A missed block is a miss whatever the confidence, so marking everything guess protects nothing. A miss marked sure is flagged as a confident miss; the flag is stored beside the mistake class and does not replace it. The thinking note is stored with the mistake log entry and sent with later generation requests on that topic. Both are off in mock mode.
+**Confidence and thinking note (Dec 10, call).** Before committing a block the student taps guess, unsure or sure for it, and may type a line on how they got there. A correct block marked guess changes nothing, as if it were neither correct nor a miss. A missed block is a miss whatever the confidence, so marking everything guess protects nothing. A miss marked sure is flagged as a confident miss; the flag is stored beside the mistake class and does not replace it. The thinking note is stored with the mistake log entry and sent with later generation requests on that topic.
 
 **Mistake classes (Dec 10, call).** Every logged mistake has one class:
 
@@ -289,7 +290,7 @@ A sixth value, unknown, is used when the cause cannot be told. For a `choice` pa
 
 **Speed (Dec 10).** The target is a wait of at most 30 seconds for a block in a course that has been used before. Stage 0 measured 5 of 20 single blocks over 30 seconds, so the target depends on the buffer. Stage 2 reports the 95th-percentile wait and how often the buffer had no fitting block. If a fitting block is taking longer, the app offers a buffered block on another topic.
 
-**Placement.** The first visit to a course serves one exam-level block per topic, heaviest topics first, up to 10 blocks, with no feedback, hints or side lane until the end. A correct block starts the topic at 3, or at 2 if it was marked guess. A block that is neither correct nor a miss starts it at 2, and a miss at 1. Topics beyond the tenth stay at 0. Placement never starts a topic above 3.
+**Starting levels (Dec 10, call).** Version 1 has no placement run. Every topic starts at level 2, and the level rule moves it from there: two misses in a row take it to 1, where the next block is an easy one. The student can set any topic to 0 from the skill map to get worked blocks on it.
 
 ### The side lane
 
@@ -299,13 +300,9 @@ The chat resets on every new block. Each message is its own request carrying the
 
 **What is kept (Dec 10).** The raw exchanges of a block are stored with it. They are sent with the feedback request for that block and with the next three generation requests on the same topic, newest first and cut to 2,000 tokens in total, so the generator sees what the student actually asked and no request grows with the session. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. The notes are kept for good; the raw exchanges are dropped from requests after those three blocks.
 
-### Mock mode
-
-A full paper in the proportions and format of the papers with the highest weight, at the exam's time limit, with the side lane, hints and confidence off. Every block of the paper is generated and verified before the timer starts. Results feed the same skill map.
-
 ### The screen
 
-One screen, two lanes: the block on the left with its figure, the chat on the right, and a strip along the bottom with the skill map, a button for the formula sheet, and mock mode. A course picker and the ingestion review screen are separate views.
+One screen, two lanes: the block on the left with its figure, the chat on the right, and a strip along the bottom with the skill map, and a button for the formula sheet. A course picker and the ingestion review screen are separate views.
 
 ### Platform (call)
 
@@ -331,8 +328,8 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
 | 0c. Figure-cropping retest | Done; both courses pass on one reviewer's reading, Math at the line (see the limits above). Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
 | 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
-| 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
-| 3. Side lane and mock mode | Chat with no answer before commit, raw exchanges and notes into the learner state; timed mock papers | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail; a timed mock runs |
+| 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, starting levels, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
+| 3. Side lane | Chat with no answer before commit, raw exchanges and notes into the learner state | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail |
 | 4. Second course and write-up | Math 241 through the same pipeline with no code changes specific to it; measurements; README | Math 241 goes from PDFs to first block in under 30 minutes; the repository shows the numbers |
 
 **Stop rule for stage 0b.** If fewer than 9 in 10 questions are extracted correctly, or more than 1 in 5 figures is cropped or matched wrongly before review, ingestion is reworked before any screen is built.
@@ -350,6 +347,13 @@ Node is not installed on Ani's machine and must be installed first. Model output
 - **Generality:** the second course needs no code written for it.
 - **Setup cost:** a new course goes from PDFs to first block in under 30 minutes.
 
+## Later versions
+
+Cut from version 1 on Dec 10, to be added only if real sessions show the need:
+
+- **Placement.** One exam-level block per topic on the first visit, heaviest topics first, up to 10 blocks, with no feedback, hints or side lane until the end. A correct block starts the topic at 3 (2 if marked guess), a block that is neither correct nor a miss at 2, and a miss at 1. Never above 3.
+- **Mock mode.** A full paper in the proportions and format of the papers with the highest weight, at the exam's time limit, with the side lane, hints and confidence off. Every block is generated and verified before the timer starts, and nothing is revealed until the paper is submitted. Results feed the same skill map.
+
 ## Borrowed ideas
 
 LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tutoring app. It was read on Dec 10 and these ideas come from its practice mode: checking a figure crop by looking at it, hiding the answer from the side chat while a question is open, passing raw side-chat exchanges on, a hint ladder, mistake classes, retests in a new form and mixed topic order, confidence with each answer, and hunting for shortcuts before posing. Only the ideas are used. No code or prompt text is copied, so its licence does not apply to this repository. Exam Drill stays a separate app: it was considered as a LearnHarness plugin and rejected because that app keeps one long conversation, which is the decay this design avoids.
@@ -364,8 +368,8 @@ LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tu
 
 ## Open
 
-- Ani approved the Dec 10 changes as a list. The details marked (Dec 10, call) are unconfirmed: the four rungs and which count as a hint, the three confidence levels and their effect, the five mistake classes and the slip rule, the retest gap of two blocks, the shortcut check's discard rule, the report button, the placement rule and the buffer rule.
-- A GPT-6.2 review of this design on Dec 10 suggested cutting version 1 to a smaller loop: no placement, no mock mode, no self-marked parts, no automatic mistake classes and no reuse of side-lane exchanges until a real session shows the need. Not decided.
+- Ani approved the Dec 10 changes as a list. The details marked (Dec 10, call) are unconfirmed: the four rungs and which count as a hint, the three confidence levels and their effect, the five mistake classes and the slip rule, the retest gap of two blocks, the shortcut check's discard rule, the report button, the starting level of 2 and the buffer rule.
+- A GPT-6.2 review of this design on Dec 10 suggested cutting version 1 to a smaller loop. Decided Dec 10: placement and mock mode are cut (see Later versions); self-marked parts, mistake classes and reuse of side-lane exchanges stay.
 - Ani has not confirmed the items marked (call): ingestion first, the TypeScript platform, worked blocks and the low-level rules, the evidence unit, how usual mistakes are found, how non-choice parts are verified, and the $20 default ceiling.
 - Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
 - The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.
