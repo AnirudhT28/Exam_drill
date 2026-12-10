@@ -47,7 +47,7 @@ export function splitMath(text: string): Piece[] {
 }
 
 /** Limits on every render, so model text cannot draw a huge rule or expand macros without end. */
-const LIMITS: KatexOptions = { strict: "ignore", maxSize: 20, maxExpand: 200 };
+const LIMITS: KatexOptions = { strict: "ignore", maxSize: 20, maxExpand: 1000 };
 
 class Blocked extends Error {}
 

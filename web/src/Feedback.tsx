@@ -78,7 +78,10 @@ function Pair({ part, result }: { part: StudentPart; result: FeedbackPart }) {
 
 /** Every choice in the order shown, tagged with the student's choice and the correct one. */
 function Choices({ part, result }: { part: StudentPart; result: FeedbackPart }) {
-  const { yourChoice: chosen, correctChoice: correct } = result;
+  // Feedback stored before the indexes were added has only the texts: match those.
+  const byText = (text: string) => (text === "" ? null : part.choices.indexOf(text) < 0 ? null : part.choices.indexOf(text));
+  const chosen = result.yourChoice !== undefined ? result.yourChoice : byText(result.yourAnswer);
+  const correct = result.correctChoice !== undefined ? result.correctChoice : byText(result.correctAnswer);
   return (
     <>
       <ul className="optlist" role="list" aria-label="Choices">

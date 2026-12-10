@@ -269,7 +269,6 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
 
   const show = useCallback((result: NextResult) => {
     if (!alive.current) return;
-    setProblem(null);
     if (result.state !== "preparing") preparing.current = null;
     switch (result.state) {
       case "block":
@@ -278,6 +277,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
         // Typed answers stay while the same block is shown again, for instance after a failed commit.
         if (shownId.current !== result.block.questionId) {
           setEntered({});
+          setProblem(null);
           say(`New question: ${result.block.topic}.`);
         }
         shownId.current = result.block.questionId;
@@ -303,17 +303,34 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
     }
   }, [loadMap, say]);
 
-  const request = useCallback(async (call: () => Promise<NextResult>) => {
+  /** Shows what the server answered; the result, or null when it could not be had. */
+  const request = useCallback(async (call: () => Promise<NextResult>): Promise<NextResult | null> => {
     try {
-      show(await call());
+      const result = await call();
+      show(result);
+      return result;
     } catch (error) {
-      if (!alive.current) return;
+      if (!alive.current) return null;
       say(error instanceof ApiError ? SERVER_ERROR : "The drill server did not answer.");
       setScreen({ kind: error instanceof ApiError ? "server error" : "offline" });
+      return null;
     }
   }, [show, say]);
 
   const next = useCallback(() => request(() => api.next(course.id)), [request, api, course.id]);
+
+  /** A step the student asked for: the notes of the last screen go. */
+  const moveOn = (call: () => Promise<NextResult> = () => api.next(course.id)) => {
+    setProblem(null);
+    void request(call);
+  };
+
+  /** The question was reported or replaced elsewhere: say so, and show what comes next. */
+  const closedElsewhere = async () => {
+    const result = await next();
+    if (!alive.current) return;
+    setProblem(`This question was closed in another tab. ${result?.state === "preparing" ? "The next one is being prepared." : "Here is the next one."}`);
+  };
 
   useEffect(() => {
     alive.current = true;
@@ -378,8 +395,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
           `This month’s spending limit is reached${m ? ` (${money(m.spentThisMonth)} of ${money(m.ceiling)})` : ""}, so a typed formula cannot be checked. Your answers are kept here.`,
         );
       } else {
-        await next();
-        setProblem("This question was closed in another tab. Here is the next one.");
+        await closedElsewhere();
       }
     } catch (error) {
       if (alive.current) {
@@ -404,7 +420,11 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
     } else {
       // Already marked, perhaps in another tab: the stored feedback comes back from a repeated commit.
       const stored = await api.commit(course.id, block.questionId, answersFor(block, entered));
-      if (stored.state !== "marked") return;
+      if (!alive.current) return;
+      if (stored.state !== "marked") {
+        if (stored.state === "not current") await closedElsewhere();
+        return;
+      }
       feedback = stored.feedback;
       setProblem(`Part ${letter(label)} was already marked.`);
     }
@@ -425,10 +445,10 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       return;
     }
     void loadMap();
-    await next();
+    moveOn();
   };
 
-  const tryAgain = <button type="button" className="btn" onClick={() => void next()}>Try again</button>;
+  const tryAgain = <button type="button" className="btn" onClick={() => moveOn()}>Try again</button>;
   let body: ReactNode;
   switch (screen.kind) {
     case "loading":
@@ -446,21 +466,26 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       body = (
         <>
           <BlockHead api={api} block={screen.block} heading={heading} />
-          <Feedback block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => void next()} onReport={() => void report()} />
+          <Feedback block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()} />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
         </>
       );
       break;
     case "preparing":
-      body = <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} heading={heading} />;
+      body = (
+        <>
+          <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} heading={heading} />
+          {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+        </>
+      );
       break;
     case "failed":
       body = (
         <Stop
           title={screen.topic ? `No question on ${screen.topic} this time.` : "No question this time."} heading={heading}
           actions={<>
-            <button type="button" className="btn secondary" onClick={() => void next()}>Try again</button>
-            <button type="button" className="btn" onClick={() => void request(() => api.skipTopic(course.id))}>Another topic</button>
+            <button type="button" className="btn secondary" onClick={() => moveOn()}>Try again</button>
+            <button type="button" className="btn" onClick={() => moveOn(() => api.skipTopic(course.id))}>Another topic</button>
           </>}
         >
           {screen.reason}

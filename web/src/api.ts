@@ -14,7 +14,9 @@ export type StudentBlock = {
 };
 export type FeedbackPart = {
   label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[];
-  decidingStep: string; correctChoice: number | null; yourChoice: number | null; selfMarked?: boolean;
+  decidingStep: string;
+  /** Absent from feedback stored before the indexes were added. */
+  correctChoice?: number | null; yourChoice?: number | null; selfMarked?: boolean;
 };
 export type Feedback = {
   questionId: number; evidence: "correct" | "miss" | "neutral"; parts: FeedbackPart[];

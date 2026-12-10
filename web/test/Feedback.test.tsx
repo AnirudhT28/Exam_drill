@@ -42,6 +42,21 @@ describe("feedback", () => {
     expect(within(b).getAllByRole("listitem").length).toBeGreaterThanOrEqual(6);
   });
 
+  it("stored feedback without choice indexes still tags the choices by their text", () => {
+    const old = {
+      ...feedback,
+      parts: feedback.parts.map((p) => {
+        if (p.label !== "b") return p;
+        const { correctChoice: _c, yourChoice: _y, ...rest } = p;
+        return rest as typeof p;
+      }),
+    };
+    show(old);
+    const rows = within(within(partOf("b")).getByRole("list", { name: "Choices" })).getAllByRole("listitem");
+    expect(rows[1]!.textContent).toContain("your choice");
+    expect(rows[2]!.textContent).toContain("correct");
+  });
+
   it("a right part keeps its working behind a button that stays in place and says whether it is open", async () => {
     const user = userEvent.setup();
     show();

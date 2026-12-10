@@ -256,7 +256,7 @@ describe("drill session", () => {
       if (part.kind === "choice") for (const m of part.mistakes) if (m !== null) expect(json).not.toContain(m);
     }
     expect(json).not.toContain("SECRET");
-    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(json).not.toContain(`"${name}"`);
+    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance", "correctChoice", "yourChoice", "correctAnswer", "selfMarked", "yourAnswer"]) expect(json).not.toContain(`"${name}"`);
     expect(s.first).toEqual({
       questionId: row.id, topic: "T1", type: "ty1", difficulty: "exam", figure: null, setup: row.block.setup,
       parts: [

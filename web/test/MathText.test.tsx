@@ -68,6 +68,13 @@ describe("MathText", () => {
     expect(bomb.querySelector(".katex")).toBeNull();
   });
 
+  it("a long aligned derivation renders", () => {
+    const lines = Array.from({ length: 12 }, (_, i) => `x_{${i}} &= a\\,b\\,c\\,d\\,x_{${i + 1}} + ${i} \\iff y_{${i}} = ${i} \\iff z_{${i}}\\,\\,= 0`).join(" \\\\ ");
+    const el = html(`$$\\begin{aligned} ${lines} \\end{aligned}$$`);
+    expect(el.querySelector(".katex-display")).not.toBeNull();
+    expect(el.textContent).not.toMatch(/^\$\$/);
+  });
+
   it("maths is marked not to be translated, and never placed in a div inside the paragraph", () => {
     const el = html("So $$x$$ and $y$.");
     expect(el.querySelectorAll("[translate=no]")).toHaveLength(2);

@@ -158,6 +158,31 @@ describe("drill view", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/);
   });
 
+  it("a commit that finds the question closed elsewhere keeps its note while the next one is prepared", async () => {
+    const api = fakeApi([{ state: "block", block }, { state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }]);
+    api.commit.mockResolvedValueOnce({ state: "not current" });
+    const { user } = await shown(api);
+    await answerAll(user);
+    await user.click(check());
+    expect((await screen.findByRole("alert")).textContent).toBe("This question was closed in another tab. The next one is being prepared.");
+    await screen.findByText(/Writing a question on Multiple integrals, then/);
+    // The note stays through the polls.
+    await waitFor(() => expect(api.next.mock.calls.length).toBeGreaterThanOrEqual(3), { timeout: 2500 });
+    expect(screen.getByRole("alert").textContent).toBe("This question was closed in another tab. The next one is being prepared.");
+  });
+
+  it("a self-mark refused for a question closed elsewhere says so and moves on", async () => {
+    const api = fakeApi([{ state: "block", block }, { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }]);
+    const { user } = await shown(api);
+    await answerAll(user);
+    await user.click(check());
+    api.selfMark.mockResolvedValueOnce({ state: "not allowed" });
+    api.commit.mockResolvedValueOnce({ state: "not current" });
+    await user.click(await screen.findByRole("button", { name: "I had this right" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This question was closed in another tab. Here is the next one.");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/);
+  });
+
   it("a self-marked part offers I had this right after commit, and calls the route once", async () => {
     const { api, user } = await shown();
     await answerAll(user);

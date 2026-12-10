@@ -135,7 +135,7 @@ describe("http api", () => {
     const row = questionById(w.db, shown.json.block.questionId)!;
     expect(shown.text).not.toContain("SECRET");
     for (const part of row.block.parts) for (const secret of [...part.steps, part.decidingStep]) expect(shown.text).not.toContain(secret);
-    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(shown.text).not.toContain(`"${name}"`);
+    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance", "correctChoice", "yourChoice", "correctAnswer", "selfMarked", "yourAnswer"]) expect(shown.text).not.toContain(`"${name}"`);
     expect(shown.json.block.figure).toEqual({ id: w.figureId, description: "A bowl closed by a flat disc." });
     const again = await s.call("POST", `/courses/${w.courseId}/next`);
     expect(again.json.block.questionId).toBe(shown.json.block.questionId);
