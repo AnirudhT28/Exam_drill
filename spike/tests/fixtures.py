@@ -4,7 +4,7 @@ import os
 
 import fitz
 
-from spike.ingest.llm import StoppedEarly
+from spike.ingest.llm import MAX_TOKENS, StoppedEarly
 
 PAGE_W, PAGE_H = 595, 842
 
@@ -97,6 +97,25 @@ class FakeAsk:
     def __call__(self, content, schema, ledger, effort="medium"):
         self.content = content
         return copy.deepcopy(self.returning)
+
+
+class FakeAskSeq:
+    """Stand-in for llm.ask that returns a copy of the next reply on each call.
+
+    Records each call's content in `.contents` and keyword arguments in `.calls`."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.contents = []
+        self.calls = []
+
+    def __call__(self, content, schema, ledger, effort="medium", max_tokens=MAX_TOKENS):
+        if len(self.contents) >= len(self.replies):
+            raise AssertionError("called %d times with only %d replies"
+                                 % (len(self.contents) + 1, len(self.replies)))
+        self.contents.append(content)
+        self.calls.append({"effort": effort, "max_tokens": max_tokens})
+        return copy.deepcopy(self.replies[len(self.contents) - 1])
 
 
 def raising(exc):
