@@ -37,8 +37,9 @@ const HELD_BACK = 1;
 const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03 };
 
 /** The only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
+let client: Anthropic | null = null;
 export const sendToModel: Send = async (body) => {
-  const client = new Anthropic();
+  client ??= new Anthropic();
   const message = await client.messages.stream(body as unknown as Anthropic.MessageStreamParams).finalMessage();
   const block = message.content.find((b) => b.type === "text");
   return {
@@ -63,7 +64,11 @@ export function makeAsk(db: Database, send: Send = sendToModel, now: () => Date 
   let setAside = 0;
   return async (request) => {
     const likely = LIKELY_COST[request.step];
-    const ceiling = Number(getSetting(db, "spend_ceiling", "20"));
+    const ceilingSetting = getSetting(db, "spend_ceiling", "20");
+    const ceiling = Number(ceilingSetting);
+    if (ceilingSetting.trim() === "" || !Number.isFinite(ceiling)) {
+      throw new Error(`setting spend_ceiling is not a number: "${ceilingSetting}"`);
+    }
     const spent = spentThisMonth(db, now());
     if (spent + setAside + likely > ceiling - HELD_BACK) {
       throw new OverCeiling(
@@ -87,7 +92,11 @@ export function makeAsk(db: Database, send: Send = sendToModel, now: () => Date 
         dollars: reply.tokensIn * PRICE_IN + reply.tokensOut * PRICE_OUT,
       });
       if (reply.stopReason !== "end_turn") throw new StoppedEarly(reply.stopReason);
-      return JSON.parse(reply.text);
+      try {
+        return JSON.parse(reply.text);
+      } catch {
+        throw new Error(`model reply to the ${request.step} step was not JSON`);
+      }
     } finally {
       setAside -= likely;
     }

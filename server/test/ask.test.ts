@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { openDb } from "../src/db/open.js";
-import { setSetting, spentThisMonth } from "../src/db/records.js";
+import { addSpend, setSetting, spentThisMonth } from "../src/db/records.js";
 import { makeAsk, OverCeiling, StoppedEarly, type Reply, type Send, type SendBody } from "../src/llm/ask.js";
 import { tmpDir } from "./fixtures.js";
 
@@ -74,5 +74,40 @@ describe("ask", () => {
     expect(bodies[0]!.output_config.effort).toBe("medium");
     expect(bodies[0]!.output_config.format).toEqual({ type: "json_schema", schema: { type: "object" } });
     expect(bodies[0]!.messages[0]!.content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" } });
+  });
+
+  it("refuses when the ceiling setting is not a number, without sending", async () => {
+    for (const bad of ["$20", "abc", ""]) {
+      const { db, ask, bodies } = setup();
+      setSetting(db, "spend_ceiling", bad);
+      await expect(ask({ step: "solve", ...rest })).rejects.toThrow(/spend_ceiling/);
+      expect(bodies).toHaveLength(0);
+    }
+  });
+
+  it("refuses when recorded spend alone leaves no room", async () => {
+    const { db, ask, bodies } = setup();
+    setSetting(db, "spend_ceiling", "5");
+    addSpend(db, { at: now, courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: 3.99 });
+    await expect(ask({ step: "extract", ...rest })).rejects.toThrow(OverCeiling); // 3.99 + 0.60 > 4
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("uses a ceiling of 20 when none is stored", async () => {
+    const { db, ask } = setup();
+    addSpend(db, { at: now, courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: 18.5 });
+    await expect(ask({ step: "extract", ...rest })).rejects.toThrow(OverCeiling); // 18.5 + 0.6 > 19
+    await expect(ask({ step: "solve", ...rest })).resolves.toEqual({}); // 18.5 + 0.05 <= 19
+  });
+
+  it("a reply that is not JSON raises an error naming the step, and stays paid for", async () => {
+    const { db, ask } = setup({ text: "not json", tokensOut: 1_000_000 });
+    await expect(ask({ step: "map", ...rest })).rejects.toThrow(/map step was not JSON/);
+    expect(spentThisMonth(db, now)).toBeCloseTo(20);
+  });
+
+  it("a reply with no text block raises the same error", async () => {
+    const { ask } = setup({ text: "" });
+    await expect(ask({ step: "pair", ...rest })).rejects.toThrow(/pair step was not JSON/);
   });
 });
