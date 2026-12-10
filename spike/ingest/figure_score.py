@@ -20,9 +20,12 @@ def _tally(crops, verdicts, field, names):
 
 
 def score(manifest, review, baseline):
-    verdicts = review.get("verdicts", {})
-    rejections = review.get("rejections", {})
     crops, rejected = manifest["crops"], manifest["rejected"]
+    matches = review.get("run_id") == manifest["run_id"]
+    # Verdicts written for another run say nothing about this run's crops.
+    verdicts = (review.get("verdicts") or {}) if matches else {}
+    rejections = (review.get("rejections") or {}) if matches else {}
+    pilot = manifest.get("only") is not None
 
     unreviewed = [c["key"] for c in crops if verdicts.get(c["key"]) not in CROP_VERDICTS]
     unreviewed += [r["origin"] for r in rejected if rejections.get(r["origin"]) not in REJECTION_VERDICTS]
@@ -42,7 +45,7 @@ def score(manifest, review, baseline):
                                         or origin in lost_origins))
 
     denominator = len(crops) + lost
-    passes = (manifest["complete"] is True and not manifest["errors"] and not unreviewed
+    passes = (manifest["complete"] is True and matches and not pilot and not manifest["errors"] and not unreviewed
               and denominator > 0 and (wrong + lost) * 5 <= denominator)
     return {
         "crops": len(crops), "wrong": wrong, "lost": lost, "correct_rejections": correct,
@@ -51,7 +54,10 @@ def score(manifest, review, baseline):
         "by_source": _tally(crops, verdicts, "source", ("region", "model")),
         "by_verdict": _tally(crops, verdicts, "verdict", ("ok", "split", "unsettled")),
         "baseline": [sum(1 for v in baseline.values() if v == "wrong crop"), len(baseline)],
-        "fixed": fixed, "broken": broken, "passes": passes,
+        "fixed": fixed, "broken": broken,
+        "run_id": manifest["run_id"], "review_matches_run": matches,
+        "pilot": pilot, "only": manifest.get("only"), "papers": manifest.get("papers"),
+        "passes": passes,
     }
 
 

@@ -15,13 +15,17 @@ def rejection(origin):
             "start": [0, 0, 1, 1], "reason": "r"}
 
 
-def manifest(crops=(), rejected=(), errors=(), complete=True):
+RUN = "abc123def456"
+
+
+def manifest(crops=(), rejected=(), errors=(), complete=True, only=None, papers=None):
     return {"complete": complete, "effort": "low", "crops": list(crops),
-            "rejected": list(rejected), "errors": list(errors), "requests": 0, "dollars": 0.0}
+            "rejected": list(rejected), "errors": list(errors), "requests": 0, "dollars": 0.0,
+            "only": only, "papers": papers, "run_id": RUN}
 
 
-def review(verdicts=None, rejections=None):
-    return {"verdicts": verdicts or {}, "rejections": rejections or {}}
+def review(verdicts=None, rejections=None, run_id=RUN):
+    return {"run_id": run_id, "verdicts": verdicts or {}, "rejections": rejections or {}}
 
 
 def test_lost_figure_counts_as_wrong_and_in_the_denominator():
@@ -88,7 +92,7 @@ def test_cli_scores_the_manifest_against_a_restricted_baseline(tmp_path, capsys)
     out = tmp_path / "out2" / "phys212"
     out.mkdir(parents=True)
     (out / "manifest.json").write_text(json.dumps(manifest([crop("a")])))
-    (out / "figure-review.json").write_text(json.dumps(review({"a": "ok"})))
+    (out / "figure-review.json").write_text(json.dumps(review({"a": "ok"})))  # carries RUN
     frozen = tmp_path / "out" / "phys212"
     frozen.mkdir(parents=True)
     (frozen / "figure-review.json").write_text(json.dumps(
@@ -98,3 +102,34 @@ def test_cli_scores_the_manifest_against_a_restricted_baseline(tmp_path, capsys)
     printed = json.loads(capsys.readouterr().out)
     assert printed["baseline"] == [1, 1] and printed["fixed"] == 1 and printed["passes"] is True
     assert code == 0
+
+
+def test_a_review_from_another_run_marks_nothing_reviewed():
+    crops = [crop("a")]
+    good = score(manifest(crops, [rejection("r")]), review({"a": "ok"}, {"r": "not a figure"}), {})
+    assert good["review_matches_run"] is True and good["run_id"] == RUN and good["passes"] is True
+    for other in (None, "000000000000"):
+        s = score(manifest(crops, [rejection("r")]),
+                  review({"a": "ok"}, {"r": "not a figure"}, run_id=other), {})
+        assert s["review_matches_run"] is False and s["passes"] is False
+        assert s["unreviewed"] == ["a", "r"] and s["wrong"] == 0
+    no_id = {"verdicts": {"a": "ok"}, "rejections": {}}
+    assert score(manifest(crops), no_id, {})["passes"] is False
+
+
+def test_a_hand_picked_subset_never_passes():
+    crops = [crop("a")]
+    s = score(manifest(crops, only=["a"]), review({"a": "ok"}), {})
+    assert s["pilot"] is True and s["only"] == ["a"] and s["passes"] is False
+
+
+def test_a_papers_filter_is_shown_but_does_not_fail():
+    s = score(manifest([crop("a")], papers=["p"]), review({"a": "ok"}), {})
+    assert s["papers"] == ["p"] and s["pilot"] is False and s["passes"] is True
+
+
+def test_null_or_missing_review_lists_are_empty():
+    crops = [crop("a")]
+    for r in ({"run_id": RUN, "verdicts": None, "rejections": None}, {"run_id": RUN}):
+        s = score(manifest(crops), r, {})
+        assert s["unreviewed"] == ["a"] and s["passes"] is False

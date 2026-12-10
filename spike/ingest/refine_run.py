@@ -1,5 +1,6 @@
 """Re-check the frozen stage 0b figures with the refine loop and write a manifest."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -83,7 +84,19 @@ def _entries(paper, question, fig, origin, result, out_dir, pdf_path):
     return crops, []
 
 
-def run(frozen_papers, pdf_of, out_dir, ask=llm.ask, ledger=None, effort="low", only=None):
+def run_id(manifest):
+    """A short digest of what was cropped and rejected, so a review can be tied to this run."""
+    items = sorted([["crop", c["key"], c["box"]] for c in manifest["crops"]]
+                   + [["rejected", r["origin"], r["start"]] for r in manifest["rejected"]])
+    return hashlib.sha256(json.dumps(items).encode("utf-8")).hexdigest()[:12]
+
+
+def run(frozen_papers, pdf_of, out_dir, ask=llm.ask, ledger=None, effort="low", only=None,
+        papers_filter=None):
+    only = set(only) if only is not None else None
+    manifest_path = os.path.join(out_dir, "manifest.json")
+    if os.path.exists(manifest_path):
+        os.remove(manifest_path)
     ledger = ledger if ledger is not None else llm.Ledger()
     start_spent = ledger.spent()
     crops_dir = os.path.join(out_dir, "crops")
@@ -91,7 +104,10 @@ def run(frozen_papers, pdf_of, out_dir, ask=llm.ask, ledger=None, effort="low", 
     for sub in ("crops", "cache", "work"):
         os.makedirs(os.path.join(out_dir, sub), exist_ok=True)
     manifest = {"complete": True, "effort": effort, "crops": [], "rejected": [], "errors": [],
-                "requests": 0, "dollars": 0.0}
+                "requests": 0, "dollars": 0.0,
+                "only": sorted(only) if only is not None else None,
+                "papers": list(papers_filter) if papers_filter is not None else None}
+    reached = set()
     seen = set()  # safe origins: they name the cache and crop files, so they must be unique
     try:
         for paper in frozen_papers:
@@ -99,12 +115,13 @@ def run(frozen_papers, pdf_of, out_dir, ask=llm.ask, ledger=None, effort="low", 
                 continue
             stem = paper["paper"]
             for q in paper["questions"]:
-                context = figure_context(q)
                 for n, fig in enumerate(figures_of(q), start=1):
                     origin = crop_key(stem, q["id"], n)
                     if only is not None and origin not in only:
                         continue
+                    reached.add(origin)
                     try:
+                        context = figure_context(q)
                         if _safe(origin) in seen:
                             raise ValueError("key %r repeats an earlier figure's file name" % origin)
                         seen.add(_safe(origin))
@@ -127,11 +144,15 @@ def run(frozen_papers, pdf_of, out_dir, ask=llm.ask, ledger=None, effort="low", 
                     say("%s %s rounds=%d%s $%.2f" % (origin, result["verdict"], result["rounds"],
                                                      "" if asked else " (cached)",
                                                      ledger.spent() - start_spent))
+        for key in sorted((only or set()) - reached):
+            manifest["errors"].append({"origin": key, "error": "not found"})
+            say("%s error: not found" % key)
     except llm.OverBudget as error:
         manifest["complete"] = False
         say("stopped: over budget: %s" % error)
     manifest["dollars"] = ledger.spent() - start_spent
-    _write_json(os.path.join(out_dir, "manifest.json"), manifest)
+    manifest["run_id"] = run_id(manifest)
+    _write_json(manifest_path, manifest)
     return manifest
 
 
@@ -162,6 +183,8 @@ def main(argv, ask=llm.ask, spent_path=SPENT_PATH):
             say("unknown papers: %s" % ", ".join(missing))
             return 2
         papers = [p for p in papers if p["paper"] in wanted]
+    else:
+        wanted = None
     only = None
     if args.only_file:
         with open(args.only_file) as f:
@@ -173,7 +196,8 @@ def main(argv, ask=llm.ask, spent_path=SPENT_PATH):
     ledger = llm.Ledger(start=_read_spent(spent_path))
     paired_ok = True
     try:
-        manifest = run(papers, pdf_of, out_dir, ask=ask, ledger=ledger, effort=args.effort, only=only)
+        manifest = run(papers, pdf_of, out_dir, ask=ask, ledger=ledger, effort=args.effort, only=only,
+                       papers_filter=wanted)
         if args.pair and manifest["complete"]:
             answers = {}
             try:

@@ -179,6 +179,7 @@ def test_cli_reads_and_writes_the_spend_and_exits_on_errors(tmp_path, monkeypatc
         manifest = json.load(f)
     assert [c["origin"] for c in manifest["crops"]] == ["structured:1:1"]
     assert [e["origin"] for e in manifest["errors"]] == ["structured:1:2"]
+    assert manifest["papers"] == ["structured"] and manifest["only"] is None
 
 
 def test_a_repeated_key_is_an_error_not_a_second_crop(tmp_path):
@@ -196,3 +197,50 @@ def test_an_unreadable_cache_file_is_a_miss(tmp_path):
     (tmp_path / "out" / "cache" / "refine-structured_1_1.json").write_text("{not json")
     result, fake = go(tmp_path, one_figure(), [reply("ok")])
     assert len(fake.contents) == 1 and result["errors"] == []
+
+
+def test_run_id_follows_the_boxes_not_the_rerun(tmp_path):
+    first, _ = go(tmp_path, one_figure(), [reply("ok")])
+    again, fake = go(tmp_path, one_figure(), [])
+    assert len(fake.contents) == 0
+    assert len(first["run_id"]) == 12 and again["run_id"] == first["run_id"]
+    moved = one_figure()
+    moved[0]["questions"][0]["figures"][0]["box"] = [START[0], START[1] + 0.01] + START[2:]
+    changed, _ = go(tmp_path, moved, [reply("ok")])
+    assert changed["run_id"] != first["run_id"]
+
+
+def test_only_and_papers_are_recorded_and_unknown_keys_are_errors(tmp_path):
+    q = srcq("1", parts=1, figures=0)
+    q["figures"] = [fig(), fig()]
+    result, _ = go(tmp_path, frozen([q]), [reply("ok")],
+                   only={"structured:1:2", "structured:9:1"}, papers_filter=["structured"])
+    assert result["only"] == ["structured:1:2", "structured:9:1"]
+    assert result["papers"] == ["structured"]
+    assert [c["origin"] for c in result["crops"]] == ["structured:1:2"]
+    assert result["errors"] == [{"origin": "structured:9:1", "error": "not found"}]
+    full, _ = go(tmp_path, frozen([q]), [reply("ok")])
+    assert full["only"] is None and full["papers"] is None and full["errors"] == []
+
+
+def test_a_crash_leaves_no_old_manifest(tmp_path):
+    go(tmp_path, one_figure(), [reply("ok")])
+    assert (tmp_path / "out" / "manifest.json").exists()
+
+    def boom(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    pdf = make_structured_pdf(tmp_path)
+    try:
+        run(one_figure(setup="new"), {"structured": pdf}, str(tmp_path / "out"), ask=boom)
+    except KeyboardInterrupt:
+        pass
+    assert not (tmp_path / "out" / "manifest.json").exists()
+
+
+def test_a_question_that_breaks_the_context_is_an_error(tmp_path):
+    q = srcq("1", parts=1, figures=0)
+    q["figures"] = [fig()]
+    del q["setup"]
+    result, _ = go(tmp_path, frozen([q]), [])
+    assert [e["origin"] for e in result["errors"]] == ["structured:1:1"]
