@@ -1,0 +1,175 @@
+import type { Ask, Content } from "../llm/ask.js";
+import { normalLabel } from "../ingest/labels.js";
+import type { Block, Part } from "./block.js";
+import { judgeEquivalent } from "./judge.js";
+
+/** Bump when the instructions or schema change in a way that should redo stored verdicts. */
+export const VERIFY_VERSION = 1;
+
+export type Solved = {
+  label: string; status: "answered" | "none" | "ambiguous"; ownAnswer: string; choice: number | null; value: number | null;
+  answerText: string; rule: string; giveaway: boolean;
+};
+/** `order[i]` is the shown order of part i's choices, as original indexes; empty for a part that is not a choice part. */
+export type Verification = { parts: Solved[]; figureConflict: string; order: number[][] };
+
+const INSTRUCTIONS = `\
+Solve the exam question below. You are checking it before it is given to a student, and it may be faulty.
+
+For each part:
+- First work out your own answer without looking at any choices, and write it in own_answer.
+- For a choice part, then give choice as the number of the choice that matches your answer. If no choice matches, set status to "none". If more than one is correct, or the question cannot be answered as written, set status to "ambiguous". Otherwise status is "answered".
+- For a value part, give value as a number in the unit the part asks for.
+- For any other part, give your final answer in answer_text, with maths as TeX between $ signs.
+- rule is the rule or method you used, in a few words.
+- giveaway is true if the part can be answered without solving it: by units, sign or size alone, or because only one choice is plausible, when the part is meant to be a calculation. Reasoning by units, sign or size that the question intends is not a giveaway.
+- Give each label exactly as it is written.
+
+In figure_conflict, describe any disagreement between the text and the figure; leave it empty if there is none or there is no figure.`;
+
+const VERIFY_SCHEMA = {
+  type: "object",
+  properties: {
+    parts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          status: { type: "string", enum: ["answered", "none", "ambiguous"] },
+          own_answer: { type: "string" },
+          choice: { type: ["integer", "null"] },
+          value: { type: ["number", "null"] },
+          answer_text: { type: "string" },
+          rule: { type: "string" },
+          giveaway: { type: "boolean" },
+        },
+        required: ["label", "status", "own_answer", "choice", "value", "answer_text", "rule", "giveaway"],
+        additionalProperties: false,
+      },
+    },
+    figure_conflict: { type: "string" },
+  },
+  required: ["parts", "figure_conflict"],
+  additionalProperties: false,
+};
+
+/** A small seeded generator (mulberry32); the shuffle must not depend on Math.random. */
+function generator(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A permutation of 0..n-1 fixed by the seed and the part's position, never the identity. */
+function shuffled(n: number, seed: number, position: number): number[] {
+  const next = generator((Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(position + 1, 0x85ebca6b)) >>> 0);
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    const held = order[i] as number;
+    order[i] = order[j] as number;
+    order[j] = held;
+  }
+  return n > 1 && order.every((v, i) => v === i) ? [...order.slice(1), order[0] as number] : order;
+}
+
+const KIND_WORDS: Record<Part["kind"], string> = {
+  choice: "choice part: give the number of one choice",
+  value: "value part: give a number",
+  expression: "written answer part: give the answer in answer_text",
+  self_marked: "written answer part: give the answer in answer_text",
+};
+
+function showPart(part: Part, order: number[]): string {
+  const lines = [`Part (${part.label}) [${KIND_WORDS[part.kind]}]: ${part.prompt}`];
+  if (part.kind === "choice") order.forEach((original, i) => lines.push(`${i + 1}. ${part.choices[original]}`));
+  if (part.kind === "value" && part.unit.trim() !== "") lines.push(`Unit: ${part.unit}`);
+  return lines.join("\n");
+}
+
+/** A second, independent request solves the block from what a student would see: no key, steps or mistakes. */
+export async function verifyBlock(args: { block: Block; figurePath: string | null; seed: number; courseId: number; ask: Ask }): Promise<Verification> {
+  const { block, figurePath, seed, courseId, ask } = args;
+  const order = block.parts.map((part, i) => (part.kind === "choice" ? shuffled(part.choices.length, seed, i) : []));
+  const text = [INSTRUCTIONS, `Setup: ${block.setup}`, ...block.parts.map((p, i) => showPart(p, order[i] ?? []))].join("\n\n");
+  const content: Content = [];
+  if (figurePath) content.push({ type: "image", path: figurePath });
+  content.push({ type: "text", text });
+  const reply = (await ask({ step: "verify", courseId, content, schema: VERIFY_SCHEMA, effort: "medium" })) as {
+    parts?: Array<Record<string, unknown>>; figure_conflict?: unknown;
+  } | null;
+  const parts = Array.isArray(reply?.parts) ? reply.parts : [];
+  return {
+    parts: parts.map((p) => ({
+      label: p?.label as string, status: p?.status as Solved["status"], ownAnswer: p?.own_answer as string, choice: p?.choice as number | null,
+      value: p?.value as number | null, answerText: p?.answer_text as string, rule: p?.rule as string, giveaway: p?.giveaway as boolean,
+    })),
+    figureConflict: typeof reply?.figure_conflict === "string" ? reply.figure_conflict : "",
+    order,
+  };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Why the verifier's answer to this part does not match the key, or null if it matches. Never throws on a bad reply. */
+async function disagreement(part: Part, s: Record<string, unknown>, order: unknown, courseId: number, ask: Ask): Promise<string | null> {
+  if (s.status !== "answered") return `the verifier's status is ${typeof s.status === "string" ? s.status : "missing"}`;
+  if (s.giveaway !== false) return s.giveaway === true ? "the verifier says it can be answered without solving it" : "the verifier's giveaway flag is missing";
+  switch (part.kind) {
+    case "choice": {
+      const n = part.choices.length;
+      if (typeof s.choice !== "number" || !Number.isInteger(s.choice) || s.choice < 1 || s.choice > n) {
+        return `the verifier's choice ${JSON.stringify(s.choice)} is not a number from 1 to ${n}`;
+      }
+      if (!Array.isArray(order) || order.length !== n) return "the shown order of the choices is missing";
+      return order[s.choice - 1] === part.correct ? null : `the verifier chose ${s.choice}, which is not the key`;
+    }
+    case "value": {
+      const v = s.value;
+      if (typeof v !== "number" || !Number.isFinite(v)) return `the verifier's value ${JSON.stringify(v)} is not a number`;
+      return Math.abs(v - part.answer) <= part.tolerance * Math.max(Math.abs(part.answer), 1e-9)
+        ? null
+        : `the verifier's value ${v} differs from the key ${part.answer} by more than the tolerance`;
+    }
+    case "expression":
+    case "self_marked": {
+      if (typeof s.answerText !== "string" || s.answerText.trim() === "") return "the verifier gave no written answer";
+      const same = await judgeEquivalent({ prompt: part.prompt, key: part.answer, answer: s.answerText, courseId, ask });
+      return same ? null : "the verifier's answer is not equivalent to the key";
+    }
+  }
+}
+
+/** Decides in code whether the verifier's answers agree with the key. Only errors from `ask` propagate. */
+export async function compareBlock(args: { block: Block; verification: Verification; courseId: number; ask: Ask }): Promise<{ agrees: boolean; reasons: string[] }> {
+  const { block, verification, courseId, ask } = args;
+  const reasons: string[] = [];
+  const v: unknown = verification;
+  const solved = isObject(v) && Array.isArray(v.parts) ? v.parts : [];
+  const order = isObject(v) && Array.isArray(v.order) ? v.order : [];
+  const byLabel = new Map<string, Record<string, unknown>>();
+  for (const s of solved) {
+    if (isObject(s) && typeof s.label === "string" && !byLabel.has(normalLabel(s.label))) byLabel.set(normalLabel(s.label), s);
+  }
+  for (const [i, part] of block.parts.entries()) {
+    const s = byLabel.get(normalLabel(part.label));
+    if (!s) {
+      reasons.push(`part ${part.label}: no answer from the verifier`);
+      continue;
+    }
+    const why = await disagreement(part, s, order[i], courseId, ask);
+    if (why) reasons.push(`part ${part.label}: ${why}`);
+  }
+  const conflict = isObject(v) ? v.figureConflict : undefined;
+  if (typeof conflict === "string" ? conflict.trim() !== "" : isObject(v) && conflict !== undefined) {
+    reasons.push(`figure conflict: ${typeof conflict === "string" ? conflict : "the verifier's figure note is malformed"}`);
+  }
+  if (!isObject(v)) reasons.push("the verification is malformed");
+  return { agrees: reasons.length === 0, reasons };
+}
