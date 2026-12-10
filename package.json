@@ -5,10 +5,12 @@
   "scripts": {
     "start": "tsx server/src/http/serve.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "ingest": "tsx server/src/cli.ts ingest",
     "export": "tsx server/src/cli.ts export",
-    "gentest": "tsx server/src/cli.ts gentest"
+    "gentest": "tsx server/src/cli.ts gentest",
+    "dev": "vite web",
+    "build:web": "vite build web"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
@@ -19,10 +21,20 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.1.0",
+    "katex": "^0.19.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }
