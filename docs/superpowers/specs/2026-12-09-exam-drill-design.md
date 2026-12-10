@@ -107,6 +107,42 @@ The two extra-credit blocks of the 2010 Math paper are outside the hand referenc
 - **The solving pass dropped choices past the tenth** on at least one Math part with 13 choices. Its stored answers should not be reused.
 - **Not measured:** the accuracy of the solving pass, the quality of the usual mistakes and toolkit lists, and the five unreferenced Math years.
 
+### Stage 0c: figure-cropping retest (Dec 10, 2026)
+
+The stage 0b extraction was kept as it was, and every one of its figure boxes went through a check. Code measures which edges of the box pass through ink and where the nearest clean gaps are. `claude-opus-5-5` at low effort is shown a close-up of the page with the box outlined, the crop itself and those measurements, and answers per edge: keep, tighten (move inward to the next gap) or extend (move outward to the next gap), for up to four rounds. It never gives coordinates. The scripts are `spike/ingest/gaps.py`, `refine.py`, `refine_run.py` and `figure_score.py`.
+
+| Measure | PHYS 212 | Math 241 (2010, 2018, 2025) | How it was measured |
+| --- | --- | --- | --- |
+| Crops wrong, stage 0b | 10 of 42 (24%) | 45 of 81 (56%) | Stage 0b reviewer |
+| Crops wrong, stage 0c | 5 of 42 (12%) | 15 of 81 (19%) | A fresh reviewer per course viewed every crop against its page with the stage 0b standard, without seeing the old verdicts or the check's own verdicts |
+| Wrong in 0b, right now | 9 | 30 | Script, joining the two reviews by figure |
+| Right in 0b, wrong now | 4 | 0 | Same. All four PHYS boxes were not moved by the check (see below) |
+| Boxes the check moved | 13, of which 1 is wrong | 51, of which 10 are wrong | Script |
+| Boxes left as they were | 29, of which 4 are wrong | 30, of which 5 are wrong | Script |
+| Figures dropped | 0 | 0 | Script. Every starting figure is tracked; a dropped one would count as wrong |
+| Model requests, cost | 56, $1.04 | 154, $2.70 | Script, from token usage |
+
+The controller looked at four crops from each side of the verdicts and agreed with the reviewer on all of them.
+
+**Stop rule.** Both courses now pass the rule of at most 1 in 5 wrong. Math passes narrowly: 15 wrong of 81, and 17 would have failed. The five other Math years were not measured.
+
+**What still goes wrong.**
+
+- Math, 5 crops: a column of two pictured answer options is one crop (2025 questions 6 and 8). The check flagged all five as unsettled or as two figures but could not separate them.
+- Math, 7 crops: a point or axis label is still cut (for example "(-1,1)" missing its opening bracket). The label is not separated from the next thing by a clean gap, so no move reaches it. Four of these were flagged unsettled; three were passed as ok.
+- Math, 3 crops: a table of numbers. The check passed all three as figures, although it is told to reject tables.
+- PHYS, 4 crops: a faint sliver of a neighbouring text line on a box the check did not move. The stage 0b reviewer had passed these same four boxes, so this is the second reviewer being stricter, not the check doing damage. The measured edge was reported clean because the sliver is lighter than the ink threshold.
+- PHYS, 1 crop: a block of given values beside the figure is left out (18SP questions 14 to 15). The check judged the values to be in the question text already.
+- The check's own verdict is a useful flag but not a pass mark: of 108 crops it called ok, 11 are wrong; of 15 it called unsettled or two figures, 9 are wrong.
+
+**Pairing.** Answers are now matched on question content, with the printed number as a hint. On the 2010 paper, where the solution copy numbers four questions differently, a reviewer who listed the answers from the solution copy before seeing the stored ones found 30 of 30 stored answers on the right part, none missed and none invented (stage 0b: 7 on the wrong question, 4 missed). The 4 parts with no stored answer are extra-credit parts the solution copy does not contain. A sample of 10 stored answers each from 2018 and 2025 was all correct.
+
+**How it got there.** The first design had the model pick numbered gap lines drawn on the close-up. On a pilot of 20 PHYS figures (10 known wrong, 10 known right) it fixed 3 to 4 of the 10 in two attempts: the model described the fault correctly but would not trust a thin line near the figure. Letting code do the geometry fixed 6 of 10, and counting faint anti-aliased pixels as ink (threshold 200 to 245) brought it to 10 of 10 changed, 9 of them passed by the check. The planned comparison with medium effort was skipped because low effort already changed every known-wrong crop.
+
+**Cost.** The whole stage spent $6.56 of its $15 cap: $2.22 on the four pilots and a probe, $1.04 and $2.70 on the two runs, and $0.60 on pairing three papers. A figure costs about $0.03 to check.
+
+**Not covered.** The five other Math years; storing a grid of pictured options as one figure with labelled slots; keeping the text of a table once it is no longer a figure; scanned papers with no clean white gaps (both test sets are typed). The first three need the extraction prompt changed and belong to stage 1.
+
 ## Approaches
 
 ### How figures are produced
@@ -279,7 +315,7 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | --- | --- | --- |
 | 0. Generation test | Done. Results above |  |
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
-| 0c. Figure-cropping retest | Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
+| 0c. Figure-cropping retest | Done. Results above. Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
 | 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
 | 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
 | 3. Side lane and mock mode | Chat with no answer before commit, raw exchanges and notes into the learner state; timed mock papers | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail; a timed mock runs |
