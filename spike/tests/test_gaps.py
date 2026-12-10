@@ -1,0 +1,49 @@
+from spike.ingest.gaps import candidate_lines
+from spike.tests.fixtures import make_ink_png
+
+_FIG_AND_TEXT = [(40, 40, 160, 100), (40, 110, 160, 120)]
+
+
+def test_gap_between_figure_and_next_line_is_a_line(tmp_path):
+    # figure rows 40-99, text line rows 110-119, both columns 40-159
+    png = make_ink_png(tmp_path, _FIG_AND_TEXT)
+    lines = candidate_lines(png, [0.20, 0.20, 0.80, 0.56])   # bottom edge cuts the text line
+    px = [round(y * 200) for y in lines["h"]]
+    assert 104 in px            # band rows 100-109, edge nearest the centre is 100, inset 4
+    assert all(not (110 <= y < 120) for y in px)
+
+
+def test_label_left_of_figure_has_a_line_outside_it(tmp_path):
+    # label columns 30-37, figure columns 50-159; box left edge at column 44 excludes the label
+    png = make_ink_png(tmp_path, [(30, 60, 38, 80), (50, 40, 160, 100)])
+    lines = candidate_lines(png, [0.22, 0.18, 0.82, 0.52])
+    px = [round(x * 200) for x in lines["v"]]
+    assert any(x < 30 for x in px)          # a line left of the label, so the label can be included
+    assert any(38 <= x < 50 for x in px)    # and one between label and figure
+
+
+def test_solid_ink_gives_no_lines(tmp_path):
+    png = make_ink_png(tmp_path, [(0, 0, 200, 200)])
+    lines = candidate_lines(png, [0.3, 0.3, 0.7, 0.7])
+    assert lines["h"] == [] and lines["v"] == []
+
+
+def test_window_is_clipped_to_the_page(tmp_path):
+    png = make_ink_png(tmp_path, [(10, 10, 60, 60)])
+    assert candidate_lines(png, [0.02, 0.02, 0.35, 0.35])["window"][:2] == [0.0, 0.0]
+
+
+def test_a_few_stray_pixels_do_not_break_a_gap(tmp_path):
+    # as the first test, plus one black pixel at (100, 105) inside the gap
+    png = make_ink_png(tmp_path, _FIG_AND_TEXT + [(100, 105, 101, 106)])
+    lines = candidate_lines(png, [0.20, 0.20, 0.80, 0.56])
+    assert any(100 <= round(y * 200) < 110 for y in lines["h"])
+
+
+def test_at_most_twelve_lines_per_axis(tmp_path):
+    # twenty 2-px text rules 6 px apart above and below a figure, on a 400x400 page
+    rules = [(100, 146 - 6 * k, 300, 148 - 6 * k) for k in range(1, 21)]
+    rules += [(100, 252 + 6 * k, 300, 254 + 6 * k) for k in range(20)]
+    png = make_ink_png(tmp_path, [(100, 150, 300, 250)] + rules, size=(400, 400))
+    lines = candidate_lines(png, [0.25, 0.375, 0.75, 0.625], pad=0.45)
+    assert len(lines["h"]) == 12

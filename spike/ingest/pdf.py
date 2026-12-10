@@ -22,6 +22,13 @@ def render_pages(pdf_path, out_dir, dpi=110):
     return paths
 
 
+def render_page(pdf_path, page, out_path, dpi=200):
+    """Render one 1-based page to `out_path` (200 dpi matches `crop`); return the path."""
+    with fitz.open(pdf_path) as doc:
+        doc[page - 1].get_pixmap(dpi=dpi).save(out_path)
+    return out_path
+
+
 def _merge(rects, gap):
     """Union rects that are closer than `gap` points, until stable."""
     half = gap / 2.0

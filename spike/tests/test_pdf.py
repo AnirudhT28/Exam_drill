@@ -1,6 +1,6 @@
 import fitz
 
-from spike.ingest.pdf import annotate_page, candidate_regions, crop, render_pages
+from spike.ingest.pdf import annotate_page, candidate_regions, crop, render_page, render_pages
 from spike.tests.fixtures import (
     make_adjacent_pdf,
     make_background_pdf,
@@ -62,3 +62,8 @@ def test_annotate_page_keeps_resolution(tmp_path):
     annotate_page(png, candidate_regions(pdf)[0], out)
     before, after = fitz.Pixmap(png), fitz.Pixmap(out)
     assert (after.width, after.height) == (before.width, before.height)
+
+
+def test_render_page_is_200_dpi(tmp_path):
+    out = render_page(make_structured_pdf(tmp_path), 1, str(tmp_path / "p.png"))
+    assert fitz.Pixmap(out).width == round(595 * 200 / 72)
