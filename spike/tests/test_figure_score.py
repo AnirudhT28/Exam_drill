@@ -73,19 +73,23 @@ def test_incomplete_or_errored_manifest_fails():
 
 
 def test_fixed_and_broken_against_the_baseline():
-    crops = [crop("w1.s1", "w1", verdict="split"), crop("w1.s2", "w1", verdict="split"),
-             crop("w2.s1", "w2", verdict="split"), crop("w2.s2", "w2", verdict="split"),
+    crops = [crop("w1", verdict="two_figures"), crop("w2"),
              crop("ok1", source="region"), crop("ok2", verdict="unsettled"), crop("new")]
-    verdicts = {"w1.s1": "ok", "w1.s2": "ok", "w2.s1": "ok", "w2.s2": "wrong crop",
-                "ok1": "ok", "ok2": "wrong crop", "new": "ok"}
+    verdicts = {"w1": "ok", "w2": "wrong crop", "ok1": "ok", "ok2": "wrong crop", "new": "ok"}
     baseline = {"w1": "wrong crop", "w2": "wrong crop", "ok1": "ok", "ok2": "ok", "ok3": "ok"}
     s = score(manifest(crops, [rejection("ok3")]),
               review(verdicts, {"ok3": "lost figure"}), baseline)
     assert s["fixed"] == 1 and s["broken"] == 2
     assert s["baseline"] == [2, 5]
-    assert s["by_source"] == {"region": [0, 1], "model": [2, 6]}
-    assert s["by_verdict"] == {"ok": [0, 2], "split": [1, 4], "unsettled": [1, 1]}
-    assert s["crops"] == 7 and s["wrong"] == 2 and s["lost"] == 1
+    assert s["by_source"] == {"region": [0, 1], "model": [2, 4]}
+    assert s["by_verdict"] == {"ok": [1, 3], "two_figures": [0, 1], "unsettled": [1, 1]}
+    assert s["crops"] == 5 and s["wrong"] == 2 and s["lost"] == 1
+
+
+def test_by_verdict_counts_whatever_verdicts_appear():
+    crops = [crop("a", verdict="some_new_verdict"), crop("b", verdict="some_new_verdict")]
+    s = score(manifest(crops), review({"a": "wrong crop", "b": "ok"}), {})
+    assert s["by_verdict"] == {"some_new_verdict": [1, 2]}
 
 
 def test_cli_scores_the_manifest_against_a_restricted_baseline(tmp_path, capsys):

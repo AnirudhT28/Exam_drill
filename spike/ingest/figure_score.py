@@ -52,7 +52,7 @@ def score(manifest, review, baseline):
         "unreviewed": unreviewed,
         "rate": [wrong + lost, denominator],
         "by_source": _tally(crops, verdicts, "source", ("region", "model")),
-        "by_verdict": _tally(crops, verdicts, "verdict", ("ok", "split", "unsettled")),
+        "by_verdict": _tally(crops, verdicts, "verdict", sorted({c["verdict"] for c in crops})),
         "baseline": [sum(1 for v in baseline.values() if v == "wrong crop"), len(baseline)],
         "fixed": fixed, "broken": broken,
         "run_id": manifest["run_id"], "review_matches_run": matches,

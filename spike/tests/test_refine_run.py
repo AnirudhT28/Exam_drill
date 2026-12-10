@@ -10,12 +10,9 @@ from spike.tests.fixtures import FakeAskSeq, make_structured_pdf, paper_of, srcq
 START = [60 / 595.0, 190 / 842.0, 185 / 595.0, 290 / 842.0]
 
 
-def edges(top=None, bottom=None, left=None, right=None):
-    return {"top": top, "bottom": bottom, "left": left, "right": right}
-
-
-def reply(verdict, children=(), reason="because", **moves):
-    return {"verdict": verdict, "edges": edges(**moves), "children": list(children), "reason": reason}
+def reply(verdict, reason="because", **moves):
+    edges = {side: moves.get(side, "keep") for side in ("top", "bottom", "left", "right")}
+    return {"verdict": verdict, "edges": edges, "reason": reason}
 
 
 def fig(box=START, page=1, region_id=None):
@@ -54,24 +51,14 @@ def test_every_start_figure_ends_in_crops_rejected_or_errors(tmp_path):
         assert json.load(f) == result
 
 
-def test_split_children_keep_the_origin_key(tmp_path):
-    split = reply("split", children=[edges(right=2), edges(left=2)])
-    result, _ = go(tmp_path, one_figure(), [split, reply("ok"), reply("ok")])
-    assert [c["key"] for c in result["crops"]] == ["structured:1:1.s1", "structured:1:1.s2"]
-    assert all(c["origin"] == "structured:1:1" and c["verdict"] == "split" for c in result["crops"])
-    assert all(os.path.exists(c["file"]) for c in result["crops"])
-    assert len({c["file"] for c in result["crops"]}) == 2
-
-
-def test_part_figure_after_a_split_keeps_its_own_key(tmp_path):
+def test_two_figures_is_one_crop_under_the_origin_key(tmp_path):
     q = srcq("1", parts=1, figures=0)
     q["figures"] = [fig()]
     q["parts"][0]["figures"] = [fig()]
-    split = reply("split", children=[edges(right=2), edges(left=2)])
-    result, _ = go(tmp_path, frozen([q]), [split, reply("ok"), reply("ok"), reply("ok")])
-    keys = [c["key"] for c in result["crops"]]
-    assert keys == ["structured:1:1.s1", "structured:1:1.s2", "structured:1:2"]
-    assert result["crops"][2]["origin"] == "structured:1:2"
+    result, _ = go(tmp_path, frozen([q]), [reply("two_figures"), reply("ok")])
+    assert [c["key"] for c in result["crops"]] == ["structured:1:1", "structured:1:2"]
+    assert [c["verdict"] for c in result["crops"]] == ["two_figures", "ok"]
+    assert result["crops"][0]["box"] == START and os.path.exists(result["crops"][0]["file"])
 
 
 def test_rerun_removes_stale_crop_files(tmp_path):
@@ -99,7 +86,7 @@ def test_cache_is_missed_when_context_or_effort_changes(tmp_path):
 
 
 def test_unsettled_is_not_cached(tmp_path):
-    unfixable = reply("adjust")  # every edge null: no move, so unsettled
+    unfixable = reply("adjust")  # every edge kept: no new crop, so unsettled
     first, _ = go(tmp_path, one_figure(), [unfixable])
     assert first["crops"][0]["verdict"] == "unsettled"
     second, fake = go(tmp_path, one_figure(), [reply("ok")])
@@ -249,6 +236,7 @@ def test_a_question_that_breaks_the_context_is_an_error(tmp_path):
 def test_crop_entries_keep_the_model_reason_outside_the_run_id(tmp_path):
     first, _ = go(tmp_path, one_figure(), [reply("ok", reason="axis labels all inside")])
     assert first["crops"][0]["reason"] == "axis labels all inside"
+    assert first["crops"][0]["cuts"] == {"top": False, "bottom": False, "left": False, "right": False}
     (tmp_path / "out" / "cache" / "refine-structured_1_1.json").unlink()
     again, _ = go(tmp_path, one_figure(), [reply("ok", reason="worded differently")])
     assert again["crops"][0]["reason"] == "worded differently"

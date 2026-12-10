@@ -57,32 +57,25 @@ def _refined(pdf_path, stem, fig, context, origin, out_dir, ask, ledger, effort)
 
 
 def _entries(paper, question, fig, origin, result, out_dir, pdf_path):
-    """Crop entries (or one rejection) for a refined figure; all files written or none kept."""
+    """The crop entry (or rejection) for a refined figure; its file is written or none kept."""
     common = {"origin": origin, "paper": paper, "question": question["id"], "page": fig["page"]}
     if result["verdict"] == "not_a_figure":
         return [], [dict(common, start=result["start"], reason=result["reason"])]
-    boxes = result["boxes"]
-    if not boxes:
-        raise ValueError("no boxes for verdict %r" % result["verdict"])
-    split = result["verdict"] == "split"
-    if not split and len(boxes) != 1:
-        raise ValueError("%d boxes for verdict %r" % (len(boxes), result["verdict"]))
-    crops = []
+    if len(result["boxes"]) != 1:
+        raise ValueError("%d boxes for verdict %r" % (len(result["boxes"]), result["verdict"]))
+    box = result["boxes"][0]
+    path = os.path.join(out_dir, "crops", _safe(origin) + ".png")
+    entry = dict(common, key=origin, box=box, start=result["start"],
+                 source="region" if fig.get("region_id") is not None else "model",
+                 verdict=result["verdict"], rounds=result["rounds"],
+                 reason=result["reason"], cuts=result["cuts"], file=path)
     try:
-        for n, box in enumerate(boxes, start=1):
-            key = "%s.s%d" % (origin, n) if split else origin
-            path = os.path.join(out_dir, "crops", _safe(key) + ".png")
-            crops.append(dict(common, key=key, box=box, start=result["start"],
-                              source="region" if fig.get("region_id") is not None else "model",
-                              verdict=result["verdict"], rounds=result["rounds"],
-                              reason=result["reason"], file=path))
-            crop(pdf_path, fig["page"], box, path)
+        crop(pdf_path, fig["page"], box, path)
     except Exception:
-        for c in crops:
-            if os.path.exists(c["file"]):
-                os.remove(c["file"])
+        if os.path.exists(path):
+            os.remove(path)
         raise
-    return crops, []
+    return [entry], []
 
 
 def run_id(manifest):
