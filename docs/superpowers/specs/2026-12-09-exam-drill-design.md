@@ -267,11 +267,11 @@ It was measured by a script that plays a student through the app's API on the re
 | Measure | Result | How it was measured |
 | --- | --- | --- |
 | Session with instant answers | 12 of 12 blocks served and graded, no error | Script, run 1. $1.56 including grading |
-| Restart in the middle | The block left open before the restart came back with the same id and no wait; ready blocks were kept | Script: the server was stopped after block 5 and started again |
+| Restart in the middle | The block left open before the restart came back with the same id and no wait | Script: the server was stopped after block 5 and started again. No ready block existed at that moment, so keeping ready blocks across a restart is shown by a unit test only |
 | Answer leaked before commit | 0 of 20 blocks | Script searched every pre-commit response for the block's steps, deciding steps, named mistakes and key field names; unit tests assert the same |
 | Wait before a block, instant answers | 20 to 105 seconds before 11 of 12 blocks | Run 1. An instant answer gives the app no time to prepare ahead, so this is the time to produce a block, not what a student would see |
 | Wait before a block, 75 seconds of thinking per block | none before 7 of 8 blocks; 50 seconds before the first, when nothing was ready | Run 2 |
-| Time to produce one block in the app | mean 41 s, longest 108 s | Database, all blocks of both runs |
+| Time to produce one block in the app | mean 41 s, longest 108 s | Database, all blocks of both runs. Those rows were deleted afterwards, so this cannot be re-checked |
 | Topics reached | 4 of 13 in run 1; 6 of 13 over both runs (20 blocks) | Script log |
 | Levels | moved up on two correct blocks on different question types and down on two misses running, as the rule says | Script log, read by the controller |
 | Repeats among served blocks | 1 of 10, a borderline case (same region, different density, order and second part) | `gentest` on the three types that repeated in stage 2a, read by a reviewer. Stage 2a had about 6 of 12 |
@@ -285,6 +285,16 @@ It was measured by a script that plays a student through the app's API on the re
 - **Topics are uneven at the start.** With every level at 2 the rule picks by exam share, so the largest topics alternate: Flux was 5 of the first 12 blocks. It spreads as levels rise. Review blocks and retests, which would widen it, are not built.
 - **The first block of a session takes about a minute** when nothing is ready.
 - Key accuracy was not measured again. Stage 2a's result stands for the same generator and checker, apart from the tighter instruction about repeats.
+
+**Found by the final review and fixed after the runs** (not measured again):
+
+- The figure's stored description was being sent with the question as alt text. For matching questions it names each picture, which can give the answer. It is no longer sent before commit. The script's leak search looked for key text and could not have caught this.
+- At the spend ceiling, checking a typed formula was refused and the block could not be committed. Grading now uses the dollar held back for it, and the limit can be changed from the page or with `npm run ceiling`.
+- A correct number typed in a form the app cannot read (for example `sqrt(2)/2`) was marked wrong without saying why. The page now shows how it reads a number as it is typed and will not check a block with an unreadable number.
+- A topic with one question type could never go up a level. Two correct blocks are now enough there, as the level rule says.
+- `npm start` now builds the page first; before, a fresh copy served no page.
+
+**Not exercised in the real runs.** The self-mark step and neutral evidence (the script marked self-marked parts at commit, which the page never does). Discards during the sessions were not recorded.
 
 **Not measured.** A real student. Whether the feedback helps. Grading of typed formulas by the judge on answers a student would actually type (the script typed the key or "0"). The page itself beyond unit tests, an accessibility audit and screenshots of a fixture; no session was driven through the browser.
 
