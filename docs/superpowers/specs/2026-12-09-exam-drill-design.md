@@ -217,21 +217,21 @@ The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of
 
 ### Stage 2a: generation and verification on Math 241 (Dec 10, 2026)
 
-First, all eight Math 241 finals were ingested with their solution copies: 141 questions and 316 parts (191 multiple choice, 60 numbers, 39 formulas, 26 self-marked), 110 figures (the check passed 100 and flagged 10), 13 topics and 33 question types, in 392 seconds for $7.59. One part has no official answer. Nothing in that run was checked against the pages beyond what stage 1a checked on two of the years.
+First, all eight Math 241 finals were ingested with their solution copies: 141 questions and 316 parts (191 multiple choice, 60 numbers, 39 formulas, 26 self-marked), 110 figures (the check passed 100 and flagged 10), 13 topics and 33 question types, in 392 seconds for $7.59. Five parts have no official answer (four in 2010, one in 2016). Nothing in that run was checked against the pages beyond what stage 1a checked on two of the years.
 
 Then the app's own generation path (`server/src/drill`) wrote 24 new blocks, 4 for each of 6 question types chosen to cover every part kind: flux and the Divergence theorem, setting up a triple integral, evaluating a double integral, matching an integral to a pictured solid, deciding whether a limit exists, and Green's theorem. Each block was checked in code and then solved by a second request that never sees the key; any disagreement discards it. Model `claude-opus-5-5` at medium effort. Plan: `docs/superpowers/plans/2026-12-10-stage-2a-generation.md`.
 
 | Measure | Result | How it was measured |
 | --- | --- | --- |
 | Blocks asked for, served | 24, 24 | The command's report |
-| Attempts, and discards | 28 attempts; 4 discarded: 2 replies that broke the format, 1 where the verifier chose a different answer, 1 where the verifier found the text disagreeing with the figure | Same. Each discard was replaced on the second attempt |
+| Attempts, and discards | 28 attempts; 4 discarded: 2 replies that broke the format, 1 where the verifier worked out the key's answer but entered the wrong choice number, 1 where the verifier found the text disagreeing with the figure | Same. Each discard was replaced on the second attempt |
 | Parts served, by kind | 55: 25 multiple choice, 19 numbers, 9 formulas, 2 self-marked | Script over the run file |
 | Blocks with a reused figure | 20 of 24 | Same |
 | Parts with a wrong key | 0 of 55 (0 of 24 blocks) | Two fresh reviewers, 12 blocks each, solved every part and wrote their answers down before opening the keys, then compared. They confirmed the numbers by numerical integration |
-| Wrong keys among numbers and formulas alone | 0 of 30 | Same |
+| Wrong keys among numbers and formulas alone | 0 of 28 (19 numbers, 9 formulas) | Same |
 | Blocks contradicting their figure | 0 of 20 | Same reviewers, looking at each figure |
 | Planted errors caught | 25 of 25 | For each multiple-choice part with at least three choices the right choice was deleted and the block verified again; the verifier answered "none" or "ambiguous" every time |
-| Judge verdicts wrong | 0 of 11 | Reviewers read each pair. In all 11 the two answers were written almost identically, so the judge was not tested on answers that are equal but look different |
+| Judge verdicts wrong | 0 of 11 | Reviewers read each pair. The 9 formula pairs were written almost identically, so the judge was not tested on formulas that are equal but look different; the 2 self-marked pairs were differently worded prose |
 | Time per served block | median 35 s, longest 117 s | The command's report: wall-clock for all attempts of a block, with three types running at once |
 | Cost per served block | $0.11 ($3.31 for the run, the planted test included) | From token usage |
 
@@ -249,7 +249,13 @@ Then the app's own generation path (`server/src/drill`) wrote 24 new blocks, 4 f
 
 - The keys were checked by model reviewers, not by Ani, and the reviewers are the same model family as the generator and verifier. Their numerical checks are independent of that; their reading of the solid-matching figures is not.
 - 24 blocks from 6 of 33 question types, all at exam difficulty. Only 2 self-marked parts were produced. Easy and stretch blocks were not produced.
-- The equivalence judge is untested on answers in different forms.
+- The equivalence judge is untested on formulas in different forms.
+- Each block was solved by one reviewer. The plan's second reviewer was to re-solve parts marked wrong, and none was. The final code reviewer also solved 4 blocks by hand and agreed with every key.
+- The planted test covers multiple-choice parts only, and 11 of its 25 parts are solid-matching parts, where a missing label is easy to spot. Nothing tests whether the verifier catches a wrong key on a number or formula part.
+- No block failed a code check, so the code checks were not exercised on real output. The check that a set of pictured options is complete did not run on 2 of the 4 solid-matching blocks, because the generator wrote "Solid 1" where the figure's label is "1"; this was fixed after the run.
+- One reused figure has a printed corner label cut off by its crop, and the generated text supplied the missing label.
+
+**Changed after the measurement.** The final code review led to three changes: the verifier now sees lettered choices and must give both the letter and the text of its choice, which must agree; the pictured-options check accepts labels such as "Solid 1"; and a run that hits an unexpected error still writes its results. Because the first changes how answers are checked, 12 more blocks (2 per type) were produced with the new code: 12 of 12 served on the first attempt, 13 of 13 planted errors caught, median 31 seconds, $0.08 a block. The keys of those 12 were not reviewed.
 - Whether the blocks look like the real paper is for Ani to judge from `data/gentest/Math-241/blocks.md`. The reviewers thought the flux, triple-integral, solid-matching, limit and Green's theorem blocks read like real final questions, and the four double-integral blocks were short and routine. The controller read one block.
 
 ## Approaches
