@@ -25,9 +25,9 @@ class OverBudget(Exception):
 class Ledger:
     """Running total of spend and request seconds; safe to share across threads."""
 
-    def __init__(self):
+    def __init__(self, start=0.0):
         self._lock = threading.Lock()
-        self._dollars = 0.0
+        self._dollars = start
         self._seconds = 0.0
 
     def record(self, usage_in, usage_out, seconds):
@@ -58,14 +58,18 @@ def image_block(png_path):
     return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
 
 
-def ask(content, schema, ledger, effort="medium"):
-    """Send `content` as one user turn; return the parsed JSON reply."""
-    if ledger.spent() >= BUDGET:
-        raise OverBudget("spent $%.2f of $%.2f" % (ledger.spent(), BUDGET))
+def ask(content, schema, ledger, effort="medium", max_tokens=MAX_TOKENS):
+    """Send `content` as one user turn; return the parsed JSON reply.
+
+    Refuses when a reply of `max_tokens` could take the spend past BUDGET."""
+    reserve = max_tokens / 1e6 * PRICE_OUT
+    if ledger.spent() + reserve > BUDGET:
+        raise OverBudget("spent $%.2f of $%.2f; a reply could cost $%.2f"
+                         % (ledger.spent(), BUDGET, reserve))
     start = time.time()
     with _get_client().messages.stream(
         model=MODEL,
-        max_tokens=MAX_TOKENS,
+        max_tokens=max_tokens,
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         messages=[{"role": "user", "content": content}],
     ) as stream:

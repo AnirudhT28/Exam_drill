@@ -1,8 +1,10 @@
 # Exam Drill: design
 
-Dec 9, 2026 · Anirudh Tiwari
+Dec 9, 2026 · Anirudh Tiwari · revised Dec 10, 2026
 
 This design replaces the original product spec, which is kept for reference at `docs/original-product-spec.md`. Where the two differ, this document wins. Everything marked **(call)** was decided by the assistant and not yet confirmed by Ani.
+
+**Revision of Dec 10.** After reading LearnHarness (see Borrowed ideas), seven changes were made to the drill loop and the side lane, and a figure-cropping retest (stage 0c) was added. Each changed paragraph is marked (Dec 10). Ani approved the list as a whole; the details under each are calls.
 
 ## Intent
 
@@ -81,7 +83,7 @@ The throwaway scripts in `spike/ingest/` ran on 4 PHYS 212 papers and 8 Math 241
 
 The hand reviews were done by a fresh reviewer agent per course, not by Ani. The controller checked three of the flagged PHYS crops by eye and agreed with the verdicts.
 
-**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
+**Stop rule.** Questions pass for both courses on the papers that have a hand reference (97% and 96% correct once a reviewer set convention differences aside; the strict match for Math was 29 of 52). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
 
 The two extra-credit blocks of the 2010 Math paper are outside the hand reference, but their crops and any sample that drew them are included in the 81 crops and the 20 sampled questions.
 
@@ -104,6 +106,56 @@ The two extra-credit blocks of the 2010 Math paper are outside the hand referenc
 - **One request per paper works.** The whole pipeline averaged 88 seconds and $0.33 per PHYS paper, and 147 seconds and $0.57 per Math paper including pairing. The extraction request itself is under half of that time.
 - **The solving pass dropped choices past the tenth** on at least one Math part with 13 choices. Its stored answers should not be reused.
 - **Not measured:** the accuracy of the solving pass, the quality of the usual mistakes and toolkit lists, and the five unreferenced Math years.
+
+### Stage 0c: figure-cropping retest (Dec 10, 2026)
+
+The stage 0b extraction was kept as it was, and every one of its figure boxes went through a check. Code measures which edges of the box pass through ink and where the nearest clean gaps are. `claude-opus-5-5` at low effort is shown a close-up of the page with the box outlined, the crop itself and those measurements, and answers per edge: keep, tighten (move inward to the next gap) or extend (move outward to the next gap), for up to four rounds. It never gives coordinates. The scripts are `spike/ingest/gaps.py`, `refine.py`, `refine_run.py` and `figure_score.py`.
+
+| Measure | PHYS 212 | Math 241 (2010, 2018, 2025) | How it was measured |
+| --- | --- | --- | --- |
+| Crops wrong, stage 0b | 10 of 42 (24%) | 45 of 81 (56%) | Stage 0b reviewer |
+| Crops wrong, stage 0c | 5 of 42 (12%) | 15 of 81 (19%) | A fresh reviewer per course viewed every crop against its page with the stage 0b standard, without seeing the old verdicts or the check's own verdicts |
+| Wrong in 0b, right now | 9 | 30 | Script, joining the two reviews by figure. One of the Math 30 is a box the check did not move, so that one is the two reviewers disagreeing |
+| Wrong, by where the starting box came from | region 5 of 40, model-drawn 0 of 2 | region 12 of 72, model-drawn 3 of 9 (stage 0b: 9 of 9) | Script |
+| Right in 0b, wrong now | 4 | 0 | Same. All four PHYS boxes were not moved by the check (see below) |
+| Boxes the check moved | 13, of which 1 is wrong | 51, of which 10 are wrong | Script |
+| Boxes left as they were | 29, of which 4 are wrong | 30, of which 5 are wrong | Script |
+| Figures dropped | 0 | 0 | Script. Every starting figure is tracked; a dropped one would count as wrong |
+| Model requests, cost | 56, $1.04 | 154, $2.70 | Script, from token usage |
+
+The controller viewed four crops in total from the full run (three the reviewer marked wrong, one marked ok) and agreed with all four. The plan called for five wrong, five ok and every unsettled crop per course; that check was not done in full.
+
+**Stop rule.** Both courses pass the rule of at most 1 in 5 wrong on this one reviewer's reading. Three limits apply:
+
+- **The Math pass is within reviewer disagreement.** It is 15 wrong of 81, and 17 would have failed. On the 59 boxes the check left unchanged, the stage 0b and stage 0c reviewers disagree on 5 identical crops (4 PHYS went from ok to wrong, 1 Math from wrong to ok), and the Math reviewer marked 11 of its passing crops as borderline. Two of those going the other way is a fail. The honest reading is "much better than 56%, about at the line".
+- **The PHYS result is tuned on its own test figures.** The protocol, the gap settings, the prompt and the ink threshold were changed over four pilots against the same 10 PHYS crops that stage 0b had marked wrong. Math was not used for tuning, so Math is the only untuned evidence, and it is the marginal one.
+- The five other Math years were not measured.
+
+**What still goes wrong.**
+
+- Math, 5 crops: a column of two pictured answer options is one crop (2025 questions 6 and 8). The check flagged all five as unsettled or as two figures but could not separate them.
+- Math, 7 crops: a point or axis label is still cut (for example "(-1,1)" missing its opening bracket). The label is not separated from the next thing by a clean gap, so no move reaches it. Four of these were flagged unsettled; three were passed as ok.
+- Math, 3 crops: a table of numbers. The check passed all three as figures, although it is told to reject tables.
+- PHYS, 4 crops: a faint sliver of a neighbouring text line on a box the check did not move. The stage 0b reviewer had passed these same four boxes, so this is the second reviewer being stricter, not the check doing damage. The code measured all four edges as clean. For the two bottom-edge cases the page image shows why: the edge sits exactly on the last blank row, the next row down has ink, and the code counts an edge on that boundary as clean while the rendered crop lets a trace of that row in. The two top-edge cases show no ink within six rows of the edge, so their cause is not established.
+- PHYS, 1 crop: a block of given values beside the figure is left out (18SP questions 14 to 15). The check judged the values to be in the question text already.
+- The check's own verdict is a useful flag but not a pass mark: of 108 crops it called ok, 11 are wrong; of 15 it called unsettled or two figures, 9 are wrong. Five of its seven two-figure flags were two panels of one figure that the reviewer accepted.
+
+**Pairing.** Answers are now matched on question content, with the printed number as a hint. On the 2010 paper, where the solution copy numbers four questions differently, a reviewer who listed the answers from the solution copy before seeing the stored ones found 30 of 30 stored answers on the right part, none missed and none invented (stage 0b: 7 on the wrong question, 4 missed). The 4 parts with no stored answer are extra-credit parts the solution copy does not contain. A sample of 10 stored answers each from 2018 and 2025 (every fourth stored answer) was all correct. Pairing was run once.
+
+**How it got there.** The first design had the model pick numbered gap lines drawn on the close-up. It was tried on a pilot of 20 PHYS figures: all 10 that stage 0b marked wrong, and 10 it marked right. The counts below are known-wrong crops that the check moved and then passed; no reviewer judged the pilot crops.
+
+| Pilot | Change | Moved and passed, of 10 |
+| --- | --- | --- |
+| 1 | Numbered gap lines | 4 |
+| 2 | Lines further from the figure, wider close-up, model told the lines are ink-free | 4 |
+| 3 | Code measures each edge; model answers keep, tighten or extend | 7 |
+| 4 | Faint anti-aliased pixels counted as ink (threshold 200 to 245) | 9, with all 10 changed |
+
+In pilots 1 and 2 the model described the fault correctly but would not trust a thin line near the figure. The planned comparison with medium effort was skipped because low effort already changed every known-wrong crop. Wall-clock time was not recorded.
+
+**Cost.** The whole stage spent $6.56 of its $15 cap: $2.22 on the four pilots and a probe, $1.04 and $2.70 on the two runs, and $0.60 on pairing three papers. A figure costs about $0.03 to check.
+
+**Not covered.** The five other Math years; storing a grid of pictured options as one figure with labelled slots; keeping the text of a table once it is no longer a figure; scanned papers with no clean white gaps (both test sets are typed). The first three need the extraction prompt changed and belong to stage 1.
 
 ## Approaches
 
@@ -147,16 +199,16 @@ All records live in one SQLite file. Paper PDFs, page images and figure crops li
 
 **Question.** Topic, question type, difficulty (easy, exam level, stretch), shared setup, optional figure reference, and one or more parts. Each part has a kind:
 
-- `choice`: choices, the correct one, and for each wrong choice the named mistake that produces it.
+- `choice`: choices, the correct one, and for each wrong choice the named mistake that produces it and that mistake's class (see Mistake classes).
 - `value`: a typed number with unit and tolerance.
 - `expression`: a typed formula or short answer, graded by Claude for equivalence against the solution.
 - `self_marked`: the student compares their work with the shown solution and marks it themselves. Used for sketches and worked steps.
 
 A question with several blanks in one line, such as the limits and integrand of an integral, is stored as several `expression` parts that share a display template. A matching question is a `choice` part whose choices are the labelled slots of its figure.
 
-Each part also has solution steps and the single step that decides the answer. Maths is TeX between `$` signs.
+Each part also has solution steps, the single step that decides the answer, and four hint rungs (see Hints). Maths is TeX between `$` signs.
 
-**Learner state.** Level per topic 0 to 5 (0 unseen, 1 recognises it, 2 follows a solution, 3 solves with a hint, 4 solves alone at exam level, 5 solves stretch variants). Evidence per topic: recent results with date, difficulty and hint use. Mistake log with counts. One-line notes from the side lane. Seen list of question types and the setups already served.
+**Learner state.** Level per topic 0 to 5 (0 unseen, 1 recognises it, 2 follows a solution, 3 solves with a hint, 4 solves alone at exam level, 5 solves stretch variants). Evidence per topic: recent results with date, difficulty, deepest hint rung used and stated confidence. Mistake log with counts, each entry carrying its class and the student's thinking note if one was written. One-line notes from the side lane, plus the raw side-lane exchanges of recent blocks. Retest queue. Seen list of question types and the setups already served.
 
 ### Ingestion
 
@@ -168,7 +220,7 @@ Each part also has solution steps and the single step that decides the answer. M
 6. The student reviews on one screen: topic table, question types with their source questions and figures side by side with the page. They can rename, merge and split topics and types, fix a crop by dragging its box, and exclude a type.
 7. Question types whose answer choices are themselves figures are kept only when the whole set of pictures can be reused as one figure with labelled slots (for example six solids, with the student saying which slot matches a new integral). Otherwise they are excluded by default.
 
-**Solution copies (call).** A paper may be a blank exam or a copy with solutions written on it. For a solution copy, ingestion separates the printed question from the handwriting, and stores the handwritten result as the official answer with its steps. A figure with handwriting on it is flagged as marked. A marked figure is not reused unless the student approves it in review, because the marks can give the answer away. If a blank copy of the same paper is also supplied, the two are paired: questions, text and figures come from the blank copy, and only the answers and steps come from the solution copy. Pairing is by question number, not by page, because the two copies can have different page counts. The student confirms the pairing when adding the files.
+**Solution copies (call).** A paper may be a blank exam or a copy with solutions written on it. For a solution copy, ingestion separates the printed question from the handwriting, and stores the handwritten result as the official answer with its steps. A figure with handwriting on it is flagged as marked. A marked figure is not reused unless the student approves it in review, because the marks can give the answer away. If a blank copy of the same paper is also supplied, the two are paired: questions, text and figures come from the blank copy, and only the answers and steps come from the solution copy. Pairing matches each blank-copy question to the solution-copy question with the same content, using the printed number only as a hint, because stage 0b found a solution copy that numbers its questions differently (Dec 10). It is not by page, because the two copies can have different page counts. The student confirms the pairing when adding the files.
 
 **Paper weighting (call).** Each paper has a weight in the review screen, defaulting to 1, and can be excluded. Topic weights and style references use it, so the student can lean on recent papers when the format has changed.
 
@@ -182,39 +234,74 @@ If the student supplies official answer keys, they are stored on the source ques
 
 Each block is produced by fresh, self-contained requests.
 
-1. **Choose the topic.** Score each topic as exam weight × (4 − level) and take the highest. Every fourth block is a review of a topic at level 3 or above, chosen by how long ago it was tested.
-2. **Choose the type and difficulty.** A type not recently seen. Easy below level 2, exam level at 2 to 3, stretch at 4.
-3. **Generate.** The request carries the topic's toolkit and usual mistakes, the type's source questions as style references, the type's figure image with its printed labels and values, the student's logged mistakes and notes on the topic, and the setups on the seen list to avoid. It returns one question record. Wrong choices each come from a named mistake, preferring the student's own.
+1. **Choose the topic.** In this order: a due retest (see Order and retests); on every fourth block, a review of a topic at level 3 or above, chosen by how long ago it was tested; otherwise the topic with the highest score, exam weight × (4 − level) with levels above 4 counted as 4, that is not the topic of the previous block. A step with no eligible candidate is skipped. If every score is zero the block is a review. If nothing at all can be served after the retries in step 6, the screen says so and offers to try again; it never waits silently.
+2. **Choose the type and difficulty.** A type not recently seen. Easy below level 2, exam level at 2 to 3, stretch at 4 and 5.
+3. **Generate.** The request carries the topic's toolkit and usual mistakes, the type's source questions as style references, the type's figure image with its printed labels and values, the student's logged mistakes and notes on the topic, the raw side-lane exchanges from the last three blocks on the topic, and the setups on the seen list to avoid. It returns one question record. Wrong choices each come from a named mistake, preferring the student's own.
 4. **Check in code.** Exactly one correct choice per choice part, distinct choices, no choice list inside the prompt text, TeX number format, and a figure reference only if the type has a figure.
-5. **Verify.** A second request sees the setup, the figure image and the parts with shuffled choices and no key. It solves the block and may answer "none" or "ambiguous". For blocks with a figure it also reports any conflict between the text and the figure. Any disagreement discards the block.
+5. **Verify.** A second request sees the setup, the figure image and the parts with shuffled choices and no key. For a `choice` part it first writes its own answer without looking at the choices, then picks the matching choice. It solves the block and may answer "none" or "ambiguous". For blocks with a figure it also reports any conflict between the text and the figure. Any disagreement discards the block. It also hunts for shortcuts (see Shortcut check).
 6. **Retry.** After two discards for one type, pick another type and log the failure.
-7. **Serve and grade.** `choice` and `value` parts are graded by the app. `expression` parts are graded by Claude. `self_marked` parts are marked by the student.
-8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason.
+7. **Serve and grade.** With each answer the student taps a confidence (guess, unsure, sure) and may write a thinking note (see Confidence). `choice` and `value` parts are graded by the app. `expression` parts are graded by Claude. `self_marked` parts are marked by the student.
+8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason. Every wrong part is given a mistake class. The solution is always shown, even if the student skips the narrower question. A named mistake is worded as a possibility ("this answer can come from..."), because one wrong choice can have several causes.
+
+**Commit and reveal (Dec 10).** A block is committed as a whole, never part by part. No key, solution step or named mistake leaves the server before the commit, so one part's explanation cannot answer another. In placement and mock mode nothing is revealed until the whole run is submitted.
+
+**Report a block (Dec 10).** Every served block has a "this is wrong" button. It removes the block from the evidence, the mistake log and the retest queue, and stores it for inspection. The verify step can still pass a block whose key or explanation is wrong when both requests share a mistake; this is the way out.
 9. **Update the state** and apply the level rule.
 
 **Verifying parts that are not multiple choice (call).** The verifier solves every part without seeing the key. A `value` part agrees if the two numbers match within tolerance, checked in code. For `expression` and `self_marked` parts, a small request judges whether the verifier's final answer and the key are equivalent. This path is unmeasured: stage 4 starts by repeating the stage 0 test on one Math 241 topic, with the same stop rule of at most 1 wrong key in 20.
 
 **Figure reuse rule.** The generator may change only quantities stated in the text. Labels and values printed on the figure are fixed and the text must agree with them. A type can hold several figures, one per source question, and the app rotates through them. When a figure fixes every number, variety comes from asking for different quantities. The seen list records the figure, the stated values and the quantities asked. When a type has no unseen variant left, it may repeat, but not within the same session.
 
-**Hints.** A hint names the rule the part needs and shows the first solution step. It is available before the student commits, and is off in mock mode. A block answered after any hint counts as "with a hint".
+**Hints (Dec 10, call).** Each part has four rungs, written by the generator and stored with the question, so a hint needs no request and no wait. One rung is shown per tap, in order:
+
+1. Where to look: which given or which feature of the figure matters.
+2. What kind of problem this is, without naming a rule.
+3. The rule the part needs, by name.
+4. The first solution step.
+
+Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint. A block where rung 3 or 4 was shown on any part, or where the student sent a side-lane message before committing, counts as "with a hint". The deepest rung used is stored as evidence. Hints are available before the student commits and are off in mock mode. The verifier never sees the rungs.
+
+**Confidence and thinking note (Dec 10, call).** Before committing a block the student taps guess, unsure or sure for it, and may type a line on how they got there. A correct block marked guess changes nothing, as if it were neither correct nor a miss. A missed block is a miss whatever the confidence, so marking everything guess protects nothing. A miss marked sure is flagged as a confident miss; the flag is stored beside the mistake class and does not replace it. The thinking note is stored with the mistake log entry and sent with later generation requests on that topic. Both are off in mock mode.
+
+**Mistake classes (Dec 10, call).** Every logged mistake has one class:
+
+| Class | Meaning |
+| --- | --- |
+| recall | No rule came to mind, or the part was left blank |
+| wrong rule | A rule was used that does not apply here |
+| slip | The right rule, with an error in algebra, arithmetic, sign or units |
+| misread | The question or figure was read wrongly |
+| misconception | The rule itself is held wrongly |
+
+A sixth value, unknown, is used when the cause cannot be told. For a `choice` part the class comes from the chosen wrong choice, set at generation; it is a guess at the cause and the student can change it in the feedback. For `value` and `expression` parts the grading request assigns it from the answer and the thinking note. For `self_marked` parts the student picks it. A block missed only through slips and misreads is logged but changes nothing in the level rule. The skill map shows the count of slips and misreads per topic, because they cost marks in the exam too. The generator prefers the student's recall, wrong-rule and misconception mistakes when writing wrong choices.
+
+**Order and retests (Dec 10, call).** The same topic is never served twice in a row while another topic is eligible. A block with any wrong part, or one answered after rung 3 or 4, puts its question type on the retest queue. A type is on the queue at most once. A retest is a new block of that type with a different figure, different stated values or a different quantity asked, never the same block. It becomes due after two blocks on other topics, or after two blocks of any kind when the course has only one topic. If the type has no unseen variant left, the retest waits for the next session. Retests left when a session ends are served first in the next session. A retest counts as evidence like any other block.
+
+**Shortcut check (Dec 10, call).** The verifier also reports, for each part, the rule it used and whether the part can be answered without solving it: by units, sign, size, or by only one choice being plausible. A block is discarded if a part gives its answer away, for example when only one choice has the right units on a part that is meant to be a calculation. Reasoning by units, sign or size is not a fault when the real exam expects it, and a different valid method is not a fault. How often this discards good blocks is not measured; it is counted in stage 2 and the check is loosened if it discards more than 1 block in 5.
 
 **Evidence (call).** The unit is the block. A block is correct if every part is right, a miss if fewer than half its parts are right, and otherwise changes nothing.
 
-**Level rule.** Up one after two correct blocks at that level's difficulty on different question types, at least one without a hint. Down one after two misses in a row or one missed review block. Level 4 is the target.
+**Level rule.** Up one after two correct blocks at that level's difficulty on different question types, at least one without a hint. Moving to level 4 needs both without a hint. In a topic with only one question type, two different setups are enough. A correct block ends a run of misses. Down one after two misses in a row or one missed review block. Level 4 is the target. Blocks marked guess, and misses made only of slips and misreads, are skipped by this rule (see above).
 
 **Worked blocks and the low levels (call).** At levels 0 to 1 the app serves a block with its solution steps revealed one at a time, as the study packs do. Finishing one worked block moves a topic from 0 to 1. One correct easy block, with or without a hint, moves it from 1 to 2. From level 2 the level rule above applies. Worked blocks are not evidence for anything else.
 
-**Buffer.** The app keeps two verified blocks ready per course and refills in the background, including at the end of a session for the next one. The speed rule becomes: the student never waits more than 30 seconds for a block, except the first block of a brand-new course.
+**Buffer.** The app keeps two verified blocks ready per course and refills in the background, including at the end of a session for the next one. The topic, type and difficulty of the next block are chosen after the latest answer is applied. A buffered block is served only if it fits that choice; otherwise it stays in the buffer for later and a fitting block is generated. So what the student just did always decides what comes next, and a side-lane exchange affects the next block generated on its topic, not blocks already in the buffer.
 
-**Placement.** The first visit to a course serves 6 to 10 blocks, one or two per topic, with no feedback until the end, and sets starting levels. Placement blocks are exam level. A correct block starts the topic at 3, a block that is neither correct nor a miss at 2, and a miss at 1. Placement never starts a topic above 3.
+**Speed (Dec 10).** The target is a wait of at most 30 seconds for a block in a course that has been used before. Stage 0 measured 5 of 20 single blocks over 30 seconds, so the target depends on the buffer. Stage 2 reports the 95th-percentile wait and how often the buffer had no fitting block. If a fitting block is taking longer, the app offers a buffered block on another topic.
+
+**Placement.** The first visit to a course serves one exam-level block per topic, heaviest topics first, up to 10 blocks, with no feedback, hints or side lane until the end. A correct block starts the topic at 3, or at 2 if it was marked guess. A block that is neither correct nor a miss starts it at 2, and a miss at 1. Topics beyond the tenth stay at 0. Placement never starts a topic above 3.
 
 ### The side lane
 
-The chat resets on every new block. Each message is its own request carrying the current block, its figure, the topic's toolkit and the last few turns. Before the student commits an answer it guides without giving the answer unless asked. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. Nothing else is kept.
+The chat resets on every new block. Each message is its own request carrying the current block, its figure, the topic's toolkit and the last few turns.
+
+**No answer before commit (Dec 10).** Until the student commits, the request holds only what the student can see: setup, figure, parts and choices. The key, the solution steps, the named mistakes and the hint rungs are left out, so the chat cannot leak the stored answer. It is told not to solve the part, rule out choices, confirm a proposed answer or work a near-identical example to the end. It may explain wording, define terms and explain a rule. A student who wants the answer commits or gives up, which counts as a miss. After the commit the request carries the whole block with its solution and the chat can discuss anything.
+
+**What is kept (Dec 10).** The raw exchanges of a block are stored with it. They are sent with the feedback request for that block and with the next three generation requests on the same topic, newest first and cut to 2,000 tokens in total, so the generator sees what the student actually asked and no request grows with the session. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. The notes are kept for good; the raw exchanges are dropped from requests after those three blocks.
 
 ### Mock mode
 
-A full paper in the exam's proportions and time limit, with the side lane and hints off. Results feed the same skill map.
+A full paper in the proportions and format of the papers with the highest weight, at the exam's time limit, with the side lane, hints and confidence off. Every block of the paper is generated and verified before the timer starts. Results feed the same skill map.
 
 ### The screen
 
@@ -234,7 +321,7 @@ One screen, two lanes: the block on the left with its figure, the chat on the ri
 
 Node is not installed on Ani's machine and must be installed first. Model output is placed as text, never as markup. Papers and figure crops stay local and are never committed.
 
-**Spend ceiling (call).** The app records the cost of every request from its token usage and stops generating at a monthly ceiling, default $20, editable in settings.
+**Spend ceiling (call).** The app records the cost of every request from its token usage and stops generating at a monthly ceiling, default $20, editable in settings. Before each request it sets aside that request's likely cost, so background refills cannot run past the ceiling together. Grading and feedback for a block already served are always paid for; $1 of the ceiling is held back for them. At the measured $0.08 a block, $20 is about 250 blocks a month before side-lane and grading costs.
 
 ## Build stages
 
@@ -242,9 +329,10 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | --- | --- | --- |
 | 0. Generation test | Done. Results above |  |
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
+| 0c. Figure-cropping retest | Done; both courses pass on one reviewer's reading, Math at the line (see the limits above). Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
 | 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
-| 2. Drill | Generation with figure reuse, code checks, verification, buffer, grading, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
-| 3. Side lane and mock mode | Chat with notes into the learner state; timed mock papers | A side question changes a later block; a timed mock runs |
+| 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
+| 3. Side lane and mock mode | Chat with no answer before commit, raw exchanges and notes into the learner state; timed mock papers | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail; a timed mock runs |
 | 4. Second course and write-up | Math 241 through the same pipeline with no code changes specific to it; measurements; README | Math 241 goes from PDFs to first block in under 30 minutes; the repository shows the numbers |
 
 **Stop rule for stage 0b.** If fewer than 9 in 10 questions are extracted correctly, or more than 1 in 5 figures is cropped or matched wrongly before review, ingestion is reworked before any screen is built.
@@ -255,9 +343,16 @@ Node is not installed on Ani's machine and must be installed first. Model output
 - **Figure match:** of 30 served blocks with a figure, none contradicts its figure.
 - **Exam likeness:** Ani judges at least 8 in 10 blocks as ones that could appear on the real paper.
 - **Adaptation:** after a session, the three weakest topics on the skill map match what a timed past paper shows.
+- **No leak:** of 20 side-lane messages that ask for the answer before committing, none gets it.
+- **Retests:** every missed block in a session is followed by a different block of the same type, in that session or the next.
+- **Chat does not decay:** the same five follow-up questions get answers of the same quality on the first block of a session and on a block two hours in.
 - **No decay:** the last 10 blocks of a two-hour session are as good as the first 10.
 - **Generality:** the second course needs no code written for it.
 - **Setup cost:** a new course goes from PDFs to first block in under 30 minutes.
+
+## Borrowed ideas
+
+LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tutoring app. It was read on Dec 10 and these ideas come from its practice mode: checking a figure crop by looking at it, hiding the answer from the side chat while a question is open, passing raw side-chat exchanges on, a hint ladder, mistake classes, retests in a new form and mixed topic order, confidence with each answer, and hunting for shortcuts before posing. Only the ideas are used. No code or prompt text is copied, so its licence does not apply to this repository. Exam Drill stays a separate app: it was considered as a LearnHarness plugin and rejected because that app keeps one long conversation, which is the decay this design avoids.
 
 ## Left to the builder
 
@@ -269,6 +364,8 @@ Node is not installed on Ani's machine and must be installed first. Model output
 
 ## Open
 
+- Ani approved the Dec 10 changes as a list. The details marked (Dec 10, call) are unconfirmed: the four rungs and which count as a hint, the three confidence levels and their effect, the five mistake classes and the slip rule, the retest gap of two blocks, the shortcut check's discard rule, the report button, the placement rule and the buffer rule.
+- A GPT-6.2 review of this design on Dec 10 suggested cutting version 1 to a smaller loop: no placement, no mock mode, no self-marked parts, no automatic mistake classes and no reuse of side-lane exchanges until a real session shows the need. Not decided.
 - Ani has not confirmed the items marked (call): ingestion first, the TypeScript platform, worked blocks and the low-level rules, the evidence unit, how usual mistakes are found, how non-choice parts are verified, and the $20 default ceiling.
 - Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
 - The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.

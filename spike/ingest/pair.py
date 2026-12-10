@@ -1,21 +1,23 @@
-"""Pair a solution copy with its blank copy by question id and part label."""
+"""Pair a solution copy with its blank copy on question content."""
 import json
 
 from spike.ingest import llm
 from spike.ingest.pdf import render_pages
 
+PROMPT_VERSION = 2
+
 INSTRUCTIONS = """\
-Above are the pages of a solution copy: the same exam paper with handwritten answers. Below is the list of question ids and part labels printed on the blank paper.
+Above are the pages of a solution copy: the same exam paper with handwritten answers. Below is a list of the questions on the blank paper. Each has an id, an optional setup (the shared text or data), and parts, each with a label and the start of its prompt.
 
-For every id and label in the list, find the handwritten final answer and any handwritten working steps.
+For every part in the list, find the place in the solution copy where the same question content appears, and read the handwritten final answer and working steps there.
 
-- Match by the printed question number and part label on the page, never by page position. Page counts and layouts may differ from the blank paper.
-- Give id and label exactly as listed.
+- Match on content: compare the setup and prompt text with what is printed in the solution copy. The question number is only a hint, because the solution copy may number its questions differently from the blank paper. Never match by page position either; page counts and layouts may differ.
+- Give id and label exactly as listed, even if the solution copy prints a different number.
 - answer is the final answer as written, with maths as TeX between $ signs. steps is the working, one entry per line or step, empty if there is none.
 - Set legible to false if you could not read the answer with confidence.
-- Leave out any id and label that has no handwritten answer. Do not invent answers, and do not return ids or labels that are not in the list.
+- Leave out any part that has no handwritten answer. Do not invent answers, and do not return ids or labels that are not in the list.
 
-Question ids and part labels:
+Questions:
 """
 
 SCHEMA = {
@@ -44,13 +46,15 @@ SCHEMA = {
 
 def extract_answers(solution_pdf, paper, work_dir, ask=llm.ask, ledger=None):
     ledger = ledger if ledger is not None else llm.Ledger()
-    parts = [{"id": q["id"], "label": p["label"]} for q in paper["questions"] for p in q["parts"]]
-    keys = ["%s/%s" % (p["id"], p["label"]) for p in parts]
+    listing = [{"id": q["id"], "setup": q["setup"][:400],
+                "parts": [{"label": p["label"], "prompt": p["prompt"][:200]} for p in q["parts"]]}
+               for q in paper["questions"]]
+    keys = ["%s/%s" % (q["id"], p["label"]) for q in paper["questions"] for p in q["parts"]]
     content = []
     for n, png in enumerate(render_pages(solution_pdf, work_dir), start=1):
         content.append({"type": "text", "text": "Page %d" % n})
         content.append(llm.image_block(png))
-    content.append({"type": "text", "text": INSTRUCTIONS + json.dumps(parts)})
+    content.append({"type": "text", "text": INSTRUCTIONS + json.dumps(listing)})
     try:
         reply = ask(content, SCHEMA, ledger)
     except llm.StoppedEarly as error:

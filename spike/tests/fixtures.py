@@ -4,7 +4,7 @@ import os
 
 import fitz
 
-from spike.ingest.llm import StoppedEarly
+from spike.ingest.llm import MAX_TOKENS, StoppedEarly
 
 PAGE_W, PAGE_H = 595, 842
 
@@ -21,6 +21,24 @@ def _structured_page(doc):
     page.draw_rect(fitz.Rect(72, 200, 172, 280), color=(0, 0, 0), width=1)
     page.insert_image(fitz.Rect(300, 200, 420, 320), pixmap=_gray_pixmap(120, 120))
     page.insert_text((72, 500), "2. Find the answer.", fontsize=12)
+
+
+def make_ink_png(tmp_path, rects, size=(200, 200), name="ink.png"):
+    """A white PNG with the pixel rectangles (x0, y0, x1, y1), half-open, filled black.
+
+    A rectangle given as (x0, y0, x1, y1, grey) is filled with that grey value instead."""
+    w, h = size
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, w, h), False)
+    pix.clear_with(255)
+    for rect in rects:
+        x0, y0, x1, y1 = rect[:4]
+        grey = rect[4] if len(rect) > 4 else 0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                pix.set_pixel(x, y, (grey, grey, grey))
+    path = os.path.join(str(tmp_path), name)
+    pix.save(path)
+    return path
 
 
 def _save(doc, tmp_path, name):
@@ -83,6 +101,25 @@ class FakeAsk:
     def __call__(self, content, schema, ledger, effort="medium"):
         self.content = content
         return copy.deepcopy(self.returning)
+
+
+class FakeAskSeq:
+    """Stand-in for llm.ask that returns a copy of the next reply on each call.
+
+    Records each call's content in `.contents` and keyword arguments in `.calls`."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.contents = []
+        self.calls = []
+
+    def __call__(self, content, schema, ledger, effort="medium", max_tokens=MAX_TOKENS):
+        if len(self.contents) >= len(self.replies):
+            raise AssertionError("called %d times with only %d replies"
+                                 % (len(self.contents) + 1, len(self.replies)))
+        self.contents.append(content)
+        self.calls.append({"effort": effort, "max_tokens": max_tokens})
+        return copy.deepcopy(self.replies[len(self.contents) - 1])
 
 
 def raising(exc):
