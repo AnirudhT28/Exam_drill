@@ -107,6 +107,86 @@ def annotate_page(png_path, boxes, out_path):
         pix.save(out_path)
 
 
+CLOSE_UP_SIDE = 1400
+LABEL_SIZE = 28  # label text height in output pixels
+LABEL_INSET = 14  # labels stay clear of the edge so line ends remain visible
+
+
+def _place_labels(wanted, size, taken, along_y):
+    """Slide each (position, text) along its axis past earlier labels; return rects.
+
+    `wanted` is [(centre, text)] in ascending order; `taken` collects every placed
+    rect (shared between both axes) so no two labels overlap."""
+    placed = []
+    for centre, text in wanted:
+        tw = fitz.get_text_length(text, fontsize=size) + 10
+        th = size + 8
+        if along_y:
+            r = fitz.Rect(LABEL_INSET, centre - th / 2.0, LABEL_INSET + tw, centre + th / 2.0)
+        else:
+            r = fitz.Rect(centre - tw / 2.0, LABEL_INSET, centre + tw / 2.0, LABEL_INSET + th)
+        moved = True
+        while moved:
+            moved = False
+            for o in taken:
+                if r.intersects(o):
+                    if along_y:
+                        r = fitz.Rect(r.x0, o.y1 + 2, r.x1, o.y1 + 2 + th)
+                    else:
+                        r = fitz.Rect(o.x1 + 2, r.y0, o.x1 + 2 + tw, r.y1)
+                    moved = True
+        taken.append(r)
+        placed.append((r, text))
+    return placed
+
+
+def close_up(page_png, box, lines, out_path):
+    """Write the window of the page image, long side 1400 px, with the box outlined in
+    red, horizontal lines in blue (H1.. from the top) and vertical ones in green (V1.. from
+    the left). `box` and `lines` are page fractions, as from gaps.candidate_lines."""
+    source = fitz.Pixmap(page_png)
+    if source.alpha:
+        source = fitz.Pixmap(source, 0)
+    pw, ph = source.width, source.height
+    wx0, wy0, wx1, wy1 = lines["window"]
+    clip = fitz.IRect(int(round(wx0 * pw)), int(round(wy0 * ph)),
+                      int(round(wx1 * pw)), int(round(wy1 * ph)))
+    scale = CLOSE_UP_SIDE / float(max(clip.width, clip.height))
+    out_w = CLOSE_UP_SIDE if clip.width >= clip.height else int(round(clip.width * scale))
+    out_h = CLOSE_UP_SIDE if clip.height > clip.width else int(round(clip.height * scale))
+
+    def px(x_frac, y_frac):
+        return ((x_frac - wx0) / (wx1 - wx0) * out_w, (y_frac - wy0) / (wy1 - wy0) * out_h)
+
+    red, blue, green = (1, 0, 0), (0, 0, 1), (0, 0.63, 0)
+    doc = fitz.open()
+    page = doc.new_page(width=out_w, height=out_h)
+    # Place the whole page image so the window fills the sheet; the rest falls off it.
+    page.insert_image(
+        fitz.Rect(-clip.x0 * scale, -clip.y0 * scale, (pw - clip.x0) * scale, (ph - clip.y0) * scale),
+        pixmap=source,
+    )
+    x0, y0 = px(box[0], box[1])
+    x1, y1 = px(box[2], box[3])
+    page.draw_rect(fitz.Rect(x0, y0, x1, y1), color=red, width=3)
+    hs = sorted(px(0, y)[1] for y in lines["h"])
+    vs = sorted(px(x, 0)[0] for x in lines["v"])
+    for y in hs:
+        page.draw_line((0, y), (out_w, y), color=blue, width=3)
+    for x in vs:
+        page.draw_line((x, 0), (x, out_h), color=green, width=3)
+    taken = []
+    labels = _place_labels([(y, "H%d" % (i + 1)) for i, y in enumerate(hs)], LABEL_SIZE, taken, True)
+    labels += _place_labels([(x, "V%d" % (i + 1)) for i, x in enumerate(vs)], LABEL_SIZE, taken, False)
+    for rect, text in labels:
+        colour = blue if text[0] == "H" else green
+        page.draw_rect(rect, color=colour, fill=(1, 1, 1), width=1.5)
+        page.insert_text((rect.x0 + 5, rect.y1 - 6), text, fontsize=LABEL_SIZE, color=colour)
+    pix = page.get_pixmap(matrix=fitz.Matrix(1, 1))
+    doc.close()
+    pix.save(out_path)
+
+
 def crop(pdf_path, page, box, out_path, dpi=200):
     """Render the box of the 1-based page to a PNG."""
     with fitz.open(pdf_path) as doc:
