@@ -13,10 +13,14 @@ export function evidenceOf(partsRight: boolean[]): Evidence {
   return right * 2 < partsRight.length ? "miss" : "neutral";
 }
 
-/** Moves the level by the new block's evidence; see the drill design for the two rules. */
+/**
+ * Moves the level by the new block's evidence; see the drill design for the two rules. Going up takes two correct blocks at
+ * the level's difficulty on two different question types, or of any type when the topic has only one (`singleType`).
+ */
 export function applyEvidence(
   state: { level: number; streak: StreakEntry[] },
   next: StreakEntry,
+  topic: { singleType: boolean },
 ): { level: number; streak: StreakEntry[] } {
   const streak = [...state.streak, next];
   const decisive = streak.filter((e) => e.evidence !== "neutral");
@@ -28,7 +32,7 @@ export function applyEvidence(
     });
     const wanted = difficultyFor(state.level);
     const run = streak.slice(lastMiss + 1).filter((e) => e.evidence === "correct" && e.difficulty === wanted);
-    if (run.length >= 2 && new Set(run.map((e) => e.typeId)).size >= 2) {
+    if (run.length >= 2 && (topic.singleType || new Set(run.map((e) => e.typeId)).size >= 2)) {
       return { level: Math.min(MAX_LEVEL, state.level + 1), streak: [] };
     }
   }

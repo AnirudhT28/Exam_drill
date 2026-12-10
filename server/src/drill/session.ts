@@ -3,7 +3,7 @@ import {
   addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
   questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, setQuestionResult, typeForGeneration,
 } from "../db/records.js";
-import { OverCeiling, type Ask } from "../llm/ask.js";
+import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
 import type { Block, Difficulty, Part } from "./block.js";
 import { summaryOf } from "./generate.js";
@@ -12,9 +12,12 @@ import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
-/** What the student sees of a block before committing it: nothing from its key. The figure's description is its alt text. */
+/**
+ * What the student sees of a block before committing it: nothing from its key. The figure is its id only: its description
+ * can name what each panel shows, which may give the answer away.
+ */
 export type StudentBlock = {
-  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number; description: string } | null; setup: string;
+  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string }>;
 };
 export type Feedback = {
@@ -192,11 +195,21 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return names;
   };
 
+  /**
+   * Whether the topic has exactly one question type that is not excluded and can be generated; then two correct blocks of
+   * that one type are enough to go up. Read from the database, not from this run's failed types, so every replay agrees.
+   */
+  function singleType(courseId: number, topicId: number): { singleType: boolean } {
+    const topic = mapOf(db, courseId).topics.find((t) => t.id === topicId);
+    const usable = topic?.types.filter((t) => !t.excluded && canGenerate(typeForGeneration(db, t.id))) ?? [];
+    return { singleType: usable.length === 1 };
+  }
+
   function studentBlock(row: QuestionRow): StudentBlock {
     const name = namesOf(row.courseId).get(row.typeId);
     return {
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
-      figure: row.figureId === null ? null : { id: row.figureId, description: figureFile(db, row.figureId)?.description ?? "" }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
+      figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
     };
   }
 
@@ -305,13 +318,36 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   }
 
   /**
-   * Starts a production when fewer than BUFFER blocks are ready. After the ceiling was hit, only a call from `next`
-   * tries again.
+   * Whether the spend ceiling still leaves no room for a new question. Checked afresh on every call, so the state clears as
+   * soon as the ceiling is raised or a new month starts.
    */
-  function fill(courseId: number, fromNext = false): void {
+  function stillOver(c: CourseState): boolean {
+    if (!c.overCeiling) return false;
+    try {
+      if (hasRoomFor(db, "generate", now())) c.overCeiling = false;
+    } catch (error) {
+      log(`checking the spend ceiling failed: ${messageOf(error)}`);
+    }
+    return c.overCeiling;
+  }
+
+  /** Starts a production when fewer than BUFFER blocks are ready and the ceiling leaves room. */
+  function fill(courseId: number): void {
     const c = stateOf(courseId);
-    if (c.running || (c.overCeiling && !fromNext)) return;
+    if (c.running || stillOver(c)) return;
     if (readyQuestions(db, courseId).length < BUFFER) start(courseId);
+  }
+
+  /** The oldest ready block that can still be shown. A ready block whose figure has since been excluded is never shown: it is marked reported. */
+  function firstShowable(courseId: number): QuestionRow | null {
+    for (const row of readyQuestions(db, courseId)) {
+      if (row.figureId !== null && figureFile(db, row.figureId)?.excluded) {
+        reportQuestion(db, row.id);
+        continue;
+      }
+      return row;
+    }
+    return null;
   }
 
   function takeFailure(c: CourseState): NextResult {
@@ -325,21 +361,21 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const current = currentQuestion(db, courseId);
     if (current) {
       // A failure stays to be reported; production starts again on the next commit.
-      if (c.failure === null) fill(courseId, true);
+      if (c.failure === null) fill(courseId);
       return { state: "block", block: studentBlock(current) };
     }
-    const ready = readyQuestions(db, courseId)[0];
+    const ready = firstShowable(courseId);
     if (ready) {
       markServed(db, ready.id, now());
-      fill(courseId, true);
+      fill(courseId);
       return { state: "block", block: studentBlock({ ...ready, status: "served" }) };
     }
     if (!c.running) {
       if (c.failure !== null) return takeFailure(c);
+      if (stillOver(c)) return { state: "over ceiling" };
       start(courseId);
       if (!c.running) return takeFailure(c);
     }
-    if (c.overCeiling) return { state: "over ceiling" };
     const preparing = c.preparing!;
     return { state: "preparing", topic: preparing.topic, sinceSeconds: Math.max(0, Math.floor((now().getTime() - preparing.since.getTime()) / 1000)) };
   }
@@ -356,6 +392,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const moved = applyEvidence(
         { level: before, streak: topic?.streak ?? [] },
         { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty },
+        singleType(courseId, question.topicId),
       );
       const feedback: Feedback = {
         questionId: question.id, evidence: graded.evidence,
@@ -388,20 +425,22 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   }
 
   /**
-   * The topic's level and streak replayed from level 2 over its committed blocks, oldest first. Returns the level just after
-   * block `after`, or the final level when it is not given or not found.
+   * The topic's level and streak replayed from level 2 over its committed blocks, oldest first, and stored. Returns the
+   * levels just before and just after block `around`, or the final level twice when it is not given or not found.
    */
-  function recomputeLevel(courseId: number, topicId: number, after?: number): number {
+  function recomputeLevel(courseId: number, topicId: number, around?: number): { before: number; after: number } {
+    const topic = singleType(courseId, topicId);
     let state: { level: number; streak: StreakEntry[] } = { level: START_LEVEL, streak: [] };
-    let levelAfter: number | null = null;
+    let found: { before: number; after: number } | null = null;
     for (const row of committedQuestionsOfTopic(db, courseId, topicId)) {
       const evidence = (row.result as { evidence?: unknown } | null)?.evidence;
       if (!isEvidence(evidence)) continue;
-      state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty });
-      if (row.id === after) levelAfter = state.level;
+      const before = state.level;
+      state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty }, topic);
+      if (row.id === around) found = { before, after: state.level };
     }
     setLevel(db, courseId, topicId, state.level, state.streak);
-    return levelAfter ?? state.level;
+    return found ?? { before: state.level, after: state.level };
   }
 
   function report(courseId: number, questionId: number): { ok: boolean } {
@@ -436,8 +475,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const evidence = parts.some((p) => p.reason === NOT_GRADED) ? "neutral" : evidenceOf(parts.map((p) => p.right));
       // Stored before the replay, which reads each block's evidence from its stored result.
       setQuestionResult(db, questionId, { ...stored, evidence, parts });
-      const after = recomputeLevel(courseId, question.topicId, questionId);
-      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, after } };
+      const { before, after } = recomputeLevel(courseId, question.topicId, questionId);
+      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after } };
       setQuestionResult(db, questionId, feedback);
       return feedback;
     })();
@@ -448,7 +487,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (c.running) return;
     c.skip = c.failedTopicId;
     c.failure = null;
-    if (readyQuestions(db, courseId).length < BUFFER) start(courseId);
+    fill(courseId);
   }
 
   async function idle(): Promise<void> {

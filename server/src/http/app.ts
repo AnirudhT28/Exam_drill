@@ -7,7 +7,7 @@ import {
 } from "../db/records.js";
 import type { Answer } from "../drill/grade.js";
 import { makeSession, type NextResult } from "../drill/session.js";
-import { OverCeiling, type Ask } from "../llm/ask.js";
+import { isCeiling, OverCeiling, setCeiling, type Ask } from "../llm/ask.js";
 
 export type AppOptions = {
   webDir?: string; log?: (line: string) => void; now?: () => Date;
@@ -147,6 +147,14 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   };
 
   api.get("/courses", (c) => c.json(courseSummaries(db)));
+
+  /** The monthly spend ceiling; the session reads it afresh, so a raised ceiling lets the next question be prepared. */
+  api.put("/settings/spend-ceiling", async (c) => {
+    const { dollars } = await bodyOf(c);
+    if (!isCeiling(dollars)) throw new BadBody("dollars must be a number from 1 to 500 with at most 2 decimals");
+    setCeiling(db, dollars);
+    return c.json({ ceiling: dollars, spentThisMonth: spentThisMonth(db, now()) });
+  });
 
   api.get("/courses/:id/map", (c) => {
     const id = courseOf(c);

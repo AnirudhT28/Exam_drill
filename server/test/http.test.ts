@@ -9,12 +9,13 @@ vi.mock("../src/drill/session.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, createCourse, mapOf, markServed, questionById, questionsOf, replaceMap, replaceQuestions, updateFigure,
+  addPaper, addQuestion, addSpend, createCourse, getSetting, mapOf, markServed, questionById, questionsOf, replaceMap, replaceQuestions, setSetting,
+  updateFigure,
 } from "../src/db/records.js";
 import { makeSession } from "../src/drill/session.js";
 import type { Feedback, NextResult } from "../src/drill/session.js";
 import { makeApp } from "../src/http/app.js";
-import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
+import { makeAsk, OverCeiling, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
 import { makePng, tmpDir } from "./fixtures.js";
 
@@ -136,7 +137,10 @@ describe("http api", () => {
     expect(shown.text).not.toContain("SECRET");
     for (const part of row.block.parts) for (const secret of [...part.steps, part.decidingStep]) expect(shown.text).not.toContain(secret);
     for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance", "correctChoice", "yourChoice", "correctAnswer", "selfMarked", "yourAnswer"]) expect(shown.text).not.toContain(`"${name}"`);
-    expect(shown.json.block.figure).toEqual({ id: w.figureId, description: "A bowl closed by a flat disc." });
+    // The figure's description can name what each panel shows, so none of it leaves before commit.
+    expect(shown.json.block.figure).toEqual({ id: w.figureId });
+    expect(shown.text).not.toContain("A bowl closed by a flat disc.");
+    expect(shown.text).not.toContain("description");
     const again = await s.call("POST", `/courses/${w.courseId}/next`);
     expect(again.json.block.questionId).toBe(shown.json.block.questionId);
   });
@@ -211,6 +215,86 @@ describe("http api", () => {
     expect(other.json).toEqual({ error: "not allowed" });
   });
 
+  it("PUT spend-ceiling sets the monthly limit and returns it with the month's spend; anything else is 400", async () => {
+    const w = await world();
+    const s = setup(w);
+    addSpend(w.db, { at: new Date(), courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: 3.25 });
+    const ok = await s.call("PUT", "/settings/spend-ceiling", { dollars: 35.5 });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toEqual({ ceiling: 35.5, spentThisMonth: 3.25 });
+    expect((await s.call("GET", `/courses/${w.courseId}/map`)).json).toMatchObject({ ceiling: 35.5, spentThisMonth: 3.25 });
+    for (const dollars of [1, 500, 19.99]) expect((await s.call("PUT", "/settings/spend-ceiling", { dollars })).json.ceiling).toBe(dollars);
+    for (const body of [{}, { dollars: "20" }, { dollars: null }, { dollars: 0.99 }, { dollars: 0 }, { dollars: -3 }, { dollars: 500.01 }, { dollars: 10.123 }]) {
+      const r = await s.call("PUT", "/settings/spend-ceiling", body);
+      expect(r.status, JSON.stringify(body)).toBe(400);
+      expect(r.json.error).toContain("dollars");
+    }
+    expect(getSetting(w.db, "spend_ceiling", "20")).toBe("19.99");
+    const plain = await s.app.request("/api/settings/spend-ceiling", { method: "PUT", body: JSON.stringify({ dollars: 30 }), headers: { "content-type": "text/plain" } });
+    expect(plain.status).toBe(415);
+  });
+
+  it("over the ceiling, raising it through the API lets the next call prepare a question, with no restart", async () => {
+    const dir = tmpDir();
+    const image = join(dir, "fig.png");
+    writeFileSync(image, await makePng(8, 8, [[1, 1, 4, 4]]));
+    const w = await world(image);
+    const drill = new FakeDrill();
+    let sent = 0;
+    // The real ask, with the model replaced by the fake drill's answers.
+    const send: Send = async (body) => {
+      sent++;
+      const step = JSON.stringify(body.output_config.format.schema).includes("figure_conflict") ? "verify" : "generate";
+      const content = body.messages[0]!.content.flatMap((c) => (c.type === "text" ? [{ type: "text" as const, text: String(c.text) }] : []));
+      const reply = await drill.ask({ step, courseId: w.courseId, content, schema: {} });
+      return { text: JSON.stringify(reply), stopReason: "end_turn", tokensIn: 0, tokensOut: 0 };
+    };
+    setSetting(w.db, "spend_ceiling", "1");
+    const app = makeApp(w.db, makeAsk(w.db, send), { log: () => {} });
+    const call = async (method: string, path: string, body: unknown = {}) => {
+      const res = await app.request(`/api${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return (await res.json()) as { state?: string };
+    };
+    let r = await call("POST", `/courses/${w.courseId}/next`);
+    for (let i = 0; i < 200 && r.state !== "over ceiling"; i++) {
+      await new Promise((go) => setTimeout(go, 5));
+      r = await call("POST", `/courses/${w.courseId}/next`);
+    }
+    expect(r).toEqual({ state: "over ceiling" });
+    expect(sent).toBe(0);
+    expect(await call("PUT", "/settings/spend-ceiling", { dollars: 25 })).toEqual({ ceiling: 25, spentThisMonth: 0 });
+    r = await call("POST", `/courses/${w.courseId}/next`);
+    expect(r.state).toBe("preparing");
+    for (let i = 0; i < 200 && r.state !== "block"; i++) {
+      await new Promise((go) => setTimeout(go, 5));
+      r = await call("POST", `/courses/${w.courseId}/next`);
+    }
+    expect(r.state).toBe("block");
+    expect(sent).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a block with a formula part commits when the month's spend is between the ceiling less $1 and the ceiling", async () => {
+    const w = await world();
+    const judged: string[] = [];
+    const send: Send = async (body) => {
+      judged.push(body.output_config.effort);
+      return { text: JSON.stringify({ equivalent: true, reason: "same" }), stopReason: "end_turn", tokensIn: 0, tokensOut: 0 };
+    };
+    addSpend(w.db, { at: new Date(), courseId: null, step: "generate", tokensIn: 0, tokensOut: 0, dollars: 19.5 });
+    const app = makeApp(w.db, makeAsk(w.db, send), { log: () => {} });
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId, typeId: w.typeId, figureId: null, difficulty: "exam", secondsToProduce: 1, createdAt: new Date(),
+      block: { setup: "Formula.", parts: [{ kind: "expression", label: "a", prompt: "Write it.", answer: "x^2", steps: ["s"], decidingStep: "s" }] },
+    });
+    markServed(w.db, id, new Date());
+    const res = await app.request(`/api/courses/${w.courseId}/commit`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: id, answers: [{ label: "a", text: "x*x" }] }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ questionId: id, evidence: "correct", parts: [{ label: "a", right: true }] });
+    expect(judged).toEqual(["low"]);
+  });
+
   it("report marks the block and returns ok", async () => {
     const w = await world();
     const s = setup(w);
@@ -246,6 +330,8 @@ describe("http api", () => {
   it("over ceiling during preparation is reported as such", async () => {
     const w = await world();
     const fake = new FakeDrill();
+    // The fake refuses as the real ask would with this ceiling.
+    setSetting(w.db, "spend_ceiling", "1");
     fake.overCeiling = true;
     const s = setup(w, fake);
     let r = await s.call("POST", `/courses/${w.courseId}/next`);

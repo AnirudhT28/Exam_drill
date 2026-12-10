@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { openDb } from "../src/db/open.js";
 import { addSpend, setSetting, spentThisMonth } from "../src/db/records.js";
-import { makeAsk, OverCeiling, ReplyNotJson, StoppedEarly, type Reply, type Send, type SendBody } from "../src/llm/ask.js";
+import { hasRoomFor, isCeiling, makeAsk, OverCeiling, ReplyNotJson, StoppedEarly, type Reply, type Send, type SendBody } from "../src/llm/ask.js";
 import { tmpDir } from "./fixtures.js";
 
 const now = new Date("2026-12-10T12:00:00Z");
@@ -113,9 +113,9 @@ describe("ask", () => {
   });
 
   it("generate, verify and judge set aside 0.08, 0.08 and 0.01", async () => {
-    // ceiling 5 less 1 held back leaves 4; each case sits just either side of the limit
+    // ceiling 5 less 1 held back leaves 4 for generate and verify; judge may use the whole 5. Each case sits just either side.
     const cases: Array<["generate" | "verify" | "judge", number, number]> = [
-      ["generate", 3.93, 3.91], ["verify", 3.93, 3.91], ["judge", 3.995, 3.985],
+      ["generate", 3.93, 3.91], ["verify", 3.93, 3.91], ["judge", 4.995, 4.985],
     ];
     for (const [step, refused, allowed] of cases) {
       for (const [spent, ok] of [[refused, false], [allowed, true]] as const) {
@@ -126,6 +126,33 @@ describe("ask", () => {
         if (ok) await expect(result).resolves.toEqual({});
         else await expect(result).rejects.toThrow(OverCeiling);
       }
+    }
+  });
+
+  it("grading is not held back: between the ceiling less $1 and the ceiling, a judge request goes and the others are refused", async () => {
+    const { db, ask, bodies } = setup();
+    addSpend(db, { at: now, courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: 19.5 });
+    await expect(ask({ step: "judge", ...rest })).resolves.toEqual({});
+    for (const step of ["generate", "verify", "solve"] as const) await expect(ask({ step, ...rest })).rejects.toThrow(OverCeiling);
+    expect(bodies).toHaveLength(1);
+    expect(hasRoomFor(db, "judge", now)).toBe(true);
+    expect(hasRoomFor(db, "generate", now)).toBe(false);
+    setSetting(db, "spend_ceiling", "21");
+    expect(hasRoomFor(db, "generate", now)).toBe(true);
+  });
+
+  it("a judge request is still refused past the full ceiling, counting requests in flight", async () => {
+    const { db, ask, bodies } = setup({}, true);
+    addSpend(db, { at: now, courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: 19.985 });
+    const results = await Promise.allSettled([1, 2].map(() => ask({ step: "judge", ...rest })));
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    expect(bodies).toHaveLength(1);
+  });
+
+  it("a ceiling is a number of dollars from 1 to 500 with at most two decimals", () => {
+    for (const ok of [1, 20, 19.99, 35.5, 500]) expect(isCeiling(ok), String(ok)).toBe(true);
+    for (const bad of [0, 0.99, 500.01, 10.123, 1.005, -5, Number.NaN, Number.POSITIVE_INFINITY, "20", null, undefined]) {
+      expect(isCeiling(bad), String(bad)).toBe(false);
     }
   });
 });

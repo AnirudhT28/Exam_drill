@@ -12,7 +12,7 @@ vi.mock("../src/drill/grade.js", async (importOriginal) => {
 import { openDb, type Db } from "../src/db/open.js";
 import {
   addPaper, addQuestion, commitQuestion, createCourse, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
-  readyQuestions, replaceMap, replaceQuestions, reportQuestion, setLevel, updateFigure,
+  readyQuestions, replaceMap, replaceQuestions, reportQuestion, setFigureExcluded, setLevel, setSetting, updateFigure,
 } from "../src/db/records.js";
 import type { Block, Part } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
@@ -185,6 +185,26 @@ async function answer(s: Awaited<ReturnType<typeof started>>, answers: (id: numb
   await s.session.idle();
   return { block, feedback };
 }
+
+/** A session with no production of its own, and a way to serve and commit hand-made blocks of a topic at exam level. */
+function byHand(w: ReturnType<typeof world>) {
+  const now = clock();
+  const session = makeSession(w.db, new DrillAsk().ask, now);
+  const commitBlock = async (topicName: string, typeName: string, block: Block, answers: Answer[]) => {
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId(topicName), typeId: w.typeId(typeName), figureId: null, difficulty: "exam", block,
+      secondsToProduce: 1, createdAt: now(),
+    });
+    markServed(w.db, id, now());
+    const feedback = feedbackOf(await session.commit(w.courseId, id, answers));
+    await session.idle();
+    return { id, feedback };
+  };
+  return { ...w, session, commitBlock };
+}
+
+const pickRight: Part = { kind: "choice", label: "a", prompt: "Pick.", choices: ["$1$", "$2$"], correct: 1, mistakes: ["MISTAKE", null], steps: ["s"], decidingStep: "s" };
+const picked = (choice: number): Answer[] => [{ label: "a", choice }];
 
 describe("drill session", () => {
   it("the first call says preparing, and the block appears once production finishes", async () => {
@@ -415,9 +435,11 @@ describe("drill session", () => {
     expect(questionCount(w.db, w.courseId)).toBe(0);
   });
 
-  it("over the ceiling, next says so and makes no request", async () => {
+  it("over the ceiling, next says so and makes no request; raising the ceiling lets the next call prepare, with no restart", async () => {
     const w = world();
     const fake = new DrillAsk();
+    // The fake refuses as the real ask would with this ceiling: no room for a generate request.
+    setSetting(w.db, "spend_ceiling", "1");
     fake.overCeiling = true;
     const session = makeSession(w.db, fake.ask, clock());
     session.next(w.courseId);
@@ -427,13 +449,20 @@ describe("drill session", () => {
     expect(session.next(w.courseId)).toEqual({ state: "over ceiling" });
     await session.idle();
     expect(fake.sent).toEqual([]);
+    // Only the first production tried; while the ceiling leaves no room, next does not start another.
+    expect(fake.refused).toBe(1);
     expect(questionCount(w.db, w.courseId)).toBe(0);
 
-    // Once the month's spend allows a request again, the next call prepares a block.
+    // The ceiling is raised: the very next call prepares, with no stale over-ceiling state.
+    setSetting(w.db, "spend_ceiling", "30");
     fake.overCeiling = false;
-    session.next(w.courseId);
+    fake.hold();
+    expect(session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+    expect(session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+    fake.release();
     await session.idle();
     expect(blockOf(session.next(w.courseId)).topic).toBe("T1");
+    await session.idle();
   });
 
   it("reporting a committed block undoes its effect on the level", async () => {
@@ -499,10 +528,50 @@ describe("drill session", () => {
       shown.push(blockOf(s.session.next(s.courseId)).figure);
     }
     const [f1, f2] = w.figureIds;
-    // The figure's description from ingestion is its alt text; a figure without one gets "".
-    const one = { id: f1, description: f1! % 2 ? `Figure ${f1}.` : "" };
-    const two = { id: f2, description: f2! % 2 ? `Figure ${f2}.` : "" };
-    expect(shown).toEqual([one, two, one, two]);
+    expect(shown).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }, { id: f2 }]);
+  });
+
+  it("before commit, nothing of the figure's description leaves the session", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }], 2);
+    const s = await started(w);
+    const descriptions = w.figureIds.filter((id) => id % 2).map((id) => `Figure ${id}.`);
+    expect(descriptions.length).toBeGreaterThan(0);
+    for (const block of [s.first, blockOf(s.session.next(s.courseId))]) {
+      expect(block.figure).not.toBeNull();
+      const json = JSON.stringify(block);
+      for (const text of descriptions) expect(json).not.toContain(text);
+      expect(json).not.toContain("description");
+    }
+  });
+
+  it("a ready block whose figure has since been excluded is never shown: it is marked reported and the next one is used", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }], 2);
+    const s = await started(w);
+    const [f1, f2] = w.figureIds;
+    expect(s.first.figure).toEqual({ id: f1 });
+    await s.session.idle();
+    const ready = readyQuestions(w.db, w.courseId);
+    expect(ready.map((q) => q.figureId)).toEqual([f2, f1]);
+    setFigureExcluded(w.db, f2!, true);
+    await s.session.commit(w.courseId, s.first.questionId, wrong);
+    const shown = blockOf(s.session.next(w.courseId));
+    expect(shown.questionId).toBe(ready[1]!.id);
+    expect(shown.figure).toEqual({ id: f1 });
+    expect(questionById(w.db, ready[0]!.id)?.status).toBe("reported");
+    await s.session.idle();
+    // Production no longer uses the excluded figure.
+    expect(readyQuestions(w.db, w.courseId).every((q) => q.figureId === f1)).toBe(true);
+
+    // When every ready block has an excluded figure, a new one is prepared.
+    setFigureExcluded(w.db, f2!, false);
+    for (const q of readyQuestions(w.db, w.courseId)) expect(q.figureId).toBe(f1);
+    setFigureExcluded(w.db, f1!, true);
+    await s.session.commit(w.courseId, shown.questionId, wrong);
+    const left = readyQuestions(w.db, w.courseId).map((q) => q.id);
+    expect(s.session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+    for (const id of left) expect(questionById(w.db, id)?.status).toBe("reported");
+    await s.session.idle();
+    expect(blockOf(s.session.next(w.courseId)).figure).toEqual({ id: f2 });
   });
 
   it("failed reasons are category words, with nothing from the discarded block or the verifier's reply", async () => {
@@ -542,6 +611,41 @@ describe("drill session", () => {
     expect(feedback.evidence).toBe("miss");
     expect(questionById(s.db, s.first.questionId)?.status).toBe("committed");
     await s.session.idle();
+  });
+
+  describe("a topic with one question type", () => {
+    it("goes up after two correct blocks of that one type", async () => {
+      const s = byHand(world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2", "ty2b"] }]));
+      const block: Block = { setup: "one", parts: [pickRight] };
+      await s.commitBlock("T1", "ty1", block, picked(1));
+      const second = await s.commitBlock("T1", "ty1", block, picked(1));
+      expect(second.feedback.level).toEqual({ topic: "T1", before: 2, after: 3 });
+      // A topic with two usable types still needs both.
+      await s.commitBlock("T2", "ty2", block, picked(1));
+      expect((await s.commitBlock("T2", "ty2", block, picked(1))).feedback.level).toEqual({ topic: "T2", before: 2, after: 2 });
+    });
+
+    it("counts only types that are not excluded and can be generated", async () => {
+      const w = world([{ name: "T1", types: ["ty1", "ty1x"] }, { name: "T2", types: ["ty2"] }]);
+      w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.typeId("ty1x"));
+      const s = byHand(w);
+      const block: Block = { setup: "one", parts: [pickRight] };
+      await s.commitBlock("T1", "ty1", block, picked(1));
+      expect((await s.commitBlock("T1", "ty1", block, picked(1))).feedback.level.after).toBe(3);
+    });
+
+    it("the level replay after a report uses the same rule", async () => {
+      const s = byHand(world([{ name: "T1", types: ["ty1"] }]));
+      const block: Block = { setup: "one", parts: [pickRight] };
+      const a = await s.commitBlock("T1", "ty1", block, picked(1));
+      await s.commitBlock("T1", "ty1", block, picked(1));
+      await s.commitBlock("T1", "ty1", block, picked(1));
+      const d = await s.commitBlock("T1", "ty1", block, picked(1));
+      expect(d.feedback.level).toEqual({ topic: "T1", before: 3, after: 4 });
+      expect(s.session.report(s.courseId, a.id)).toEqual({ ok: true });
+      // Replayed: b and c go up to 3; d alone does not.
+      expect(levelsOf(s.db, s.courseId)[0]).toMatchObject({ level: 3 });
+    });
   });
 
   describe("self-marking", () => {
@@ -603,6 +707,21 @@ describe("drill session", () => {
       expect(marked).toEqual({ ...feedback, parts: [feedback.parts[0], { ...feedback.parts[1], selfMarked: true }] });
       expect(s.session.selfMark(s.courseId, id, "b", true)).toEqual(marked);
       expect(levelsOf(s.db, s.courseId)[0]).toMatchObject({ level: 2 });
+    });
+
+    it("after a self-mark the level before the block is replayed too", async () => {
+      const s = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+      await s.commitBlock("T1", "ty1", { setup: "one", parts: [pick] }, [{ label: "a", choice: 0 }]);
+      const x2 = await s.commitBlock("T1", "ty1", { setup: "two", parts: [pick] }, [{ label: "a", choice: 0 }]);
+      expect(x2.feedback.level).toEqual({ topic: "T1", before: 2, after: 1 });
+      const y = await s.commitBlock("T1", "ty1b", { setup: "three", parts: [pick, written] }, [
+        { label: "a", choice: 1 }, { label: "b", text: "x", selfMark: false },
+      ]);
+      expect(y.feedback.level).toEqual({ topic: "T1", before: 1, after: 1 });
+      // The second miss is reported, so the topic was at 2 when this block was answered.
+      expect(s.session.report(s.courseId, x2.id)).toEqual({ ok: true });
+      const marked = s.session.selfMark(s.courseId, y.id, "b", true);
+      expect(marked).toMatchObject({ evidence: "correct", level: { topic: "T1", before: 2, after: 2 } });
     });
 
     it("a judge failure keeps the block neutral after a self-mark", async () => {

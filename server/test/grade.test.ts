@@ -1,11 +1,18 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { gradeBlock, parseNumber } from "../src/drill/grade.js";
+import { NOT_READ, parseNumber as parseNumberItself } from "../src/drill/number.js";
 import type { Block } from "../src/drill/block.js";
 import { OverCeiling } from "../src/llm/ask.js";
 import type { Ask } from "../src/llm/ask.js";
 import { FakeAskSeq } from "./fixtures.js";
 
 describe("parseNumber", () => {
+  it("lives in its own dependency-free module, re-exported by grade", () => {
+    expect(parseNumber).toBe(parseNumberItself);
+    // The page imports it too, so it must not pull in anything else.
+    expect(readFileSync(new URL("../src/drill/number.ts", import.meta.url), "utf8")).not.toMatch(/^\s*(import|export .* from)\b/m);
+  });
   it.each([
     ["0.5", 0.5], [".5", 0.5], ["0,5", 0.5], ["1/2", 0.5], [" -3 ", -3], ["1.2e-3", 0.0012], ["1.2 x 10^-3", 0.0012],
     ["1.2 × 10^3", 1200], ["1.2 \\times 10^3", 1200], ["12 m", 12], ["3/0", null], ["", null], ["abc", null], ["1/2/3", null],
@@ -65,6 +72,14 @@ describe("gradeBlock", () => {
     const only: Block = { setup: "s", parts: [block.parts[1]!] };
     expect((await gradeBlock({ block: only, courseId: 1, ask: fake.ask, answers: [{ label: "b", text: "0,505 m" }] })).parts[0]!.right).toBe(true);
     expect((await gradeBlock({ block: only, courseId: 1, ask: fake.ask, answers: [{ label: "b", text: "half" }] })).parts[0]!.right).toBe(false);
+  });
+  it("a value answer that does not parse is wrong with the reason \"not read as a number\"; an empty one is no answer", async () => {
+    const fake = new FakeAskSeq([]);
+    const only: Block = { setup: "s", parts: [block.parts[1]!] };
+    const reason = async (text: string) => (await gradeBlock({ block: only, courseId: 1, ask: fake.ask, answers: [{ label: "b", text }] })).parts[0]!;
+    expect(NOT_READ).toBe("not read as a number");
+    for (const text of ["sqrt(2)/2", "e^2", "ln 2", "1,000"]) expect(await reason(text)).toEqual({ label: "b", right: false, reason: NOT_READ });
+    expect(await reason("  ")).toEqual({ label: "b", right: false, reason: "no answer" });
   });
   it("marks an out-of-range or non-integer choice wrong, and an unset selfMark wrong", async () => {
     const fake = new FakeAskSeq([]);

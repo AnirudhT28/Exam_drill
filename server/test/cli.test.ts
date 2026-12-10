@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openDb } from "../src/db/open.js";
+import { getSetting } from "../src/db/records.js";
 import { tmpDir } from "./fixtures.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -54,5 +56,23 @@ describe("cli", () => {
     const ids = cli(dir, "gentest", "--course", "Nope", "--type-ids", "3,x");
     expect(ids.code).toBe(1);
     expect(ids.err).toMatch(/--type-ids/);
+  }, 30_000);
+
+  it("ceiling sets the monthly spend limit and prints it, and refuses a bad amount", () => {
+    const dir = tmpDir();
+    const set = cli(dir, "ceiling", "35.5", "--data", "store");
+    expect(set.err).toBe("");
+    expect(set.code).toBe(0);
+    expect(set.out.trim()).toBe("monthly spend limit: $35.50");
+    expect(getSetting(openDb(join(dir, "store", "exam-drill.sqlite")), "spend_ceiling", "20")).toBe("35.5");
+    for (const bad of ["0.5", "501", "10.123", "abc", "1e2"]) {
+      const r = cli(dir, "ceiling", bad, "--data", "store");
+      expect(r.code, bad).toBe(1);
+      expect(r.err).toMatch(/from 1 to 500/);
+    }
+    const none = cli(dir, "ceiling", "--data", "store");
+    expect(none.code).toBe(1);
+    expect(none.err).toMatch(/usage:/);
+    expect(getSetting(openDb(join(dir, "store", "exam-drill.sqlite")), "spend_ceiling", "20")).toBe("35.5");
   }, 30_000);
 });

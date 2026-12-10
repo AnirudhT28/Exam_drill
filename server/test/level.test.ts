@@ -3,7 +3,8 @@ import { applyEvidence, evidenceOf } from "../src/drill/level.js";
 import type { Evidence, StreakEntry } from "../src/types.js";
 
 const e = (evidence: Evidence, typeId = 1, difficulty: StreakEntry["difficulty"] = "exam"): StreakEntry => ({ evidence, typeId, difficulty });
-const run = (level: number, entries: StreakEntry[]) => entries.reduce((s, n) => applyEvidence(s, n), { level, streak: [] as StreakEntry[] });
+const run = (level: number, entries: StreakEntry[], singleType = false) =>
+  entries.reduce((s, n) => applyEvidence(s, n, { singleType }), { level, streak: [] as StreakEntry[] });
 
 describe("evidenceOf", () => {
   it.each([
@@ -48,6 +49,14 @@ describe("applyEvidence", () => {
     const s = run(2, [e("miss"), ...Array.from({ length: 6 }, () => e("neutral")), e("miss")]);
     expect(s.level).toBe(2);
     expect(s.streak).toHaveLength(6);
+  });
+  it("in a topic with one question type, two correct blocks of that type are enough", () => {
+    expect(run(2, [e("correct", 1), e("correct", 1)], true)).toEqual({ level: 3, streak: [] });
+  });
+  it("in a topic with one question type, the difficulty and miss rules still hold", () => {
+    expect(run(2, [e("correct", 1, "easy"), e("correct", 1)], true).level).toBe(2);
+    expect(run(2, [e("correct", 1), e("miss", 1), e("correct", 1)], true).level).toBe(2);
+    expect(run(2, [e("correct", 1)], true).level).toBe(2);
   });
   it("stays within 0 to 5", () => {
     expect(run(5, [e("correct", 1, "stretch"), e("correct", 2, "stretch")]).level).toBe(5);
