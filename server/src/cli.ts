@@ -56,7 +56,7 @@ async function main(argv: string[]): Promise<number> {
       (line) => console.log(line),
     );
     console.log(JSON.stringify(report, null, 2));
-    return report.stopped !== null || report.papers.some((p) => p.error !== null) ? 1 : 0;
+    return report.stopped !== null || report.mapError !== null || report.papers.some((p) => p.error !== null) ? 1 : 0;
   }
 
   if (command === "export") {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, type Db } from "../src/db/open.js";
-import { mapOf, papersOf, questionsOf, setSetting } from "../src/db/records.js";
+import { mapOf, markStep, papersOf, questionsOf, setSetting } from "../src/db/records.js";
 import { exportSpikeShape } from "../src/ingest/export.js";
 import { ingestCourse, type IngestInput } from "../src/ingest/pipeline.js";
-import { makeAsk, type Ask, type Send, type SendBody, type Step } from "../src/llm/ask.js";
+import { makeAsk, StoppedEarly, type Ask, type Send, type SendBody, type Step } from "../src/llm/ask.js";
 import { makePdf, tmpDir } from "./fixtures.js";
 
 // One drawn rectangle (the figure) and a bar of "text" per page; each paper differs so its hash differs.
@@ -61,25 +61,38 @@ function reply(step: Step, text: string): unknown {
   }
 }
 
-type Model = { ask: Ask; asked: Step[] };
+type Model = { ask: Ask; asked: Step[]; mostAtOnce: Partial<Record<Step, number>> };
 
 /** The real `makeAsk` (ceiling, spend rows) over a fake send that answers by step and records each step sent. */
 function model(
   db: Db,
-  over: { reply?: (step: Step, text: string) => unknown | undefined; dollars?: Partial<Record<Step, number>>; delayMs?: Partial<Record<Step, number>> } = {},
+  over: {
+    reply?: (step: Step, text: string) => unknown | undefined;
+    dollars?: Partial<Record<Step, number>>;
+    delayMs?: Partial<Record<Step, number>>;
+    stopReason?: Partial<Record<Step, string>>;
+  } = {},
 ): Model {
   const asked: Step[] = [];
+  const inFlight: Partial<Record<Step, number>> = {};
+  const mostAtOnce: Partial<Record<Step, number>> = {};
   const send: Send = async (body) => {
     const step = stepOf(body);
     asked.push(step);
-    const delay = over.delayMs?.[step];
-    if (delay) await new Promise((r) => setTimeout(r, delay));
-    const text = textOf(body);
-    const answer = over.reply?.(step, text) ?? reply(step, text);
-    const dollars = over.dollars?.[step] ?? 0.004;
-    return { text: JSON.stringify(answer), stopReason: "end_turn", tokensIn: Math.round(dollars / 4e-6), tokensOut: 0 };
+    inFlight[step] = (inFlight[step] ?? 0) + 1;
+    mostAtOnce[step] = Math.max(mostAtOnce[step] ?? 0, inFlight[step]!);
+    try {
+      const delay = over.delayMs?.[step];
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      const text = textOf(body);
+      const answer = over.reply?.(step, text) ?? reply(step, text);
+      const dollars = over.dollars?.[step] ?? 0.004;
+      return { text: JSON.stringify(answer), stopReason: over.stopReason?.[step] ?? "end_turn", tokensIn: Math.round(dollars / 4e-6), tokensOut: 0 };
+    } finally {
+      inFlight[step]! -= 1;
+    }
   };
-  return { ask: makeAsk(db, send), asked };
+  return { ask: makeAsk(db, send), asked, mostAtOnce };
 }
 
 function setup() {
@@ -100,6 +113,13 @@ function counts(db: Db, tables = TABLES): Record<string, number> {
 }
 
 const count = (asked: Step[], step: Step) => asked.filter((s) => s === step).length;
+
+const tally = (asked: Step[]) => Object.fromEntries((["extract", "check", "describe", "solve", "pair", "map"] as Step[]).map((s) => [s, count(asked, s)]));
+
+/** Make the stored extraction of `paper` look out of date, as a new EXTRACT_VERSION would. */
+const makeExtractStale = (db: Db, courseId: number, paperId: number) => markStep(db, courseId, `paper:${paperId}`, "extract", "older");
+
+const scopesDone = (db: Db) => (db.prepare("SELECT DISTINCT scope FROM step_done ORDER BY scope").all() as Array<{ scope: string }>).map((r) => r.scope);
 
 describe("ingestCourse", () => {
   it("two papers end as questions, checked figures, crops on disk and a map", async () => {
@@ -310,4 +330,107 @@ describe("ingestCourse", () => {
     expect(papersOf(db, report.courseId)[1]!.error).toMatch(/already exists/);
     expect(count(asked, "extract")).toBe(1);
   });
+
+  it("re-extracting a paper redoes its pairing, and the official answers are there afterwards", async () => {
+    const { db, a, dir, input } = setup();
+    const solution = join(dir, "a-solved.pdf");
+    writeFileSync(solution, makePdf([`${PAGE_A} 72 300 60 12 re f`]));
+    const run = { ...input, solutions: [{ blank: a, solution }] };
+    const m = model(db);
+    const first = await ingestCourse(db, run, m.ask);
+    const before = tally(m.asked);
+    const paperA = papersOf(db, first.courseId).find((p) => p.stem === "a")!;
+
+    makeExtractStale(db, first.courseId, paperA.id);
+    const second = await ingestCourse(db, run, m.ask);
+    const after = tally(m.asked);
+    // Paper a only: new rows reuse the old ids, so every step of its questions and figures runs again.
+    expect(Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - before[k]!]))).toEqual({
+      extract: 1, check: 2, describe: 2, solve: 1, pair: 1, map: 1,
+    });
+    expect(second.papers.every((p) => p.error === null)).toBe(true);
+    expect(questionsOf(db, paperA.id)[0]!.parts[0]).toMatchObject({ officialAnswer: "$2$", officialSteps: ["count"], answerLegible: true });
+    expect(questionsOf(db, paperA.id).every((q) => q.typeId !== null)).toBe(true);
+  });
+
+  it("re-extracting a paper removes the steps and crops of its old questions and figures", async () => {
+    const { db, a, input } = setup();
+    let second = false;
+    const fewer = { ...EXTRACT, questions: [{ ...EXTRACT.questions[1]!, parts: [{ ...EXTRACT.questions[1]!.parts[0]!, figures: [] }] }] };
+    const m = model(db, { reply: (step) => (step === "extract" && second ? fewer : undefined) });
+    const first = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    const figuresDir = join(input.dataDir, "courses", String(first.courseId), "figures");
+    expect(readdirSync(figuresDir)).toHaveLength(2);
+    expect(scopesDone(db).filter((s) => s.startsWith("figure:"))).toHaveLength(2);
+    expect(scopesDone(db).filter((s) => s.startsWith("question:"))).toHaveLength(1);
+
+    second = true;
+    makeExtractStale(db, first.courseId, papersOf(db, first.courseId)[0]!.id);
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    expect(report.papers[0]).toMatchObject({ questions: 1, figures: 0, error: null });
+    expect(scopesDone(db).filter((s) => s.startsWith("figure:") || s.startsWith("question:"))).toEqual([]);
+    expect(readdirSync(figuresDir)).toEqual([]);
+  });
+
+  it("a reply stopped early on one paper's extract fails that paper alone", async () => {
+    const { db, input } = setup();
+    const m = model(db);
+    const ask: Ask = async (request) => {
+      const paperB = request.content.some((c) => c.type === "image" && c.path.endsWith("b-01-boxes.png"));
+      if (request.step === "extract" && paperB) throw new StoppedEarly("max_tokens");
+      return m.ask(request);
+    };
+    const report = await ingestCourse(db, input, ask);
+    expect(report.stopped).toBeNull();
+    expect(report.papers.map((p) => [p.stem, p.questions, p.error])).toEqual([
+      ["a", 2, null],
+      ["b", 0, "extract: stopped with max_tokens"],
+    ]);
+    expect(count(m.asked, "check")).toBe(2);
+    expect(mapOf(db, report.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2"]);
+  });
+
+  it("a figure description stopped early fails the paper, labelled describe", async () => {
+    const { db, a, input } = setup();
+    const m = model(db, { stopReason: { describe: "max_tokens" } });
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    expect(report.papers[0]!.error).toBe("describe: stopped with max_tokens");
+    expect(report.figuresByVerdict).toEqual({ ok: 2 });
+  });
+
+  it("a map reply stopped early is reported, keeps the stored map, and the map is retried next run", async () => {
+    const { db, a, input } = setup();
+    await ingestCourse(db, { ...input, blanks: [a] }, model(db).ask);
+    const stopping = model(db, { stopReason: { map: "max_tokens" } });
+    const report = await ingestCourse(db, input, stopping.ask);
+    expect(report.mapError).toBe("map: stopped with max_tokens");
+    expect(report.stopped).toBeNull();
+    expect(report.papers.map((p) => [p.questions, p.error])).toEqual([[2, null], [2, null]]);
+    expect(mapOf(db, report.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2"]);
+
+    const working = model(db);
+    const again = await ingestCourse(db, input, working.ask);
+    expect(again.mapError).toBeNull();
+    expect(working.asked).toEqual(["map"]);
+    expect(mapOf(db, again.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2", "b:1", "b:2"]);
+  });
+
+  it("at most 4 papers and 6 figures are worked on at once", async () => {
+    const dir = tmpDir();
+    const blanks = [0, 1, 2, 3, 4, 5].map((i) => {
+      const file = join(dir, `p${i}.pdf`);
+      writeFileSync(file, makePdf([`0 0 0 RG 1 w ${72 + 20 * i} 512 100 80 re S 0 g 72 480 60 12 re f`]));
+      return file;
+    });
+    const db = openDb(join(dir, "data", "test.sqlite"));
+    const m = model(db, { delayMs: { extract: 150, check: 60 } });
+    const report = await ingestCourse(db, { courseName: "C", blanks, solutions: [], dataDir: join(dir, "data") }, m.ask);
+    expect(report.papers.every((p) => p.error === null)).toBe(true);
+    expect(count(m.asked, "extract")).toBe(6);
+    expect(count(m.asked, "check")).toBe(12);
+    expect(m.mostAtOnce.extract).toBeLessThanOrEqual(4);
+    expect(m.mostAtOnce.check).toBeLessThanOrEqual(6);
+    expect(m.mostAtOnce.extract).toBeGreaterThan(1);
+    expect(m.mostAtOnce.check).toBeGreaterThan(1);
+  }, 30_000);
 });

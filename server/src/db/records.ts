@@ -276,6 +276,11 @@ export function clearSteps(db: Db, courseId: number, scopes: string[]): void {
   })();
 }
 
+/** Forget one step of one scope, so it runs again. */
+export function clearStep(db: Db, courseId: number, scope: string, step: string): void {
+  db.prepare("DELETE FROM step_done WHERE course_id = ? AND scope = ? AND step = ?").run(courseId, scope, step);
+}
+
 /** The id of the newest spend row, or 0; spend rows added later have larger ids. */
 export function lastSpendId(db: Db): number {
   return (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM spend").get() as { id: number }).id;

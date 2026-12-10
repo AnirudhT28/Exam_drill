@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Db } from "../db/open.js";
 import {
-  addPaper, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap,
+  addPaper, clearStep, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap,
   replaceQuestions, setPages, setPaperError, setPaperFacts, setPartAnswers, spendSince, stepDone, updateFigure,
   type PaperRow,
 } from "../db/records.js";
@@ -24,6 +24,7 @@ export type IngestReport = {
   papers: PaperReport[];
   figuresByVerdict: Record<string, number>;
   mapMoved: number;
+  mapError: string | null;
   requests: number;
   dollars: number;
   seconds: number;
@@ -35,6 +36,13 @@ const FIGURES_AT_ONCE = 6;
 
 /** Thrown in place of a model request once the run is stopping. */
 class Halted extends Error {}
+
+/** A failure that fails one paper (an unreadable PDF, or a reply stopped early), labelled with the step it happened in. */
+class PaperFailure extends Error {
+  constructor(readonly step: string, cause: Error) {
+    super(cause.message);
+  }
+}
 
 /** Runs at most `n` tasks at once; a finished task hands its slot to the next one waiting. */
 function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
@@ -53,9 +61,8 @@ function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
   };
 }
 
-const failsPaper = (error: unknown) => error instanceof UnreadablePdf || error instanceof StoppedEarly;
+const failsPaper = (error: unknown) => error instanceof PaperFailure;
 const stopsRun = (error: unknown) => error instanceof OverCeiling || error instanceof Halted;
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Waits for every task, then throws the worst failure: an unexpected error, then a paper failure, then a stop. */
 async function settleAll(tasks: Array<Promise<unknown>>): Promise<void> {
@@ -107,6 +114,28 @@ class Run {
     this.fatal ??= { error };
   }
 
+  /** Runs `work`; an unexpected error halts the run at once, before the error reaches the paper. */
+  async watch<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (!stopsRun(error) && !failsPaper(error)) this.fail(error);
+      throw error;
+    }
+  }
+
+  /** Runs one step; an unreadable PDF or a reply stopped early becomes a paper failure labelled with the step. */
+  step<T>(name: string, work: () => Promise<T>): Promise<T> {
+    return this.watch(async () => {
+      try {
+        return await work();
+      } catch (error) {
+        if (error instanceof UnreadablePdf || error instanceof StoppedEarly) throw new PaperFailure(name, error);
+        throw error;
+      }
+    });
+  }
+
   done(scope: string, step: string, signature: string): boolean {
     return stepDone(this.db, this.courseId, scope, step, signature);
   }
@@ -146,21 +175,28 @@ async function extractStep(run: Run, paper: PaperRow): Promise<number> {
     return 0;
   }
   run.log(`[${paper.stem}] extract`);
-  const result = await extractPaper({ pdfPath: paper.pdfPath, workDir: join(run.dir, "pages", String(paper.id)), courseId: run.courseId, ask: run.ask });
+  const result = await run.step("extract", () =>
+    extractPaper({ pdfPath: paper.pdfPath, workDir: join(run.dir, "pages", String(paper.id)), courseId: run.courseId, ask: run.ask }));
   const old = questionsOf(run.db, paper.id);
+  const oldFigures = old.flatMap(figuresIn);
   run.commit(scope, "extract", signature, () => {
     setPages(run.db, paper.id, result.pages);
     replaceQuestions(run.db, paper.id, result.questions);
     setPaperFacts(run.db, paper.id, result.facts);
-    // The old questions and figures are gone, and with them their place in the map.
+    // The old questions, parts and figures are gone, and with them their place in the map and their official
+    // answers. New rows may reuse the old ids, so these steps must run again even when their signatures match.
     clearSteps(run.db, run.courseId, [
       ...old.map((q) => `question:${q.id}`),
-      ...old.flatMap(figuresIn).map((f) => `figure:${f.id}`),
+      ...oldFigures.map((f) => `figure:${f.id}`),
       "course",
     ]);
+    clearStep(run.db, run.courseId, scope, "pair");
   });
+  for (const f of oldFigures) rmSync(cropPathOf(run, f.id), { force: true });
   return result.dropped;
 }
+
+const cropPathOf = (run: Run, figureId: number) => join(run.dir, "figures", `${figureId}.png`);
 
 async function figureSteps(run: Run, paper: PaperRow, question: StoredQuestion, figure: StoredFigure): Promise<void> {
   const scope = `figure:${figure.id}`;
@@ -170,18 +206,24 @@ async function figureSteps(run: Run, paper: PaperRow, question: StoredQuestion, 
   const checkSignature = JSON.stringify([figure.startBox, CHECK_VERSION]);
   if (!run.done(scope, "check", checkSignature)) {
     run.log(`[${paper.stem}] figure ${figure.id} check`);
-    const result = await checkFigure({
-      pdfPath: paper.pdfPath, page: figure.page, box: figure.startBox, slots: figure.slots, context,
-      workDir: join(run.dir, "work", String(paper.id)), key: `figure-${figure.id}`, courseId: run.courseId, ask: run.ask,
+    const cropPath = cropPathOf(run, figure.id);
+    const result = await run.step("check", async () => {
+      const checked = await checkFigure({
+        pdfPath: paper.pdfPath, page: figure.page, box: figure.startBox, slots: figure.slots, context,
+        workDir: join(run.dir, "work", String(paper.id)), key: `figure-${figure.id}`, courseId: run.courseId, ask: run.ask,
+      });
+      if (checked.verdict !== "not_a_figure" && checked.box !== null) {
+        mkdirSync(dirname(cropPath), { recursive: true });
+        await cropFigure(paper.pdfPath, figure.page, checked.box, cropPath);
+      }
+      return checked;
     });
-    const cropPath = join(run.dir, "figures", `${figure.id}.png`);
     if (result.verdict === "not_a_figure" || result.box === null) {
       rmSync(cropPath, { force: true });
       imagePath = null;
     } else {
       box = result.box;
-      mkdirSync(dirname(cropPath), { recursive: true });
-      imagePath = await cropFigure(paper.pdfPath, figure.page, box, cropPath);
+      imagePath = cropPath;
     }
     const cleared = imagePath === null ? { printed: null, description: null, marked: false } : {};
     run.commit(scope, "check", checkSignature, () =>
@@ -192,7 +234,8 @@ async function figureSteps(run: Run, paper: PaperRow, question: StoredQuestion, 
   const describeSignature = JSON.stringify([box, DESCRIBE_VERSION]);
   if (run.done(scope, "describe", describeSignature)) return;
   run.log(`[${paper.stem}] figure ${figure.id} describe`);
-  const described = await describeFigure({ imagePath, context, courseId: run.courseId, ask: run.ask });
+  const path = imagePath;
+  const described = await run.step("describe", () => describeFigure({ imagePath: path, context, courseId: run.courseId, ask: run.ask }));
   run.commit(scope, "describe", describeSignature, () =>
     updateFigure(run.db, figure.id, { printed: described.printed, description: described.description, marked: described.handwriting }));
 }
@@ -203,7 +246,7 @@ async function solveStep(run: Run, paper: PaperRow, question: StoredQuestion): P
   if (run.done(scope, "solve", signature)) return;
   run.log(`[${paper.stem}] question ${question.ref} solve`);
   const figurePaths = figuresIn(question).flatMap((f) => (f.imagePath === null ? [] : [f.imagePath]));
-  const solved = await solveQuestion({ question, figurePaths, courseId: run.courseId, ask: run.ask });
+  const solved = await run.step("solve", () => solveQuestion({ question, figurePaths, courseId: run.courseId, ask: run.ask }));
   run.commit(scope, "solve", signature, () => {
     for (const s of solved) {
       const part = question.parts.find((p) => p.label === s.label);
@@ -216,19 +259,16 @@ const allChoice = (q: StoredQuestion) => q.parts.length > 0 && q.parts.every((p)
 
 /** Extract, check and describe figures, and solve; returns the figures dropped by this run's extraction. */
 async function processBlank(run: Run, paper: PaperRow): Promise<number> {
-  let at = "extract";
   let dropped = 0;
   try {
     dropped = await extractStep(run, paper);
-    at = "describe";
     const questions = questionsOf(run.db, paper.id);
-    await settleAll(questions.flatMap((q) => figuresIn(q).map((f) => run.figureSlot(() => figureSteps(run, paper, q, f)))));
-    at = "solve";
+    await settleAll(questions.flatMap((q) => figuresIn(q).map((f) => run.figureSlot(() => run.watch(() => figureSteps(run, paper, q, f))))));
     const checked = questionsOf(run.db, paper.id).filter(allChoice);
-    await settleAll(checked.map((q) => run.figureSlot(() => solveStep(run, paper, q))));
+    await settleAll(checked.map((q) => run.figureSlot(() => run.watch(() => solveStep(run, paper, q)))));
     setPaperError(run.db, paper.id, null);
   } catch (error) {
-    settle(run, paper, at, error);
+    settle(run, paper, error);
   }
   return dropped;
 }
@@ -240,9 +280,9 @@ async function pairStep(run: Run, blank: PaperRow, solution: PaperRow): Promise<
   try {
     if (questions.length > 0 && !run.done(`paper:${blank.id}`, "pair", signature)) {
       run.log(`[${blank.stem}] pair with ${solution.stem}`);
-      const { answers, unmatched } = await extractAnswers({
+      const { answers, unmatched } = await run.step("pair", () => extractAnswers({
         solutionPdf: solution.pdfPath, questions, workDir: join(run.dir, "work", String(solution.id)), courseId: run.courseId, ask: run.ask,
-      });
+      }));
       run.commit(`paper:${blank.id}`, "pair", signature, () => {
         for (const a of answers) setPartAnswers(run.db, a.partId, { officialAnswer: a.answer, officialSteps: a.steps, answerLegible: a.legible });
         for (const id of unmatched) setPartAnswers(run.db, id, { officialAnswer: null, officialSteps: null, answerLegible: null });
@@ -250,40 +290,47 @@ async function pairStep(run: Run, blank: PaperRow, solution: PaperRow): Promise<
     }
     setPaperError(run.db, solution.id, null);
   } catch (error) {
-    settle(run, solution, "pair", error);
+    settle(run, solution, error);
   }
 }
 
 /** A paper failure goes on the paper; a stop leaves it as it is; anything else fails the run. */
-function settle(run: Run, paper: PaperRow, at: string, error: unknown): void {
-  if (failsPaper(error)) {
-    setPaperError(run.db, paper.id, `${at}: ${message(error)}`);
-    run.log(`[${paper.stem}] error at ${at}: ${message(error)}`);
+function settle(run: Run, paper: PaperRow, error: unknown): void {
+  if (error instanceof PaperFailure) {
+    setPaperError(run.db, paper.id, `${error.step}: ${error.message}`);
+    run.log(`[${paper.stem}] error at ${error.step}: ${error.message}`);
   } else if (!stopsRun(error)) {
     run.fail(error);
   }
 }
 
-/** Group every question of the course's blank papers without an error; returns how many keys the repair moved. */
-async function mapStep(run: Run): Promise<number> {
+/**
+ * Group every question of the course's blank papers without an error. Returns how many keys the repair moved, or
+ * the error when the reply stopped early; the stored map is then left as it was and the step stays undone.
+ */
+async function mapStep(run: Run): Promise<{ moved: number; error: string | null }> {
   const papers = papersOf(run.db, run.courseId).filter((p) => p.kind === "blank" && p.error === null && !p.excluded);
   const questions = papers.flatMap((p) => questionsOf(run.db, p.id).map((question) => ({ key: `${p.stem}:${question.ref}`, question })));
   const signature = JSON.stringify(questions.map((q) => q.key).sort());
   if (run.done("course", "map", signature)) {
     run.log("map: already done");
-    return 0;
+    return { moved: 0, error: null };
   }
   if (questions.length === 0) {
     run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, { topics: [] }));
-    return 0;
+    return { moved: 0, error: null };
   }
   run.log(`map: ${questions.length} questions`);
   try {
     const { map, moved } = await buildMap({ questions, courseId: run.courseId, ask: run.ask });
     run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, map));
-    return moved.length;
+    return { moved: moved.length, error: null };
   } catch (error) {
-    if (stopsRun(error)) return 0;
+    if (stopsRun(error)) return { moved: 0, error: null };
+    if (error instanceof StoppedEarly) {
+      run.log(`map: error: ${error.message}`);
+      return { moved: 0, error: `map: ${error.message}` };
+    }
     throw error;
   }
 }
@@ -350,7 +397,7 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
     if (entry.solution && after.error === null && !run.halting) await pairStep(run, paper, entry.solution);
   })));
 
-  const mapMoved = run.halting ? 0 : await mapStep(run);
+  const map = run.halting ? { moved: 0, error: null } : await mapStep(run);
   if (run.fatal) throw run.fatal.error;
 
   const rows = new Map(papersOf(db, course.id).map((p) => [p.id, p]));
@@ -377,7 +424,8 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
     courseId: course.id,
     papers,
     figuresByVerdict,
-    mapMoved,
+    mapMoved: map.moved,
+    mapError: map.error,
     requests: spend.requests,
     dollars: spend.dollars,
     seconds: (Date.now() - started) / 1000,
