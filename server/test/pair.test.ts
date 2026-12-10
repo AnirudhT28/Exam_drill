@@ -50,6 +50,7 @@ describe("extractAnswers", () => {
     const { result } = await run([q1, q2], { answers: [answer("2", "a", "11"), answer("1", "a", "7")] });
     expect(result.answers.map((a) => [a.partId, a.answer]).sort()).toEqual([[q1.parts[0]!.id, "7"], [q2.parts[0]!.id, "11"]].sort());
     expect(result.unmatched).toEqual([]);
+    expect(result.unknown).toEqual([]);
   });
 
   it("reports missing and unknown answers", async () => {
@@ -58,6 +59,31 @@ describe("extractAnswers", () => {
     const { result } = await run([q1, q2], { answers: [answer("1", "a", "7"), answer("9", "a", "x")] });
     expect(result.unmatched).toEqual([q2.parts[0]!.id]);
     expect(result.answers).toEqual([{ partId: q1.parts[0]!.id, answer: "7", steps: [], legible: true }]);
+    expect(result.unknown).toEqual([{ id: "9", label: "a" }]);
+  });
+
+  it("matches ids and labels written with Q, Question, Part, spaces, a colon or a full stop", async () => {
+    const q1 = question("1", [part("a"), part("b")]);
+    const q2 = question("2", [part("c")]);
+    const q3 = question("3", [part("d")]);
+    const { result } = await run([q1, q2, q3], { answers: [
+      answer("Q1", "Part a", "A"),
+      answer(" 1 ", " b. ", "B"),
+      answer("Question 2:", "c:", "C"),
+      answer("q.3", "PART d", "D"),
+    ] });
+    expect(result.answers.map((a) => [a.partId, a.answer])).toEqual([
+      [q1.parts[0]!.id, "A"], [q1.parts[1]!.id, "B"], [q2.parts[0]!.id, "C"], [q3.parts[0]!.id, "D"],
+    ]);
+    expect(result.unmatched).toEqual([]);
+    expect(result.unknown).toEqual([]);
+  });
+
+  it("an exact match wins over a normalised one", async () => {
+    const exact = question("Q1", [part("Part a")]);
+    const loose = question("1", [part("a")]);
+    const { result } = await run([loose, exact], { answers: [answer("Q1", "Part a", "exact")] });
+    expect(result.answers).toEqual([{ partId: exact.parts[0]!.id, answer: "exact", steps: [], legible: true }]);
   });
 
   it("carries steps and legibility through", async () => {

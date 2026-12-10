@@ -61,6 +61,7 @@ describe("extractPaper", () => {
     expect(f.source).toBe("region");
     expect(f.box).toEqual([Math.min(a![0], b![0]), Math.min(a![1], b![1]), Math.max(a![2], b![2]), Math.max(a![3], b![3])]);
     expect(result.dropped).toBe(0);
+    expect(result.ignoredRegions).toBe(0);
   });
 
   it("ignores region ids outside the page but keeps the valid ones", async () => {
@@ -68,6 +69,17 @@ describe("extractPaper", () => {
     const f = result.questions[0]!.parts[0]!.figures[0]!;
     expect(f.box).toEqual(result.pages[0]!.regions[1]);
     expect(f.source).toBe("region");
+    expect(result.ignoredRegions).toBe(1);
+  });
+
+  it("counts ignored region ids only on figures that were kept", async () => {
+    const { result } = await run([TWO_BOXES, ""], reply(
+      [fig({ region_ids: [0, 7, 7, 8] }), fig({ region_ids: [9], box: [0.1, 0.1, 0.5, 0.5] })],
+      [fig({ region_ids: [5] })],
+    ));
+    expect(result.questions[0]!.figures).toHaveLength(2);
+    expect(result.dropped).toBe(1);
+    expect(result.ignoredRegions).toBe(3);
   });
 
   it("uses the model's box when no region is listed", async () => {

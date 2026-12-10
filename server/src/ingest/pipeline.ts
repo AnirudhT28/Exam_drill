@@ -18,7 +18,19 @@ import { extractAnswers, PAIR_VERSION } from "./pair.js";
 import { SOLVE_VERSION, solveQuestion } from "./solve.js";
 
 export type IngestInput = { courseName: string; blanks: string[]; solutions: Array<{ blank: string; solution: string }>; dataDir: string };
-export type PaperReport = { stem: string; questions: number; figures: number; dropped: number; error: string | null };
+/**
+ * unsolved: choice parts of questions solved this run that still have no answer. unpaired: parts of a blank paper
+ * paired this run that got no official answer. Both are 0 when that step did not run this run.
+ */
+export type PaperReport = {
+  stem: string;
+  questions: number;
+  figures: number;
+  dropped: number;
+  unsolved: number;
+  unpaired: number;
+  error: string | null;
+};
 export type IngestReport = {
   courseId: number;
   papers: PaperReport[];
@@ -177,6 +189,9 @@ async function extractStep(run: Run, paper: PaperRow): Promise<number> {
   run.log(`[${paper.stem}] extract`);
   const result = await run.step("extract", () =>
     extractPaper({ pdfPath: paper.pdfPath, workDir: join(run.dir, "pages", String(paper.id)), courseId: run.courseId, ask: run.ask }));
+  if (result.ignoredRegions > 0) {
+    run.log(`[${paper.stem}] extract: ${result.ignoredRegions} unknown region id${result.ignoredRegions === 1 ? "" : "s"} ignored`);
+  }
   const old = questionsOf(run.db, paper.id);
   const oldFigures = old.flatMap(figuresIn);
   run.commit(scope, "extract", signature, () => {
@@ -240,58 +255,97 @@ async function figureSteps(run: Run, paper: PaperRow, question: StoredQuestion, 
     updateFigure(run.db, figure.id, { printed: described.printed, description: described.description, marked: described.handwriting }));
 }
 
-async function solveStep(run: Run, paper: PaperRow, question: StoredQuestion): Promise<void> {
+/**
+ * Solve one question, asking once more when the reply leaves a part without a usable answer. Returns how many parts
+ * still have none; the step is marked done either way.
+ */
+async function solveStep(run: Run, paper: PaperRow, question: StoredQuestion): Promise<number> {
   const scope = `question:${question.id}`;
   const signature = JSON.stringify([question.parts.map((p) => [p.label, p.choices]), SOLVE_VERSION]);
-  if (run.done(scope, "solve", signature)) return;
+  if (run.done(scope, "solve", signature)) return 0;
   run.log(`[${paper.stem}] question ${question.ref} solve`);
   const figurePaths = figuresIn(question).flatMap((f) => (f.imagePath === null ? [] : [f.imagePath]));
-  const solved = await run.step("solve", () => solveQuestion({ question, figurePaths, courseId: run.courseId, ask: run.ask }));
+  const solve = () => run.step("solve", () => solveQuestion({ question, figurePaths, courseId: run.courseId, ask: run.ask }));
+  const first = await solve();
+  const parts = new Map(first.parts.map((p) => [p.label, p]));
+  let { missing } = first;
+  const unmatched = new Set(first.unmatched);
+  if (missing.length > 0) {
+    // Keep every answer the first reply gave; take from the second only what the first lacked.
+    const second = await solve();
+    for (const p of second.parts) {
+      if (missing.includes(p.label) && (p.answer !== null || !parts.has(p.label))) parts.set(p.label, p);
+    }
+    missing = missing.filter((label) => second.missing.includes(label));
+    for (const label of second.unmatched) unmatched.add(label);
+  }
   run.commit(scope, "solve", signature, () => {
-    for (const s of solved) {
+    for (const s of parts.values()) {
       const part = question.parts.find((p) => p.label === s.label);
       if (part) setPartAnswers(run.db, part.id, { unofficialAnswer: s.answer, mistakes: s.mistakes });
     }
   });
+  const problems = [
+    ...(missing.length > 0 ? [`missing ${missing.join(", ")}`] : []),
+    ...(unmatched.size > 0 ? [`unmatched ${[...unmatched].join(", ")}`] : []),
+  ];
+  if (problems.length > 0) run.log(`[${paper.stem}] question ${question.ref} solve: ${problems.join("; ")}`);
+  return missing.length;
 }
 
 const allChoice = (q: StoredQuestion) => q.parts.length > 0 && q.parts.every((p) => p.kind === "choice");
 
-/** Extract, check and describe figures, and solve; returns the figures dropped by this run's extraction. */
-async function processBlank(run: Run, paper: PaperRow): Promise<number> {
+/**
+ * Extract, check and describe figures, and solve. Returns the figures dropped by this run's extraction and the
+ * parts this run's solving left without an answer.
+ */
+async function processBlank(run: Run, paper: PaperRow): Promise<{ dropped: number; unsolved: number }> {
   let dropped = 0;
+  let unsolved = 0;
   try {
     dropped = await extractStep(run, paper);
     const questions = questionsOf(run.db, paper.id);
     await settleAll(questions.flatMap((q) => figuresIn(q).map((f) => run.figureSlot(() => run.watch(() => figureSteps(run, paper, q, f))))));
     const checked = questionsOf(run.db, paper.id).filter(allChoice);
-    await settleAll(checked.map((q) => run.figureSlot(() => run.watch(() => solveStep(run, paper, q)))));
+    await settleAll(checked.map((q) => run.figureSlot(() => run.watch(async () => {
+      const left = await solveStep(run, paper, q);
+      unsolved += left;
+    }))));
     setPaperError(run.db, paper.id, null);
   } catch (error) {
     settle(run, paper, error);
   }
-  return dropped;
+  return { dropped, unsolved };
 }
 
-/** Read the solution copy's answers onto the blank paper's parts; a failure is recorded on the solution paper. */
-async function pairStep(run: Run, blank: PaperRow, solution: PaperRow): Promise<void> {
+/**
+ * Read the solution copy's answers onto the blank paper's parts; a failure is recorded on the solution paper.
+ * Returns how many parts this run's pairing left without an official answer.
+ */
+async function pairStep(run: Run, blank: PaperRow, solution: PaperRow): Promise<number> {
   const questions = questionsOf(run.db, blank.id);
   const signature = JSON.stringify([questions.flatMap((q) => q.parts.map((p) => p.id)), solution.sha256, PAIR_VERSION]);
+  let unpaired = 0;
   try {
     if (questions.length > 0 && !run.done(`paper:${blank.id}`, "pair", signature)) {
       run.log(`[${blank.stem}] pair with ${solution.stem}`);
-      const { answers, unmatched } = await run.step("pair", () => extractAnswers({
+      const { answers, unmatched, unknown } = await run.step("pair", () => extractAnswers({
         solutionPdf: solution.pdfPath, questions, workDir: join(run.dir, "work", String(solution.id)), courseId: run.courseId, ask: run.ask,
       }));
       run.commit(`paper:${blank.id}`, "pair", signature, () => {
         for (const a of answers) setPartAnswers(run.db, a.partId, { officialAnswer: a.answer, officialSteps: a.steps, answerLegible: a.legible });
         for (const id of unmatched) setPartAnswers(run.db, id, { officialAnswer: null, officialSteps: null, answerLegible: null });
       });
+      unpaired = unmatched.length;
+      if (unknown.length > 0) {
+        run.log(`[${blank.stem}] pair with ${solution.stem}: answers for no part: ${unknown.map((u) => `${u.id}/${u.label}`).join(", ")}`);
+      }
     }
     setPaperError(run.db, solution.id, null);
   } catch (error) {
     settle(run, solution, error);
   }
+  return unpaired;
 }
 
 /** A paper failure goes on the paper; a stop leaves it as it is; anything else fails the run. */
@@ -335,7 +389,17 @@ async function mapStep(run: Run): Promise<{ moved: number; error: string | null 
   }
 }
 
-type BlankEntry = { stem: string; paper: PaperRow | null; error: string | null; dropped: number; solution?: PaperRow };
+type BlankEntry = {
+  stem: string;
+  paper: PaperRow | null;
+  error: string | null;
+  dropped: number;
+  unsolved: number;
+  unpaired: number;
+  solution?: PaperRow;
+};
+
+const NOT_PAIRED = "not paired: the blank paper failed";
 
 export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (line: string) => void = () => {}): Promise<IngestReport> {
   const started = Date.now();
@@ -356,8 +420,8 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
     }
     const stored = storePaper(run, file, hash, "blank", null);
     const entry: BlankEntry = "paper" in stored
-      ? { stem: stored.paper.stem, paper: stored.paper, error: null, dropped: 0 }
-      : { stem: stemOf(file), paper: null, error: stored.error, dropped: 0 };
+      ? { stem: stored.paper.stem, paper: stored.paper, error: null, dropped: 0, unsolved: 0, unpaired: 0 }
+      : { stem: stemOf(file), paper: null, error: stored.error, dropped: 0, unsolved: 0, unpaired: 0 };
     const paper = entry.paper;
     if (paper && papersOf(db, course.id).some((p) => p.kind === "blank" && p.stem === paper.stem && p.id < paper.id)) {
       entry.error = `a paper named "${paper.stem}" already exists in this course`;
@@ -392,9 +456,15 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
   await settleAll(blanks.map((entry) => paperSlot(async () => {
     const { paper } = entry;
     if (!paper || run.halting) return;
-    entry.dropped = await processBlank(run, paper);
+    ({ dropped: entry.dropped, unsolved: entry.unsolved } = await processBlank(run, paper));
     const after = papersOf(db, course.id).find((p) => p.id === paper.id)!;
-    if (entry.solution && after.error === null && !run.halting) await pairStep(run, paper, entry.solution);
+    if (!entry.solution) return;
+    if (after.error !== null) {
+      setPaperError(db, entry.solution.id, NOT_PAIRED);
+      log(`[${entry.solution.stem}] error: ${NOT_PAIRED}`);
+    } else if (!run.halting) {
+      entry.unpaired = await pairStep(run, paper, entry.solution);
+    }
   })));
 
   const map = run.halting ? { moved: 0, error: null } : await mapStep(run);
@@ -403,7 +473,7 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
   const rows = new Map(papersOf(db, course.id).map((p) => [p.id, p]));
   const figuresByVerdict: Record<string, number> = {};
   const papers: PaperReport[] = blanks.map((entry) => {
-    if (!entry.paper) return { stem: entry.stem, questions: 0, figures: 0, dropped: 0, error: entry.error };
+    if (!entry.paper) return { stem: entry.stem, questions: 0, figures: 0, dropped: 0, unsolved: 0, unpaired: 0, error: entry.error };
     const questions = questionsOf(db, entry.paper.id);
     const figures = questions.flatMap(figuresIn);
     for (const f of figures) figuresByVerdict[f.verdict ?? "unchecked"] = (figuresByVerdict[f.verdict ?? "unchecked"] ?? 0) + 1;
@@ -412,11 +482,15 @@ export async function ingestCourse(db: Db, input: IngestInput, ask: Ask, log: (l
       questions: questions.length,
       figures: figures.filter((f) => f.verdict !== "not_a_figure").length,
       dropped: entry.dropped,
+      unsolved: entry.unsolved,
+      unpaired: entry.unpaired,
       error: rows.get(entry.paper.id)!.error,
     };
   });
   for (const s of solutions) {
-    papers.push({ stem: s.stem, questions: 0, figures: 0, dropped: 0, error: s.paper ? rows.get(s.paper.id)!.error : s.error });
+    papers.push({
+      stem: s.stem, questions: 0, figures: 0, dropped: 0, unsolved: 0, unpaired: 0, error: s.paper ? rows.get(s.paper.id)!.error : s.error,
+    });
   }
 
   const spend = spendSince(db, course.id, spendBefore);

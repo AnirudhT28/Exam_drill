@@ -130,8 +130,8 @@ describe("ingestCourse", () => {
 
     expect(report.stopped).toBeNull();
     expect(report.papers).toEqual([
-      { stem: "a", questions: 2, figures: 2, dropped: 0, error: null },
-      { stem: "b", questions: 2, figures: 2, dropped: 0, error: null },
+      { stem: "a", questions: 2, figures: 2, dropped: 0, unsolved: 0, unpaired: 0, error: null },
+      { stem: "b", questions: 2, figures: 2, dropped: 0, unsolved: 0, unpaired: 0, error: null },
     ]);
     expect(report.figuresByVerdict).toEqual({ ok: 4 });
     expect(report.mapMoved).toBe(0);
@@ -260,6 +260,65 @@ describe("ingestCourse", () => {
     expect(count(m.asked, "extract")).toBe(2);
   });
 
+  it("a solve reply that leaves out a part is asked once more, and the second answer is stored", async () => {
+    const { db, a, input } = setup();
+    let solves = 0;
+    const m = model(db, { reply: (step) => (step === "solve" && ++solves === 1 ? { parts: [] } : undefined) });
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    expect(count(m.asked, "solve")).toBe(2);
+    expect(report.papers[0]!.unsolved).toBe(0);
+    const [paper] = papersOf(db, report.courseId);
+    expect(questionsOf(db, paper!.id)[0]!.parts[0]).toMatchObject({ unofficialAnswer: "$2$", mistakes: [{ choice: "$1$", mistake: "off by one" }] });
+  });
+
+  it("a part still unanswered after the second ask is counted and logged, and the step is done", async () => {
+    const { db, a, input } = setup();
+    const m = model(db, { reply: (step) => (step === "solve" ? { parts: [] } : undefined) });
+    const lines: string[] = [];
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask, (l) => lines.push(l));
+    expect(count(m.asked, "solve")).toBe(2);
+    expect(report.papers[0]!.unsolved).toBe(1);
+    expect(report.papers[0]!.error).toBeNull();
+    const logged = lines.filter((l) => l.includes("missing"));
+    expect(logged).toEqual(["[a] question 1 solve: missing 1"]);
+    const [paper] = papersOf(db, report.courseId);
+    expect(questionsOf(db, paper!.id)[0]!.parts[0]!.unofficialAnswer).toBeNull();
+
+    const calls = m.asked.length;
+    const again = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    expect(m.asked.length).toBe(calls);
+    expect(again.papers[0]!.unsolved).toBe(0);
+  });
+
+  it("parts left unanswered in questions solved at the same time are all counted", async () => {
+    const { db, a, input } = setup();
+    const twoChoice = { ...EXTRACT, questions: [EXTRACT.questions[0]!, { ...EXTRACT.questions[0]!, id: "2", figures: [] }] };
+    const m = model(db, { reply: (step) => (step === "extract" ? twoChoice : step === "solve" ? { parts: [] } : undefined), delayMs: { solve: 50 } });
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask);
+    expect(m.mostAtOnce.solve).toBe(2);
+    expect(report.papers[0]!.unsolved).toBe(2);
+  });
+
+  it("a solve reply label that matches no part is logged with the paper and question", async () => {
+    const { db, a, input } = setup();
+    const solved = { parts: [{ label: "1", choice: 2, mistakes: [] }, { label: "7", choice: 1, mistakes: [] }] };
+    const m = model(db, { reply: (step) => (step === "solve" ? solved : undefined) });
+    const lines: string[] = [];
+    const report = await ingestCourse(db, { ...input, blanks: [a] }, m.ask, (l) => lines.push(l));
+    expect(count(m.asked, "solve")).toBe(1);
+    expect(report.papers[0]!.unsolved).toBe(0);
+    expect(lines.filter((l) => l.includes("unmatched"))).toEqual(["[a] question 1 solve: unmatched 7"]);
+  });
+
+  it("logs region ids the extraction ignored on kept figures", async () => {
+    const { db, a, input } = setup();
+    const extract = { ...EXTRACT, questions: [{ ...EXTRACT.questions[0]!, figures: [{ ...EXTRACT.questions[0]!.figures[0]!, region_ids: [0, 6] }] }] };
+    const m = model(db, { reply: (step) => (step === "extract" ? extract : undefined) });
+    const lines: string[] = [];
+    await ingestCourse(db, { ...input, blanks: [a] }, m.ask, (l) => lines.push(l));
+    expect(lines.filter((l) => l.includes("region"))).toEqual(["[a] extract: 1 unknown region id ignored"]);
+  });
+
   it("a figure judged not a figure has a row and no image, and is left out of the export", async () => {
     const { db, a, input } = setup();
     const notFigure = { verdict: "not_a_figure", edges: { top: "keep", bottom: "keep", left: "keep", right: "keep" }, reason: "a table" };
@@ -287,7 +346,7 @@ describe("ingestCourse", () => {
     const report = await ingestCourse(db, { ...input, solutions: [{ blank: a, solution }] }, ask);
     expect(count(asked, "extract")).toBe(2);
     expect(count(asked, "pair")).toBe(1);
-    expect(report.papers.map((p) => [p.stem, p.error])).toEqual([["a", null], ["b", null], ["a-solved", null]]);
+    expect(report.papers.map((p) => [p.stem, p.error, p.unpaired])).toEqual([["a", null, 1], ["b", null, 0], ["a-solved", null, 0]]);
 
     const papers = papersOf(db, report.courseId);
     const sol = papers.find((p) => p.kind === "solution")!;
@@ -300,7 +359,41 @@ describe("ingestCourse", () => {
 
     const again = await ingestCourse(db, { ...input, solutions: [{ blank: a, solution }] }, ask);
     expect(again.requests).toBe(0);
-    expect(again.papers).toEqual(report.papers);
+    // No pairing ran this time, so nothing is counted as unpaired.
+    expect(again.papers).toEqual(report.papers.map((p) => ({ ...p, unpaired: 0 })));
+  });
+
+  it("pairing matches loosely written ids and labels, and logs the entries that match no part", async () => {
+    const { db, a, dir, input } = setup();
+    const solution = join(dir, "a-solved.pdf");
+    writeFileSync(solution, makePdf([`${PAGE_A} 72 300 60 12 re f`]));
+    const answers = { answers: [
+      { id: "Q1", label: "Part 1.", answer: "$2$", steps: [], legible: true },
+      { id: "9", label: "z", answer: "$5$", steps: [], legible: true },
+    ] };
+    const { ask } = model(db, { reply: (step) => (step === "pair" ? answers : undefined) });
+    const lines: string[] = [];
+    const report = await ingestCourse(db, { ...input, blanks: [a], solutions: [{ blank: a, solution }] }, ask, (l) => lines.push(l));
+    expect(report.papers.map((p) => [p.stem, p.unpaired])).toEqual([["a", 1], ["a-solved", 0]]);
+    const [paper] = papersOf(db, report.courseId);
+    expect(questionsOf(db, paper!.id)[0]!.parts[0]!.officialAnswer).toBe("$2$");
+    const logged = lines.filter((l) => l.includes("no part"));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("[a]");
+    expect(logged[0]).toContain("9/z");
+  });
+
+  it("the solution of a blank paper that failed says it was not paired", async () => {
+    const { db, a, dir, input } = setup();
+    const solution = join(dir, "a-solved.pdf");
+    writeFileSync(solution, makePdf([`${PAGE_A} 72 300 60 12 re f`]));
+    const m = model(db, { stopReason: { extract: "max_tokens" } });
+    const report = await ingestCourse(db, { ...input, blanks: [a], solutions: [{ blank: a, solution }] }, m.ask);
+    expect(report.papers.map((p) => [p.stem, p.error])).toEqual([
+      ["a", "extract: stopped with max_tokens"],
+      ["a-solved", "not paired: the blank paper failed"],
+    ]);
+    expect(count(m.asked, "pair")).toBe(0);
   });
 
   it("a pair whose blank is not listed is reported and the run continues", async () => {

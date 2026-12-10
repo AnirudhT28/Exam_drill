@@ -108,18 +108,25 @@ function validBox(box: number[] | null): Box | null {
   return x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : null;
 }
 
-/** Turn region ids into one box; a figure that points nowhere is left out of the result. */
-function resolve(figures: ReplyFigure[], regions: Box[][]): { kept: ExtractedFigure[]; dropped: number } {
+/**
+ * Turn region ids into one box; a figure that points nowhere is left out of the result. `ignored` counts the
+ * unknown region ids on the figures that were kept.
+ */
+function resolve(figures: ReplyFigure[], regions: Box[][]): { kept: ExtractedFigure[]; dropped: number; ignored: number } {
   const kept: ExtractedFigure[] = [];
   let dropped = 0;
+  let ignored = 0;
   for (const f of figures) {
     const pageRegions = regions[f.page - 1];
     if (!pageRegions) {
       dropped++;
       continue;
     }
-    const boxes = [...new Set(f.region_ids)].flatMap((id) => (Number.isInteger(id) && pageRegions[id] ? [pageRegions[id]!] : []));
+    const ids = [...new Set(f.region_ids)];
+    const boxes = ids.flatMap((id) => (Number.isInteger(id) && pageRegions[id] ? [pageRegions[id]!] : []));
+    const unknown = ids.length - boxes.length;
     if (boxes.length > 0) {
+      ignored += unknown;
       const union: Box = [
         Math.min(...boxes.map((b) => b[0])),
         Math.min(...boxes.map((b) => b[1])),
@@ -130,10 +137,14 @@ function resolve(figures: ReplyFigure[], regions: Box[][]): { kept: ExtractedFig
       continue;
     }
     const box = validBox(f.box);
-    if (box) kept.push({ page: f.page, box, source: "model", slots: f.slots });
-    else dropped++;
+    if (box) {
+      kept.push({ page: f.page, box, source: "model", slots: f.slots });
+      ignored += unknown;
+    } else {
+      dropped++;
+    }
   }
-  return { kept, dropped };
+  return { kept, dropped, ignored };
 }
 
 export async function extractPaper(args: { pdfPath: string; workDir: string; courseId: number; ask: Ask }): Promise<{
@@ -141,6 +152,7 @@ export async function extractPaper(args: { pdfPath: string; workDir: string; cou
   questions: ExtractedQuestion[];
   facts: PaperFacts;
   dropped: number;
+  ignoredRegions: number;
 }> {
   const { pdfPath, workDir, courseId, ask } = args;
   const stem = basename(pdfPath, extname(pdfPath));
@@ -159,9 +171,11 @@ export async function extractPaper(args: { pdfPath: string; workDir: string; cou
   const reply = (await ask({ step: "extract", courseId, content, schema: SCHEMA })) as Reply;
 
   let dropped = 0;
+  let ignoredRegions = 0;
   const figuresOf = (figures: ReplyFigure[]): ExtractedFigure[] => {
     const r = resolve(figures, regions);
     dropped += r.dropped;
+    ignoredRegions += r.ignored;
     return r.kept;
   };
   const questions: ExtractedQuestion[] = reply.questions.map((q) => ({
@@ -176,5 +190,5 @@ export async function extractPaper(args: { pdfPath: string; workDir: string; cou
     timeLimitMinutes: reply.facts.time_limit_minutes,
     allowedAids: reply.facts.allowed_aids,
   };
-  return { pages, questions, facts, dropped };
+  return { pages, questions, facts, dropped, ignoredRegions };
 }

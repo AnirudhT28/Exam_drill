@@ -1,6 +1,7 @@
 import type { Ask, Content } from "../llm/ask.js";
 import { renderPages } from "../pdf/render.js";
 import type { StoredQuestion } from "../types.js";
+import { normalLabel, normalRef } from "./labels.js";
 
 /** Bump when the instructions or schema change in a way that should redo stored answers. */
 export const PAIR_VERSION = 1;
@@ -52,7 +53,7 @@ export async function extractAnswers(args: {
   workDir: string;
   courseId: number;
   ask: Ask;
-}): Promise<{ answers: PairedAnswer[]; unmatched: number[] }> {
+}): Promise<{ answers: PairedAnswer[]; unmatched: number[]; unknown: Array<{ id: string; label: string }> }> {
   const { solutionPdf, questions, workDir, courseId, ask } = args;
   const listing = questions.map((q) => ({
     id: q.ref,
@@ -60,13 +61,10 @@ export async function extractAnswers(args: {
     parts: q.parts.map((p) => ({ label: p.label, prompt: p.prompt.slice(0, 200) })),
   }));
   // The first part with a given ref and label is the one that receives the answer.
-  const partIds = new Map<string, number>();
-  for (const q of questions) {
-    for (const p of q.parts) {
-      const key = JSON.stringify([q.ref, p.label]);
-      if (!partIds.has(key)) partIds.set(key, p.id);
-    }
-  }
+  const listed = questions.flatMap((q) => q.parts.map((p) => ({ ref: q.ref, label: p.label, partId: p.id })));
+  const partIdOf = (id: string, label: string): number | undefined =>
+    (listed.find((l) => l.ref === id && l.label === label)
+      ?? listed.find((l) => normalRef(l.ref) === normalRef(id) && normalLabel(l.label) === normalLabel(label)))?.partId;
 
   const content: Content = [];
   const pages = await renderPages(solutionPdf, workDir);
@@ -79,12 +77,14 @@ export async function extractAnswers(args: {
   const reply = (await ask({ step: "pair", courseId, content, schema: SCHEMA })) as Reply;
   const paired = new Set<number>();
   const answers: PairedAnswer[] = [];
+  const unknown: Array<{ id: string; label: string }> = [];
   for (const a of reply.answers) {
-    const partId = partIds.get(JSON.stringify([a.id, a.label]));
+    const partId = partIdOf(a.id, a.label);
+    if (partId === undefined) unknown.push({ id: a.id, label: a.label });
     if (partId === undefined || paired.has(partId)) continue;
     paired.add(partId);
     answers.push({ partId, answer: a.answer, steps: a.steps, legible: a.legible });
   }
   const unmatched = questions.flatMap((q) => q.parts.map((p) => p.id)).filter((id) => !paired.has(id));
-  return { answers, unmatched };
+  return { answers, unmatched, unknown };
 }
