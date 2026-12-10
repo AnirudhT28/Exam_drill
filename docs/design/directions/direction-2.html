@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drill Screen Plate</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredClasses:['tex-src']})"></script>
+<style>
+:root {
+  --desk: #E7E9EC;       /* everything that is not the figure */
+  --mat: #D5D9DE;        /* the ring that holds the figure */
+  --plate: #FFFFFF;      /* the figure's own ground, never changes */
+  --ink: #1D2125;
+  --ballpoint: #2442C4;  /* the student's hand: his answers, focus */
+  --redpen: #B3202A;     /* the marker's hand: ticks and crosses */
+  --ink-2: color-mix(in srgb, var(--ink) 68%, var(--desk));
+  --rule: color-mix(in srgb, var(--ink) 18%, var(--desk));
+  --field: color-mix(in srgb, var(--plate) 70%, var(--desk));
+  --plate-dim: none;
+
+  --serif: "STIX Two Text", "Times New Roman", serif;
+  --sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --u: 8px;
+  --t-xs: 0.8125rem;  /* 13 */
+  --t-s: 0.9375rem;   /* 15 */
+  --t-m: 1.1875rem;   /* 19 */
+  --t-l: 1.4375rem;   /* 23 */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk: #181A1D;
+    --mat: #34383E;
+    --plate: #FFFFFF;
+    --ink: #E2E5E8;
+    --ballpoint: #93A6FF;
+    --redpen: #FF8C86;
+    --field: #22252A;
+    --plate-dim: brightness(0.86);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--desk); color: var(--ink);
+  font: 400 var(--t-s)/1.5 var(--sans);
+  overflow-x: hidden;
+}
+:focus-visible { outline: 3px solid var(--ballpoint); outline-offset: 2px; border-radius: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* page around the three mock-ups */
+.page { max-width: 1320px; margin: 0 auto; padding: calc(var(--u)*5) calc(var(--u)*2) calc(var(--u)*10); }
+.page > header { max-width: 62ch; margin-bottom: calc(var(--u)*5); }
+.page > header h1 { font: 600 var(--t-l)/1.2 var(--serif); margin: 0 0 var(--u); }
+.page > header p { margin: 0; color: var(--ink-2); }
+.state-label { display: flex; gap: var(--u); align-items: baseline; margin: calc(var(--u)*8) 0 calc(var(--u)*2); color: var(--ink-2); font-size: var(--t-xs); }
+.state-label b { color: var(--ink); font-size: var(--t-s); }
+
+/* one app screen */
+.screen {
+  display: grid; grid-template-columns: 232px minmax(0, 1fr);
+  border: 1px solid var(--rule); border-radius: 6px; background: var(--desk);
+  min-height: 640px;
+}
+.rail { border-right: 1px solid var(--rule); padding: calc(var(--u)*3) calc(var(--u)*2); }
+.rail h2 { font: 700 var(--t-s)/1.3 var(--sans); margin: 0 0 calc(var(--u)*0.5); }
+.rail .sub { font-size: var(--t-xs); color: var(--ink-2); margin: 0 0 calc(var(--u)*2); }
+.map { list-style: none; margin: 0; padding: 0; }
+.map li {
+  display: grid; grid-template-columns: 1fr auto; column-gap: var(--u);
+  padding: 6px 0 6px 10px; border-left: 2px solid transparent; font-size: var(--t-xs); line-height: 1.3;
+}
+.map li[aria-current] { border-left-color: var(--ballpoint); font-weight: 700; }
+.map .share { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lv { grid-column: 1 / -1; display: flex; gap: 3px; margin-top: 4px; }
+.lv i { width: 14px; height: 4px; background: var(--rule); border-radius: 1px; }
+.lv[data-l="1"] i:nth-child(-n+1), .lv[data-l="2"] i:nth-child(-n+2), .lv[data-l="3"] i:nth-child(-n+3),
+.lv[data-l="4"] i:nth-child(-n+4), .lv[data-l="5"] i:nth-child(-n+5) { background: var(--ink); }
+
+/* phone: the map folds into one band, widths are exam shares */
+.band { display: none; }
+.band .bar { display: flex; height: 22px; gap: 2px; }
+.band .bar span { position: relative; background: var(--rule); border-radius: 1px; }
+.band .bar span::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--l) * 20%); background: var(--ink); border-radius: 1px; }
+.band .bar span.cur { outline: 2px solid var(--ballpoint); outline-offset: 1px; }
+.band p { margin: 6px 0 0; font-size: var(--t-xs); color: var(--ink-2); }
+.band p b { color: var(--ink); }
+
+/* the working area: figure column and question column */
+.work {
+  display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 64ch);
+  column-gap: calc(var(--u)*6); align-items: start;
+  padding: calc(var(--u)*3) calc(var(--u)*5) calc(var(--u)*6);
+}
+.quiet { grid-column: 1 / -1; font-size: var(--t-xs); color: var(--ink-2); margin: 0 0 calc(var(--u)*3); }
+.quiet span + span::before { content: ", "; }
+
+.figcol { position: sticky; top: calc(var(--u)*2); margin: 0; }
+.mat { background: var(--mat); padding: calc(var(--u)*1.5); border-radius: 4px; }
+.plate {
+  background: var(--plate); filter: var(--plate-dim);
+  overflow-x: auto; border-radius: 1px;
+}
+.plate svg { display: block; width: 100%; height: auto; }
+.plate.wide svg { min-width: 480px; }
+.figcol figcaption { font: italic var(--t-xs)/1.4 var(--serif); color: var(--ink-2); margin-top: var(--u); }
+
+.q { font: 400 var(--t-m)/1.6 var(--serif); }
+.q .setup { margin: 0 0 calc(var(--u)*3); }
+.part { display: grid; grid-template-columns: 2.5em minmax(0,1fr); padding: calc(var(--u)*2.5) 0; border-top: 1px solid var(--rule); }
+.part > .lab { font-weight: 600; }
+.part p { margin: 0; }
+.katex { font-size: 1.06em; }
+.katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; margin: var(--u) 0; }
+
+/* answer controls */
+.ctl { font: var(--t-s)/1.4 var(--sans); margin-top: calc(var(--u)*1.5); }
+.ctl label.f { display: block; font-size: var(--t-xs); color: var(--ink-2); margin-bottom: 4px; }
+input[type=text] {
+  font: 400 var(--t-s)/1.4 var(--sans); color: var(--ballpoint);
+  background: var(--field); border: 1px solid var(--rule); border-bottom: 2px solid var(--ink-2);
+  border-radius: 2px; padding: 8px 10px; width: 100%; max-width: 18em;
+}
+input.tex { font-family: var(--code); font-size: var(--t-xs); max-width: none; }
+.choices { display: flex; flex-wrap: wrap; gap: var(--u); border: 0; margin: 0; padding: 0; }
+.choices label {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  border: 1px solid var(--rule); border-radius: 2px; padding: 6px 14px 6px 10px; background: var(--field);
+  font-family: var(--serif); font-size: var(--t-m);
+}
+.choices input { accent-color: var(--ballpoint); margin: 0; }
+.choices label:has(input:checked) { border-color: var(--ballpoint); box-shadow: inset 0 0 0 1px var(--ballpoint); }
+.choices label:has(input:focus-visible) { outline: 3px solid var(--ballpoint); outline-offset: 2px; }
+.preview { margin-top: var(--u); padding: 4px 12px; border-left: 2px solid var(--rule); font-family: var(--serif); color: var(--ballpoint); overflow-x: auto; }
+.preview .katex-display { margin: 4px 0; }
+.hint { font-size: var(--t-xs); color: var(--ink-2); margin-top: 4px; }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--u)*2); margin-top: calc(var(--u)*3); padding-top: calc(var(--u)*3); border-top: 1px solid var(--rule); }
+button { font: 700 var(--t-s)/1 var(--sans); border-radius: 3px; cursor: pointer; padding: 13px 20px; }
+.primary { background: var(--ink); color: var(--desk); border: 1px solid var(--ink); }
+.secondary { background: transparent; color: var(--ink); border: 1px solid var(--ink-2); }
+.quietbtn { background: none; border: 0; padding: 6px 2px; font-weight: 400; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.actions .note { font-size: var(--t-xs); color: var(--ink-2); }
+
+/* feedback: examiner marks in the margin */
+.part.marked { grid-template-columns: 2.5em minmax(0,1fr); }
+.mark { font: 700 var(--t-xs)/1.3 var(--sans); color: var(--redpen); display: flex; align-items: center; gap: 6px; margin-top: calc(var(--u)*1.5); }
+.mark svg { width: 20px; height: 20px; flex: none; }
+.ans { display: grid; grid-template-columns: max-content minmax(0,1fr); column-gap: calc(var(--u)*2); row-gap: 4px; margin-top: var(--u); font-size: var(--t-m); }
+.ans dt { font: var(--t-xs)/2.2 var(--sans); color: var(--ink-2); }
+.ans dd { margin: 0; min-width: 0; overflow-x: auto; }
+.ans .yours { color: var(--ballpoint); }
+.ans .yours.wrongans { text-decoration: line-through; text-decoration-color: var(--redpen); text-decoration-thickness: 2px; }
+.from { margin-top: calc(var(--u)*1.5); padding-left: 12px; border-left: 2px solid var(--redpen); font-size: var(--t-s); line-height: 1.55; }
+.steps { margin: calc(var(--u)*2) 0 0; padding-left: 1.4em; font-size: var(--t-s); line-height: 1.6; }
+.steps li { padding-left: 4px; margin-bottom: 6px; }
+.steps li::marker { font: var(--t-xs) var(--sans); color: var(--ink-2); }
+.steps-title { font: 700 var(--t-xs)/1.3 var(--sans); margin: calc(var(--u)*2.5) 0 0; }
+.level { font: var(--t-s)/1.5 var(--sans); margin: calc(var(--u)*3) 0 0; }
+.level .lv { display: inline-flex; margin: 0 8px 0 0; vertical-align: middle; }
+
+/* waiting: the plate is set out empty */
+.plate.empty { aspect-ratio: 340 / 300; display: grid; place-items: center; position: relative; }
+.plate.empty .reg { position: absolute; width: 14px; height: 14px; border-color: #9aa1a8; border-style: solid; border-width: 0; }
+.reg.tl { top: 12px; left: 12px; border-top-width: 1px; border-left-width: 1px; }
+.reg.tr { top: 12px; right: 12px; border-top-width: 1px; border-right-width: 1px; }
+.reg.bl { bottom: 12px; left: 12px; border-bottom-width: 1px; border-left-width: 1px; }
+.reg.br { bottom: 12px; right: 12px; border-bottom-width: 1px; border-right-width: 1px; }
+.plate.empty p { font: italic var(--t-xs)/1.4 var(--serif); color: #5d646b; margin: 0; padding: 0 24px; text-align: center; }
+.wait h3 { font: 400 var(--t-l)/1.3 var(--serif); margin: 0 0 var(--u); }
+.wait p { margin: 0 0 var(--u); max-width: 52ch; }
+.wait .meta { color: var(--ink-2); font-size: var(--t-xs); }
+.progress { height: 4px; background: var(--rule); border-radius: 2px; overflow: hidden; margin: calc(var(--u)*2.5) 0 var(--u); max-width: 360px; }
+.progress span { display: block; height: 100%; width: 40%; background: var(--ink); animation: grow 30s linear forwards; }
+@keyframes grow { from { width: 40%; } to { width: 96%; } }
+.wait ol { margin: calc(var(--u)*2) 0 0; padding-left: 1.3em; font-size: var(--t-s); }
+.wait ol li { margin-bottom: 4px; color: var(--ink-2); }
+.wait ol li.now { color: var(--ink); font-weight: 700; }
+
+.specimen { display: grid; grid-template-columns: minmax(0, 560px); }
+
+/* tablet: rail becomes the band */
+@media (max-width: 1060px) {
+  .screen { grid-template-columns: minmax(0,1fr); }
+  .rail { display: none; }
+  .band { display: block; padding: calc(var(--u)*2) calc(var(--u)*3) 0; }
+}
+/* phone: figure on top, question below */
+@media (max-width: 760px) {
+  .work { grid-template-columns: minmax(0,1fr); padding: calc(var(--u)*2); }
+  .figcol { position: static; margin-bottom: calc(var(--u)*3); }
+  .mat { padding: var(--u); margin: 0 calc(var(--u) * -1); }
+  .band { padding: calc(var(--u)*2) calc(var(--u)*2) 0; }
+  .q { font-size: 1.0625rem; }
+  .part, .part.marked { grid-template-columns: 2em minmax(0,1fr); }
+  .actions button.primary { flex: 1 1 100%; }
+  .page { padding-left: calc(var(--u)*1.5); padding-right: calc(var(--u)*1.5); }
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <h1>Drill screen, three states</h1>
+  <p>The figure sits on its own white plate in a grey mat. The plate is the brightest thing on the screen, and everything else is set on the grey desk around it.</p>
+</header>
+
+<!-- ============ shared SVG figure (defined once, reused) ============ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+    <g id="bowl" fill="none" stroke="#000" stroke-width="1.6" font-family="STIX Two Text, Times New Roman, serif" font-style="italic" font-size="17">
+      <!-- z axis: hidden part dashed -->
+      <line x1="170" y1="282" x2="170" y2="230"/>
+      <line x1="170" y1="230" x2="170" y2="80" stroke-dasharray="4 4" stroke-width="1.1"/>
+      <line x1="170" y1="80" x2="170" y2="22" marker-end="url(#ah)"/>
+      <!-- y axis -->
+      <line x1="170" y1="230" x2="318" y2="230" marker-end="url(#ah)"/>
+      <!-- x axis -->
+      <line x1="170" y1="230" x2="86" y2="284" marker-end="url(#ah)"/>
+      <!-- paraboloid wall -->
+      <path d="M58 80 C 74 196, 132 230, 170 230 C 208 230, 266 196, 282 80" stroke-width="2"/>
+      <!-- top disc z = 4 -->
+      <ellipse cx="170" cy="80" rx="112" ry="26" stroke-width="2"/>
+      <!-- light hatch on the disc -->
+      <g stroke-width="0.7">
+        <line x1="96" y1="62" x2="120" y2="100"/><line x1="122" y1="57" x2="150" y2="104"/>
+        <line x1="150" y1="55" x2="178" y2="105"/><line x1="178" y1="55" x2="206" y2="104"/>
+        <line x1="206" y1="57" x2="232" y2="101"/><line x1="234" y1="62" x2="254" y2="95"/>
+      </g>
+      <!-- outward normal on the wall -->
+      <line x1="252" y1="160" x2="290" y2="176" marker-end="url(#ah)" stroke-width="1.2"/>
+      <g stroke="none" fill="#000">
+        <text x="178" y="26">z</text>
+        <text x="306" y="250">y</text>
+        <text x="72" y="290">x</text>
+        <text x="290" y="70" font-size="15">z = 4</text>
+        <text x="282" y="200" font-size="15">n</text>
+        <text x="216" y="190">S</text>
+        <text x="96" y="232" font-size="15">z = x² + y²</text>
+      </g>
+    </g>
+  </defs>
+</svg>
+
+<!-- ======================= 1. ANSWERING ======================= -->
+<div class="state-label"><b>1 Answering</b><span>the student has started typing</span></div>
+<section class="screen" aria-label="Drill screen, answering">
+  <nav class="rail" aria-label="Skill map">
+    <h2>Math 241 skill map</h2>
+    <p class="sub">Level 0 to 5, share of the exam</p>
+    <ol class="map">
+      <li>Vectors and planes<span class="share">6%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Limits and continuity<span class="share">5%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Partial derivatives and the chain rule<span class="share">8%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Optimization<span class="share">6%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Multiple integrals<span class="share">14%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Change of variables<span class="share">7%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Parametric curves and line integrals<span class="share">8%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Conservative fields and Green's theorem<span class="share">10%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Parametric surfaces<span class="share">9%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li aria-current="true">Flux, Stokes and Divergence<span class="share">15%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Vector field plots<span class="share">5%</span><span class="lv" data-l="4"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Graphs and level sets<span class="share">4%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Contour maps<span class="share">3%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+    </ol>
+  </nav>
+  <div>
+    <div class="band" aria-label="Skill map">
+      <div class="bar" aria-hidden="true">
+        <span style="flex:6;--l:3"></span><span style="flex:5;--l:2"></span><span style="flex:8;--l:2"></span><span style="flex:6;--l:1"></span><span style="flex:14;--l:2"></span><span style="flex:7;--l:2"></span><span style="flex:8;--l:3"></span><span style="flex:10;--l:2"></span><span style="flex:9;--l:1"></span><span class="cur" style="flex:15;--l:2"></span><span style="flex:5;--l:4"></span><span style="flex:4;--l:3"></span><span style="flex:3;--l:2"></span>
+      </div>
+      <p><b>Flux, Stokes and Divergence</b>: level 2 of 5, 15% of the exam. Widths show each topic's share.</p>
+    </div>
+    <div class="work">
+      <p class="quiet"><span>Flux and the Divergence theorem</span><span>flux through a capped surface</span><span>exam level</span></p>
+      <figure class="figcol">
+        <div class="mat"><div class="plate">
+          <svg viewBox="0 0 340 300" role="img" aria-label="A paraboloid bowl z equals x squared plus y squared, closed at the top by a flat disc at z equals 4, with x, y and z axes."><use href="#bowl"/></svg>
+        </div></div>
+        <figcaption>Figure 1. The solid E and its boundary.</figcaption>
+      </figure>
+      <form class="q" onsubmit="return false">
+        <p class="setup">Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\mathbf{F} = \langle x z,\; y z,\; 3 \rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.</p>
+        <div class="part">
+          <span class="lab">(a)</span>
+          <div>
+            <p>Compute $\displaystyle\iiint_E \operatorname{div}\mathbf{F}\,dV$.</p>
+            <div class="ctl">
+              <label class="f" for="a1">Your answer, a number</label>
+              <input type="text" id="a1" inputmode="text" value="64pi/3" autocomplete="off">
+              <div class="hint">Write π as pi. Fractions are fine.</div>
+            </div>
+          </div>
+        </div>
+        <div class="part">
+          <span class="lab">(b)</span>
+          <div>
+            <p>The flux of $\mathbf{F}$ through the top disc, with upward normal, is:</p>
+            <fieldset class="choices ctl">
+              <legend class="f" style="font-size:var(--t-xs);color:var(--ink-2);margin-bottom:6px;padding:0">Pick one</legend>
+              <label><input type="radio" name="b1"> $-12\pi$</label>
+              <label><input type="radio" name="b1" checked> $0$</label>
+              <label><input type="radio" name="b1"> $12\pi$</label>
+              <label><input type="radio" name="b1"> $48\pi$</label>
+            </fieldset>
+          </div>
+        </div>
+        <div class="part">
+          <span class="lab">(c)</span>
+          <div>
+            <p>Write an iterated integral in cylindrical coordinates for the volume of $E$.</p>
+            <div class="ctl">
+              <label class="f" for="c1">Your answer, a formula in TeX</label>
+              <input type="text" id="c1" class="tex" value="\int_0^{2\pi}\int_0^2\int_{r^2}^4 r\,dz\,dr\,d\theta" autocomplete="off">
+              <div class="preview" aria-live="polite">$$\int_0^{2\pi}\!\int_0^{2}\!\int_{r^2}^{4} r\,dz\,dr\,d\theta$$</div>
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="primary" type="submit">Check answers</button>
+          <span class="note">All three parts are marked together.</span>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 2. WAITING ======================= -->
+<div class="state-label"><b>2 Waiting</b><span>no question was ready, so one is being written</span></div>
+<section class="screen" aria-label="Drill screen, waiting">
+  <nav class="rail" aria-label="Skill map">
+    <h2>Math 241 skill map</h2>
+    <p class="sub">Level 0 to 5, share of the exam</p>
+    <ol class="map">
+      <li>Vectors and planes<span class="share">6%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Limits and continuity<span class="share">5%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Partial derivatives and the chain rule<span class="share">8%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Optimization<span class="share">6%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Multiple integrals<span class="share">14%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Change of variables<span class="share">7%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Parametric curves and line integrals<span class="share">8%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Conservative fields and Green's theorem<span class="share">10%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li aria-current="true">Parametric surfaces<span class="share">9%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Flux, Stokes and Divergence<span class="share">15%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Vector field plots<span class="share">5%</span><span class="lv" data-l="4"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Graphs and level sets<span class="share">4%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Contour maps<span class="share">3%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+    </ol>
+  </nav>
+  <div>
+    <div class="band" aria-label="Skill map">
+      <div class="bar" aria-hidden="true">
+        <span style="flex:6;--l:3"></span><span style="flex:5;--l:2"></span><span style="flex:8;--l:2"></span><span style="flex:6;--l:1"></span><span style="flex:14;--l:2"></span><span style="flex:7;--l:2"></span><span style="flex:8;--l:3"></span><span style="flex:10;--l:2"></span><span class="cur" style="flex:9;--l:1"></span><span style="flex:15;--l:2"></span><span style="flex:5;--l:4"></span><span style="flex:4;--l:3"></span><span style="flex:3;--l:2"></span>
+      </div>
+      <p><b>Parametric surfaces</b>: level 1 of 5, 9% of the exam. Widths show each topic's share.</p>
+    </div>
+    <div class="work">
+      <p class="quiet"><span>Parametric surfaces</span><span>exam level</span></p>
+      <figure class="figcol">
+        <div class="mat"><div class="plate empty">
+          <i class="reg tl"></i><i class="reg tr"></i><i class="reg bl"></i><i class="reg br"></i>
+          <p>The figure will appear here if the question has one.</p>
+        </div></div>
+        <figcaption>Figure 1.</figcaption>
+      </figure>
+      <div class="wait" role="status">
+        <h3>Writing a question on parametric surfaces</h3>
+        <p>It is written, then solved a second time to check the answer before you see it. This takes about 30 seconds.</p>
+        <div class="progress" aria-hidden="true"><span></span></div>
+        <p class="meta">12 seconds so far</p>
+        <ol>
+          <li>Write the question</li>
+          <li class="now">Check the answer by solving it again</li>
+          <li>Draw the figure</li>
+        </ol>
+        <div class="actions">
+          <button class="secondary" type="button">Another topic</button>
+          <span class="note">Use this if the question does not arrive. Your place in the drill is kept.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 3. FEEDBACK ======================= -->
+<div class="state-label"><b>3 Feedback</b><span>after Check answers</span></div>
+<section class="screen" aria-label="Drill screen, feedback">
+  <nav class="rail" aria-label="Skill map">
+    <h2>Math 241 skill map</h2>
+    <p class="sub">Level 0 to 5, share of the exam</p>
+    <ol class="map">
+      <li>Vectors and planes<span class="share">6%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Limits and continuity<span class="share">5%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Partial derivatives and the chain rule<span class="share">8%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Optimization<span class="share">6%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Multiple integrals<span class="share">14%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Change of variables<span class="share">7%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Parametric curves and line integrals<span class="share">8%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Conservative fields and Green's theorem<span class="share">10%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Parametric surfaces<span class="share">9%</span><span class="lv" data-l="1"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li aria-current="true">Flux, Stokes and Divergence<span class="share">15%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Vector field plots<span class="share">5%</span><span class="lv" data-l="4"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Graphs and level sets<span class="share">4%</span><span class="lv" data-l="3"><i></i><i></i><i></i><i></i><i></i></span></li>
+      <li>Contour maps<span class="share">3%</span><span class="lv" data-l="2"><i></i><i></i><i></i><i></i><i></i></span></li>
+    </ol>
+  </nav>
+  <div>
+    <div class="band" aria-label="Skill map">
+      <div class="bar" aria-hidden="true">
+        <span style="flex:6;--l:3"></span><span style="flex:5;--l:2"></span><span style="flex:8;--l:2"></span><span style="flex:6;--l:1"></span><span style="flex:14;--l:2"></span><span style="flex:7;--l:2"></span><span style="flex:8;--l:3"></span><span style="flex:10;--l:2"></span><span style="flex:9;--l:1"></span><span class="cur" style="flex:15;--l:2"></span><span style="flex:5;--l:4"></span><span style="flex:4;--l:3"></span><span style="flex:3;--l:2"></span>
+      </div>
+      <p><b>Flux, Stokes and Divergence</b>: level 2 of 5, 15% of the exam. Widths show each topic's share.</p>
+    </div>
+    <div class="work">
+      <p class="quiet"><span>Flux and the Divergence theorem</span><span>flux through a capped surface</span><span>exam level</span></p>
+      <figure class="figcol">
+        <div class="mat"><div class="plate">
+          <svg viewBox="0 0 340 300" role="img" aria-label="A paraboloid bowl z equals x squared plus y squared, closed at the top by a flat disc at z equals 4, with x, y and z axes."><use href="#bowl"/></svg>
+        </div></div>
+        <figcaption>Figure 1. The solid E and its boundary.</figcaption>
+      </figure>
+      <div class="q">
+        <p class="setup">Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\mathbf{F} = \langle x z,\; y z,\; 3 \rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.</p>
+
+        <div class="part marked">
+          <span class="lab">(a)</span>
+          <div>
+            <p>Compute $\displaystyle\iiint_E \operatorname{div}\mathbf{F}\,dV$.</p>
+            <div class="mark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11 L8 16 L17 4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Right</div>
+            <dl class="ans"><dt>You wrote</dt><dd class="yours">$\tfrac{64\pi}{3}$</dd></dl>
+          </div>
+        </div>
+
+        <div class="part marked">
+          <span class="lab">(b)</span>
+          <div>
+            <p>The flux of $\mathbf{F}$ through the top disc, with upward normal, is:</p>
+            <div class="mark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4 L16 16 M16 4 L4 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>Wrong</div>
+            <dl class="ans">
+              <dt>You chose</dt><dd class="yours wrongans">$0$</dd>
+              <dt>Correct</dt><dd>$12\pi$</dd>
+            </dl>
+            <p class="from">This answer can come from: taking $\mathbf{F}\cdot\mathbf{k}$ to be zero on the disc.</p>
+            <p class="steps-title">Worked steps</p>
+            <ol class="steps">
+              <li>On the disc $z = 4$ the upward normal is $\mathbf{k}$, so $\mathbf{F}\cdot\mathbf{k} = 3$, not $0$. Only the $z$-component counts.</li>
+              <li>The flux is $\displaystyle\iint_D 3\,dA$, where $D$ is the disc $x^2 + y^2 \le 4$.</li>
+              <li>The disc has radius $2$, so its area is $4\pi$.</li>
+              <li>Flux $= 3 \cdot 4\pi = 12\pi$.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="part marked">
+          <span class="lab">(c)</span>
+          <div>
+            <p>Write an iterated integral in cylindrical coordinates for the volume of $E$.</p>
+            <div class="mark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11 L8 16 L17 4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Right</div>
+            <dl class="ans"><dt>You wrote</dt><dd class="yours">$\displaystyle\int_0^{2\pi}\!\int_0^{2}\!\int_{r^2}^{4} r\,dz\,dr\,d\theta$</dd></dl>
+          </div>
+        </div>
+
+        <p class="level"><span class="lv" data-l="2" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Flux, Stokes and Divergence stays at level 2. Two of three parts right; part (b) will come back in a later question.</p>
+        <div class="actions">
+          <button class="primary" type="button">Next question</button>
+          <button class="quietbtn" type="button">This question is wrong</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ the plate with a six-picture figure ============ -->
+<div class="state-label"><b>The same plate with a six-picture figure</b><span>below 480 px it scrolls inside the plate, never the page</span></div>
+<div class="specimen">
+  <figure class="figcol" style="position:static">
+    <div class="mat"><div class="plate wide" tabindex="0" aria-label="Six small contour plots labelled A to F, scrollable">
+      <svg viewBox="0 0 600 410" role="img" aria-label="Six contour plots, A to F." font-family="STIX Two Text, Times New Roman, serif" font-size="16">
+        <g fill="none" stroke="#000" stroke-width="1.3">
+          <!-- frames -->
+          <rect x="20" y="15" width="160" height="160"/><rect x="220" y="15" width="160" height="160"/><rect x="420" y="15" width="160" height="160"/>
+          <rect x="20" y="220" width="160" height="160"/><rect x="220" y="220" width="160" height="160"/><rect x="420" y="220" width="160" height="160"/>
+          <!-- A circles -->
+          <circle cx="100" cy="95" r="18"/><circle cx="100" cy="95" r="38"/><circle cx="100" cy="95" r="58"/>
+          <!-- B parallel lines -->
+          <path d="M230 165 L370 25 M230 125 L330 25 M230 85 L290 25 M270 165 L370 65 M310 165 L370 105"/>
+          <!-- C hyperbolas -->
+          <path d="M430 30 Q 500 95 430 160 M570 30 Q 500 95 570 160 M450 25 Q 500 70 550 25 M450 165 Q 500 120 550 165"/>
+          <!-- D ellipses -->
+          <ellipse cx="100" cy="300" rx="22" ry="12"/><ellipse cx="100" cy="300" rx="46" ry="26"/><ellipse cx="100" cy="300" rx="70" ry="40"/>
+          <!-- E radial arrows -->
+          <g stroke-width="1.2">
+            <path d="M300 300 L300 260 M300 300 L340 300 M300 300 L300 340 M300 300 L260 300 M300 300 L328 272 M300 300 L328 328 M300 300 L272 328 M300 300 L272 272" marker-end="url(#ah)"/>
+          </g>
+          <!-- F rotation arrows -->
+          <g stroke-width="1.2">
+            <path d="M500 255 L530 255 M535 300 L535 330 M500 345 L470 345 M465 300 L465 270" marker-end="url(#ah)"/>
+            <path d="M530 270 L545 285 M470 330 L455 315" marker-end="url(#ah)"/>
+          </g>
+        </g>
+        <g fill="#000" text-anchor="middle">
+          <text x="100" y="200">(A)</text><text x="300" y="200">(B)</text><text x="500" y="200">(C)</text>
+          <text x="100" y="405">(D)</text><text x="300" y="405">(E)</text><text x="500" y="405">(F)</text>
+        </g>
+      </svg>
+    </div></div>
+    <figcaption>Figure 2. Each picture keeps the size it had on the paper; letters stay readable at phone width.</figcaption>
+  </figure>
+</div>
+
+</div>
+</body>
+</html>
