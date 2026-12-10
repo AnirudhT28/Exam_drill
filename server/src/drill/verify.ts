@@ -139,6 +139,11 @@ export async function verifyBlock(args: { block: Block; figurePath: string | nul
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Whether `value` is within the relative `tolerance` of `answer`. */
+export function withinTolerance(value: number, answer: number, tolerance: number): boolean {
+  return Math.abs(value - answer) <= tolerance * Math.max(Math.abs(answer), 1e-9);
+}
+
 /** Why the verifier's answer to this part does not match the key, or null if it matches. Never throws on a bad reply. */
 async function disagreement(
   setup: string, part: Part, s: Record<string, unknown>, order: unknown, courseId: number, ask: Ask, judged: Judged[],
@@ -162,7 +167,7 @@ async function disagreement(
     case "value": {
       const v = s.value;
       if (typeof v !== "number" || !Number.isFinite(v)) return `the verifier's value ${JSON.stringify(v)} is not a number`;
-      return Math.abs(v - part.answer) <= part.tolerance * Math.max(Math.abs(part.answer), 1e-9)
+      return withinTolerance(v, part.answer, part.tolerance)
         ? null
         : `the verifier's value ${v} differs from the key ${part.answer} by more than the tolerance`;
     }
