@@ -24,14 +24,18 @@ def _structured_page(doc):
 
 
 def make_ink_png(tmp_path, rects, size=(200, 200), name="ink.png"):
-    """A white PNG with the pixel rectangles (x0, y0, x1, y1), half-open, filled black."""
+    """A white PNG with the pixel rectangles (x0, y0, x1, y1), half-open, filled black.
+
+    A rectangle given as (x0, y0, x1, y1, grey) is filled with that grey value instead."""
     w, h = size
     pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, w, h), False)
     pix.clear_with(255)
-    for x0, y0, x1, y1 in rects:
+    for rect in rects:
+        x0, y0, x1, y1 = rect[:4]
+        grey = rect[4] if len(rect) > 4 else 0
         for y in range(y0, y1):
             for x in range(x0, x1):
-                pix.set_pixel(x, y, (0, 0, 0))
+                pix.set_pixel(x, y, (grey, grey, grey))
     path = os.path.join(str(tmp_path), name)
     pix.save(path)
     return path

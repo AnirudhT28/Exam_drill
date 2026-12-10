@@ -1,6 +1,10 @@
 """Blank gaps around a figure box, as candidate crop lines (all in page fractions)."""
 import fitz
 
+# A pixel darker than this in any channel is ink. High enough that the faint
+# anti-aliased grey of a text line's edge at 200 dpi still counts.
+INK_BELOW = 245
+
 
 def _blank_runs(blank, lo, hi):
     """Maximal runs [a, b) of True in blank[lo:hi] (indexes are absolute)."""
@@ -88,7 +92,7 @@ def _scan(png_path, box, pad, ink_below, speckle):
 
 
 def candidate_lines(png_path, box, pad=0.15, min_band=3, inset=12, keep=6,
-                    ink_below=200, speckle=0.002):
+                    ink_below=INK_BELOW, speckle=0.002):
     """Lines (page fractions) where a crop edge may sit, around `box`."""
     w, h, (bx0, by0, bx1, by1), (wx0, wy0, wx1, wy1), rows_blank, cols_blank = _scan(
         png_path, box, pad, ink_below, speckle)
@@ -157,7 +161,8 @@ def _axis_moves(blank, lo, hi, low_edge, high_edge, min_band, inset):
     return {"low": low, "high": high}
 
 
-def edge_moves(png_path, box, pad=0.15, min_band=3, inset=12, ink_below=200, speckle=0.002):
+def edge_moves(png_path, box, pad=0.15, min_band=3, inset=12, ink_below=INK_BELOW,
+               speckle=0.002):
     """For each edge of `box`: whether it passes through ink, and where it would go to
     drop the outermost content on that side (tighten) or take in the next content beyond
     it whole (extend). Positions are page fractions; None when the move is not possible.

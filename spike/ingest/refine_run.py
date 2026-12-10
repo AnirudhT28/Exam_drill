@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 
-from spike.ingest import llm
+from spike.ingest import gaps, llm
 from spike.ingest.pair import extract_answers
 from spike.ingest.pdf import crop
 from spike.ingest.refine import PROMPT_VERSION, refine_figure
@@ -39,7 +39,8 @@ def _refined(pdf_path, stem, fig, context, origin, out_dir, ask, ledger, effort)
 
     Returns (result, asked) where asked says whether the model was asked."""
     path = os.path.join(out_dir, "cache", "refine-%s.json" % _safe(origin))
-    signature = json.loads(json.dumps([stem, fig["page"], fig["box"], context, PROMPT_VERSION, effort]))
+    signature = json.loads(json.dumps([stem, fig["page"], fig["box"], context, PROMPT_VERSION, effort,
+                                       gaps.INK_BELOW]))
     stored = None
     if os.path.exists(path):
         try:

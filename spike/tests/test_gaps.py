@@ -128,3 +128,17 @@ def test_edge_moves_window_is_clipped_and_content_past_it_is_ignored(tmp_path):
     assert moves["window"][:2] == [0.0, 0.0]
     assert moves["cuts"]["top"] is False and moves["extend"]["top"] is None
     assert moves["cuts"]["bottom"] is False and moves["extend"]["bottom"] is None
+
+
+def test_a_faint_grey_text_line_is_ink(tmp_path):
+    # the cut layout, with the text line in anti-aliased grey (230) instead of black
+    png = make_ink_png(tmp_path, [_CUT_RECTS[0], _CUT_RECTS[1] + (230,)], size=(_S, _S))
+    moves = edge_moves(png, [v / float(_S) for v in _CUT_BOX])
+    assert moves["cuts"]["bottom"] is True
+    assert moves["tighten"]["bottom"] == (220 + 12) / float(_S)   # in the gap above the line
+
+
+def test_a_very_light_smudge_is_not_ink(tmp_path):
+    png = make_ink_png(tmp_path, [_CUT_RECTS[0], _CUT_RECTS[1] + (250,)], size=(_S, _S))
+    moves = edge_moves(png, [v / float(_S) for v in _CUT_BOX])
+    assert moves["cuts"]["bottom"] is False and moves["tighten"]["bottom"] is None

@@ -1,7 +1,7 @@
 import json
 import os
 
-from spike.ingest import llm
+from spike.ingest import gaps, llm
 from spike.ingest import refine_run
 from spike.ingest.refine_run import run
 from spike.tests.fixtures import FakeAskSeq, make_structured_pdf, paper_of, srcq
@@ -83,6 +83,15 @@ def test_cache_is_missed_when_context_or_effort_changes(tmp_path):
     assert len(fake.contents) == 1
     _, fake = go(tmp_path, one_figure(setup="other"), [reply("ok")], effort="medium")
     assert len(fake.contents) == 1 and fake.calls[0]["effort"] == "medium"
+
+
+def test_cache_is_missed_when_the_ink_threshold_changes(tmp_path, monkeypatch):
+    go(tmp_path, one_figure(), [reply("ok")])
+    _, fake = go(tmp_path, one_figure(), [])
+    assert len(fake.contents) == 0
+    monkeypatch.setattr(gaps, "INK_BELOW", gaps.INK_BELOW + 1)
+    _, fake = go(tmp_path, one_figure(), [reply("ok")])
+    assert len(fake.contents) == 1
 
 
 def test_unsettled_is_not_cached(tmp_path):
