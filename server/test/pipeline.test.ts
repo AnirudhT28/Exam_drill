@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, type Db } from "../src/db/open.js";
-import { mapOf, markStep, papersOf, questionsOf, setSetting } from "../src/db/records.js";
+import { addQuestion, mapOf, markStep, papersOf, questionsOf, setLevel, setSetting } from "../src/db/records.js";
 import { exportSpikeShape } from "../src/ingest/export.js";
 import { ingestCourse, type IngestInput } from "../src/ingest/pipeline.js";
 import { makeAsk, StoppedEarly, type Ask, type Send, type SendBody, type Step } from "../src/llm/ask.js";
@@ -506,6 +506,23 @@ describe("ingestCourse", () => {
     expect(again.mapError).toBeNull();
     expect(working.asked).toEqual(["map"]);
     expect(mapOf(db, again.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2", "b:1", "b:2"]);
+  });
+
+  it("a course with drill progress keeps its map, questions and levels when papers change, and says so", async () => {
+    const { db, a, input } = setup();
+    const first = await ingestCourse(db, { ...input, blanks: [a] }, model(db).ask);
+    const topic = mapOf(db, first.courseId).topics[0]!;
+    addQuestion(db, {
+      courseId: first.courseId, topicId: topic.id, typeId: topic.types[0]!.id, figureId: null, difficulty: "exam",
+      block: { setup: "s", parts: [] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    setLevel(db, first.courseId, topic.id, 3, []);
+    const report = await ingestCourse(db, input, model(db).ask);
+    expect(report.mapError).toBe("map: this course has drill progress; building a new topic map would delete it");
+    expect(report.stopped).toBeNull();
+    expect(mapOf(db, first.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2"]);
+    expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 1 });
+    expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 1 });
   });
 
   it("at most 4 papers and 6 figures are worked on at once", async () => {

@@ -207,8 +207,23 @@ export function setPartAnswers(
 
 // ---- exam map ----
 
-export function replaceMap(db: Db, courseId: number, map: ExamMap): void {
+/** Thrown by `replaceMap` when replacing the topics would delete generated questions or levels. */
+export class DrillProgressExists extends Error {
+  constructor() {
+    super("this course has drill progress; building a new topic map would delete it");
+    this.name = "DrillProgressExists";
+  }
+}
+
+/** Replaces the course's topic map. Refuses (before changing anything) when drill progress exists, unless `discardProgress`. */
+export function replaceMap(db: Db, courseId: number, map: ExamMap, opts: { discardProgress?: boolean } = {}): void {
   db.transaction(() => {
+    if (opts.discardProgress !== true) {
+      const progress = db.prepare(
+        "SELECT (SELECT count(*) FROM question WHERE course_id = ?) + (SELECT count(*) FROM topic_level WHERE course_id = ?) AS n",
+      ).get(courseId, courseId) as { n: number };
+      if (progress.n > 0) throw new DrillProgressExists();
+    }
     db.prepare("DELETE FROM topic WHERE course_id = ?").run(courseId);
     const insTopic = db.prepare("INSERT INTO topic (course_id, name, toolkit_json, usual_mistakes_json) VALUES (?, ?, ?, ?)");
     const insType = db.prepare("INSERT INTO question_type (topic_id, name) VALUES (?, ?)");

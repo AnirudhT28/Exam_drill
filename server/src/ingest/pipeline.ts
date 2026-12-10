@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Db } from "../db/open.js";
 import {
-  addPaper, clearStep, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap,
+  addPaper, clearStep, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap, DrillProgressExists,
   replaceQuestions, setPages, setPaperError, setPaperFacts, setPartAnswers, spendSince, stepDone, updateFigure,
   type PaperRow,
 } from "../db/records.js";
@@ -370,18 +370,18 @@ async function mapStep(run: Run): Promise<{ moved: number; error: string | null 
     run.log("map: already done");
     return { moved: 0, error: null };
   }
-  if (questions.length === 0) {
-    run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, { topics: [] }));
-    return { moved: 0, error: null };
-  }
   run.log(`map: ${questions.length} questions`);
   try {
+    if (questions.length === 0) {
+      run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, { topics: [] }));
+      return { moved: 0, error: null };
+    }
     const { map, moved } = await buildMap({ questions, courseId: run.courseId, ask: run.ask });
     run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, map));
     return { moved: moved.length, error: null };
   } catch (error) {
     if (stopsRun(error)) return { moved: 0, error: null };
-    if (error instanceof StoppedEarly) {
+    if (error instanceof StoppedEarly || error instanceof DrillProgressExists) {
       run.log(`map: error: ${error.message}`);
       return { moved: 0, error: `map: ${error.message}` };
     }

@@ -6,7 +6,7 @@ import { openDb } from "../src/db/open.js";
 import {
   addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
   levelsOf, markServed, questionById, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
-  setQuestionResult, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
+  setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
 } from "../src/db/records.js";
@@ -411,6 +411,28 @@ describe("generated questions", () => {
     expect(lastTopics(s.db, s.course.id, 2)).toEqual([s.t2, s.t2]);
     expect(lastTopics(s.db, s.course.id, 10)).toEqual([s.t2, s.t2, s.t1]);
     expect(lastTopics(s.db, 999, 3)).toEqual([]);
+  });
+
+  it("replaceMap refuses, changing nothing, while questions or levels exist, and replaces everything when told to discard", () => {
+    const s = seedDrill();
+    const newMap = { topics: [{ name: "N", toolkit: [], usualMistakes: [], types: [] }] };
+    add(s, "a", 1);
+    expect(() => replaceMap(s.db, s.course.id, newMap)).toThrow(DrillProgressExists);
+    expect(() => replaceMap(s.db, s.course.id, newMap)).toThrow("this course has drill progress; building a new topic map would delete it");
+    expect(mapOf(s.db, s.course.id).topics.map((t) => t.name)).toEqual(["T1", "T2"]);
+    expect(s.db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 1 });
+
+    replaceMap(s.db, s.course.id, newMap, { discardProgress: true });
+    expect(mapOf(s.db, s.course.id).topics.map((t) => t.name)).toEqual(["N"]);
+    expect(s.db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
+  });
+
+  it("replaceMap also refuses when only a level exists", () => {
+    const s = seedDrill();
+    setLevel(s.db, s.course.id, s.t1, 3, []);
+    expect(() => replaceMap(s.db, s.course.id, { topics: [] })).toThrow(DrillProgressExists);
+    replaceMap(s.db, s.course.id, { topics: [] }, { discardProgress: true });
+    expect(s.db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
   });
 
   it("deleting the course removes its questions and levels", () => {
