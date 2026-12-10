@@ -20,6 +20,8 @@ export type Reply = { text: string; stopReason: string; tokensIn: number; tokens
 export type Send = (body: SendBody) => Promise<Reply>;
 
 export class OverCeiling extends Error {}
+/** The model's reply text could not be parsed as JSON; the request is still paid for. */
+export class ReplyNotJson extends Error {}
 export class StoppedEarly extends Error {
   reason: string;
   constructor(reason: string) {
@@ -95,7 +97,7 @@ export function makeAsk(db: Database, send: Send = sendToModel, now: () => Date 
       try {
         return JSON.parse(reply.text);
       } catch {
-        throw new Error(`model reply to the ${request.step} step was not JSON`);
+        throw new ReplyNotJson(`model reply to the ${request.step} step was not JSON`);
       }
     } finally {
       setAside -= likely;

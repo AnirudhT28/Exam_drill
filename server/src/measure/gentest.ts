@@ -16,7 +16,9 @@ export type GentestReport = {
   discards: { unparsable: number; failedChecks: number; disagreed: number; stoppedEarly: number };
   plant: { parts: number; caught: number } | null;
   secondsPerServedBlock: { median: number; max: number };
-  dollars: number; dollarsPerServedBlock: number; stopped: "over ceiling" | null;
+  dollars: number; dollarsPerServedBlock: number;
+  /** "error" when an error other than reaching the ceiling stopped the run; run.json then has a note with its message. */
+  stopped: "over ceiling" | "error" | null;
 };
 
 /**
@@ -53,6 +55,8 @@ export function folderNameOf(courseName: string): string {
 
 /** Thrown in place of a model request once the run is stopping. */
 class Halted extends Error {}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Fixed by the type and block number, so a rerun shows the same choice order. */
 const seedFor = (typeId: number, number: number) => typeId * 1000 + number;
@@ -134,6 +138,7 @@ function blocksMarkdown(courseName: string, served: Array<{ record: BlockRecord;
 /**
  * Produce `perType` blocks for each chosen question type, optionally test the verifier with planted errors, and write
  * `run.json` and `blocks.md` to `outDir`. Reaching the spend ceiling stops the run; what was produced is still written.
+ * Any other error also stops the run: requests in flight finish, what was produced is written, then the error is thrown.
  */
 export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line: string) => void = () => {}): Promise<GentestReport> {
   const course = courseByName(db, args.courseName);
@@ -168,12 +173,15 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
       throw error;
     }
   };
-  /** Runs `work`; a stop ends it quietly, anything else halts the run and is thrown at the end. */
+  /** Runs `work`; a stop ends it quietly, anything else halts the run and is thrown once the output is written. */
   const watch = async (work: () => Promise<void>) => {
     try {
       await work();
     } catch (error) {
-      if (!(error instanceof OverCeiling) && !(error instanceof Halted)) fatal ??= { error };
+      if (!(error instanceof OverCeiling) && !(error instanceof Halted) && fatal === null) {
+        log(`stopping on an error: ${messageOf(error)}`);
+        fatal = { error };
+      }
     }
   };
   const slot = limiter(TYPES_AT_ONCE);
@@ -254,7 +262,8 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
     }))));
     plants.sort((a, b) => inOrder(a, b) || a.label.localeCompare(b.label));
   }
-  if (fatal) throw (fatal as { error: unknown }).error;
+  const failed = fatal as { error: unknown } | null;
+  if (failed) notes.push(`The run stopped on an error: ${messageOf(failed.error)}`);
 
   const attempts = records.flatMap((r) => r.attempts);
   const count = (outcome: Attempt["outcome"]) => attempts.filter((a) => a.outcome === outcome).length;
@@ -269,12 +278,13 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
     secondsPerServedBlock: { median: median(servedSeconds), max: servedSeconds.length === 0 ? 0 : Math.max(...servedSeconds) },
     dollars: spendSince(db, course.id, spendBefore).dollars,
     dollarsPerServedBlock: served.length === 0 ? 0 : productionDollars / served.length,
-    stopped,
+    stopped: failed ? "error" : stopped,
   };
 
   mkdirSync(args.outDir, { recursive: true });
   const run = { course: args.courseName, args: { typeIds: args.typeIds, types: args.types, perType: args.perType, plant: args.plant }, notes, report, blocks: records, plant: plants };
   writeFileSync(join(args.outDir, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
   writeFileSync(join(args.outDir, "blocks.md"), blocksMarkdown(args.courseName, served));
+  if (failed) throw failed.error;
   return report;
 }

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
 import { createCourse } from "../src/db/records.js";
 import { produceBlock } from "../src/drill/produce.js";
-import { OverCeiling, StoppedEarly, type Ask } from "../src/llm/ask.js";
-import type { GenerationSource } from "../src/types.js";
+import { OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../src/llm/ask.js";
+import type { GenerationSource, StoredFigure } from "../src/types.js";
 import { FakeAskSeq } from "./fixtures.js";
 
 const valuePart = (over: Record<string, unknown> = {}) => ({
@@ -134,5 +134,59 @@ describe("produceBlock", () => {
     const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask: fake.ask });
     expect(produced.attempts[0]!.outcome).toBe("served");
     expect(produced.attempts[0]!.judged).toEqual([{ label: "a", key: "$2x$", answer: "$x+x$", equivalent: true }]);
+  });
+
+  /** An ask that throws ReplyNotJson for the request of `step` the first time, and otherwise answers from `replies`. */
+  const notJsonOnce = (step: string, replies: unknown[]) => {
+    const fake = new FakeAskSeq(replies);
+    let thrown = false;
+    const ask: Ask = async (request) => {
+      if (request.step === step && !thrown) {
+        thrown = true;
+        throw new ReplyNotJson(`model reply to the ${step} step was not JSON`);
+      }
+      return fake.ask(request);
+    };
+    return { ask, fake };
+  };
+
+  it("a generate reply that is not JSON ends the attempt as unparsable", async () => {
+    const { db, courseId } = setup();
+    const { ask } = notJsonOnce("generate", [good, answer(2)]);
+    const produced = await produce(db, courseId, ask);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["unparsable", "served"]);
+    expect(produced.attempts[0]!.reasons).toEqual(["model reply to the generate step was not JSON"]);
+    expect(produced.attempts[0]!.block).toBeNull();
+  });
+
+  it("a verify reply that is not JSON ends the attempt as disagreed", async () => {
+    const { db, courseId } = setup();
+    const { ask } = notJsonOnce("verify", [good, good, answer(2)]);
+    const produced = await produce(db, courseId, ask);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "served"]);
+    expect(produced.attempts[0]!.reasons).toEqual(["the verifier's reply was not JSON"]);
+    expect(produced.attempts[0]!.block).not.toBeNull();
+  });
+
+  it("a judge reply that is not JSON ends the attempt as disagreed, and never propagates", async () => {
+    const { db, courseId } = setup();
+    const expr = { setup: "s", parts: [valuePart({ kind: "expression", value: null, unit: "", tolerance: null, answer_text: "$2x$" })] };
+    const reply = { parts: [{ ...answer(0).parts[0]!, value: null, answer_text: "$x+x$" }], figure_conflict: "" };
+    const notJson: Ask = async (request) => {
+      if (request.step === "judge") throw new ReplyNotJson("model reply to the judge step was not JSON");
+      return request.step === "generate" ? expr : reply;
+    };
+    const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask: notJson });
+    expect(produced.served).toBeNull();
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed"]);
+    expect(produced.attempts[0]!.reasons).toEqual(["the judge's reply was not JSON"]);
+  });
+
+  it("a figure with no image is an error before any request", async () => {
+    const { db, courseId } = setup();
+    const figure = { id: 42, slots: [], imagePath: null } as unknown as StoredFigure;
+    const fake = new FakeAskSeq([good, answer(2)]);
+    await expect(produceBlock({ db, source, figure, difficulty: "exam", avoid: [], seed: 1, courseId, ask: fake.ask })).rejects.toThrow("figure 42 has no image");
+    expect(fake.requests).toHaveLength(0);
   });
 });

@@ -73,14 +73,32 @@ function choiceProblems(part: Part & { kind: "choice" }, at: string, ctx: CheckC
   const letters = new Set([...part.prompt.matchAll(PAREN_LETTER)].map((m) => m[1]!.toLowerCase()));
   if (quoted.size >= 2 || letters.size >= 2) problems.push(`${at} prompt lists its own choices`);
 
-  if (ctx.slots.length > 0 && texts.length > 0 && texts.every((t) => ctx.slots.some((s) => tidy(s) === t))) {
-    const want = ctx.slots.map(tidy).sort();
-    const got = [...texts].sort();
+  const named = texts.map((t) => slotNamed(t, ctx.slots));
+  if (ctx.slots.length > 0 && named.length > 0 && named.every((s) => s !== null)) {
+    const want = ctx.slots.map(slotKey).sort();
+    const got = (named as string[]).map(slotKey).sort();
     if (want.length !== got.length || want.some((w, i) => w !== got[i])) {
       problems.push(`${at} must use each figure label exactly once (${ctx.slots.join(", ")})`);
     }
   }
   return problems;
+}
+
+const slotKey = (s: string) => tidy(s).toLowerCase();
+
+/**
+ * The figure slot a choice names, or null: the choice, ignoring case and spacing, is the slot or ends with a space and
+ * the slot ("Solid 3" names "3"). When it ends with more than one slot, it names the longest.
+ */
+function slotNamed(choice: string, slots: string[]): string | null {
+  const c = slotKey(choice);
+  let best: string | null = null;
+  for (const slot of slots) {
+    const s = slotKey(slot);
+    if (s === "" || !(c === s || c.endsWith(` ${s}`))) continue;
+    if (best === null || s.length > slotKey(best).length) best = slot;
+  }
+  return best;
 }
 
 /** Structural faults in a generated block, found without a model; empty means it passes. */

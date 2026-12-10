@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { openDb } from "../src/db/open.js";
 import { addSpend, setSetting, spentThisMonth } from "../src/db/records.js";
-import { makeAsk, OverCeiling, StoppedEarly, type Reply, type Send, type SendBody } from "../src/llm/ask.js";
+import { makeAsk, OverCeiling, ReplyNotJson, StoppedEarly, type Reply, type Send, type SendBody } from "../src/llm/ask.js";
 import { tmpDir } from "./fixtures.js";
 
 const now = new Date("2026-12-10T12:00:00Z");
@@ -109,6 +109,7 @@ describe("ask", () => {
   it("a reply with no text block raises the same error", async () => {
     const { ask } = setup({ text: "" });
     await expect(ask({ step: "pair", ...rest })).rejects.toThrow(/pair step was not JSON/);
+    await expect(ask({ step: "pair", ...rest })).rejects.toBeInstanceOf(ReplyNotJson);
   });
 
   it("generate, verify and judge set aside 0.08, 0.08 and 0.01", async () => {

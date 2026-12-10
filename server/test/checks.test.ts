@@ -104,6 +104,36 @@ describe("checkBlock", () => {
     expect(checkBlock(block([good]), ctx({ slots: [] }))).toEqual([]);
   });
 
+  it("rule 7: a choice names a slot when it is the slot or ends with it after a space", () => {
+    const slots = ["1", "2", "3", "4", "5", "6"];
+    const part = (choices: string[]) => choice({ choices, correct: 0, mistakes: choices.map((_, i) => (i === 0 ? null : "slip")) });
+    const solids = slots.map((s) => `Solid ${s}`);
+    expect(checkBlock(block([part(solids)]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part([...solids].reverse().map((c) => c.toLowerCase()))]), ctx({ slots }))).toEqual([]);
+    const missing = checkBlock(block([part(solids.slice(0, 5))]), ctx({ slots }));
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toContain("part a");
+    const repeated = checkBlock(block([part([...solids.slice(0, 5), "Shape 1"])]), ctx({ slots }));
+    expect(repeated).toHaveLength(1);
+    expect(repeated[0]).toContain("part a");
+    expect(checkBlock(block([part(slots)]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part(["1", "2", "3", "4", "5"])]), ctx({ slots }))).toHaveLength(1);
+    // Ordinary choices are not a slot part, even when some of them end with a slot.
+    expect(checkBlock(block([part(["$2$", "$3$", "$4$"])]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part(["Solid 1", "Solid 2", "a cube"])]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part(["Solid1", "Solid2", "Solid3", "Solid4", "Solid5", "Solid6"])]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part(["Graph A", "Graph B"])]), ctx({ slots: ["A", "B"] }))).toEqual([]);
+    expect(checkBlock(block([part(["Graph A", "Graph A again"])]), ctx({ slots: ["A", "B"] }))).toEqual([]);
+    expect(checkBlock(block([part(["Graph A", "Plot A"])]), ctx({ slots: ["A", "B"] }))).toHaveLength(1);
+  });
+
+  it("rule 7: a choice names only the longest slot it ends with", () => {
+    const slots = ["B", "A B"];
+    const part = (choices: string[]) => choice({ choices, correct: 0, mistakes: choices.map((_, i) => (i === 0 ? null : "slip")) });
+    expect(checkBlock(block([part(["Graph A B", "Graph B"])]), ctx({ slots }))).toEqual([]);
+    expect(checkBlock(block([part(["Graph A B", "Plot A B"])]), ctx({ slots }))).toHaveLength(1);
+  });
+
   it("rule 8: tolerance above 0 and at most 0.2", () => {
     for (const tolerance of [0, -0.1, 0.21]) {
       const out = checkBlock(block([value({ tolerance })]), ctx());

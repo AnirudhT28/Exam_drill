@@ -5,7 +5,7 @@ import { openDb, type Db } from "../src/db/open.js";
 import {
   addPaper, createCourse, mapOf, questionsOf, replaceMap, replaceQuestions, setSetting, setTypeExcluded, updateFigure,
 } from "../src/db/records.js";
-import { makeAsk, StoppedEarly, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
+import { makeAsk, ReplyNotJson, StoppedEarly, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
 import { folderNameOf, runGentest, type GentestReport } from "../src/measure/gentest.js";
 import type { ExtractedQuestion, Verdict } from "../src/types.js";
 import { tmpDir } from "./fixtures.js";
@@ -63,19 +63,19 @@ function blockReply(setup: string) {
 }
 
 const solvedPart = (over: Record<string, unknown>) => ({
-  label: "a", status: "answered", own_answer: "x", choice: null, value: null, answer_text: "", rule: "r", giveaway: false, ...over,
+  label: "a", status: "answered", own_answer: "x", choice: null, choice_text: "", value: null, answer_text: "", rule: "r", giveaway: false, ...over,
 });
 
-/** Answers like a model would: a fresh block per generate, and a verifier that finds "$3$" among the shown choices. */
+/** Answers like a model would: a fresh block per generate, and a verifier that finds "$3$" among the lettered choices. */
 function responder() {
   let made = 0;
   return (step: string, text: string): unknown => {
     if (step === "generate") return blockReply(`Setup number ${++made}.`);
     if (step === "verify") {
-      const shown = text.match(/^(\d+)\. \$3\$$/m);
+      const shown = text.match(/^([A-Z])\. \$3\$$/m);
       return {
         parts: [
-          shown ? solvedPart({ choice: Number(shown[1]) }) : solvedPart({ status: "none" }),
+          shown ? solvedPart({ choice: shown[1], choice_text: "$3$" }) : solvedPart({ status: "none" }),
           solvedPart({ label: "b", value: 2 }),
         ],
         figure_conflict: "",
@@ -181,8 +181,8 @@ describe("runGentest", () => {
     expect(fake.requests.map((r) => r.step)).toEqual(["generate", "verify", "generate", "verify", "verify", "verify"]);
     const planted = fake.requests.slice(4).map(textOf);
     for (const text of planted) {
-      expect(text).not.toMatch(/^\d+\. \$3\$$/m);
-      expect(text.match(/^\d+\. \$[124]\$$/gm)).toHaveLength(3);
+      expect(text).not.toMatch(/^[A-Z]\. \$3\$$/m);
+      expect(text.match(/^[A-Z]\. \$[124]\$$/gm)).toHaveLength(3);
     }
     const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
     expect(run.plant).toHaveLength(2);
@@ -196,7 +196,7 @@ describe("runGentest", () => {
     let verifies = 0;
     const ask: Ask = async (request) => {
       if (request.step === "verify" && ++verifies > 1) {
-        if (verifies === 2) return { parts: [solvedPart({ choice: 1 }), solvedPart({ label: "b", value: 2 })], figure_conflict: "" };
+        if (verifies === 2) return { parts: [solvedPart({ choice: "A", choice_text: "$1$" }), solvedPart({ label: "b", value: 2 })], figure_conflict: "" };
         throw new StoppedEarly("max_tokens");
       }
       return respond(request.step, textOf(request));
@@ -264,7 +264,7 @@ describe("runGentest", () => {
       const text = body.messages[0]!.content.flatMap((c) => (c.type === "text" ? [c.text as string] : [])).join("\n");
       const reply = text.startsWith("Write one new exam question block")
         ? blockReply(`Setup number ${++made}.`)
-        : { parts: [solvedPart({ choice: 1, status: "none" }), solvedPart({ label: "b", value: 2 })], figure_conflict: "" };
+        : { parts: [solvedPart({ choice: "A", choice_text: "$1$", status: "none" }), solvedPart({ label: "b", value: 2 })], figure_conflict: "" };
       return { text: JSON.stringify(reply), stopReason: "end_turn", tokensIn: Math.round(0.07 / 4e-6), tokensOut: 0 };
     };
     const out = tmpDir();
@@ -304,6 +304,80 @@ describe("runGentest", () => {
     const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
     expect(report.types.map((t) => [t.name, t.produced, t.served])).toEqual([["good", 2, 2], ["wrong", 2, 0], ["garbled", 2, 2]]);
     expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 10, discards: { unparsable: 2, failedChecks: 0, disagreed: 4, stoppedEarly: 0 } });
+    expectTotalsAddUp(report);
+  });
+
+  it("an error other than the ceiling stops the run, writes run.json and blocks.md with stopped error, then rethrows", async () => {
+    const { db, typeIds } = seedCourse([{ name: "plain", refs: 1 }]);
+    const out = tmpDir();
+    const fake = fakeAsk();
+    const ask: Ask = async (request) => {
+      if (fake.requests.length === 2) {
+        fake.requests.push(request);
+        throw new Error("boom");
+      }
+      return fake.ask(request);
+    };
+    await expect(runGentest(db, args(out, { typeIds, perType: 3, plant: true }), ask)).rejects.toThrow("boom");
+    expect(fake.requests.map((r) => r.step)).toEqual(["generate", "verify", "generate"]);
+    const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+    expect(run.report).toMatchObject({ stopped: "error", blocks: 2, served: 1, attempts: 1, plant: null });
+    expectTotalsAddUp(run.report);
+    expect(run.notes.join(" ")).toContain("boom");
+    expect(run.blocks.map((b: { served: boolean; stopped: boolean; attempts: unknown[] }) => [b.served, b.stopped, b.attempts.length])).toEqual([[true, false, 1], [false, true, 0]]);
+    expect(readFileSync(join(out, "blocks.md"), "utf8")).toContain("## Block 1");
+  });
+
+  it("after an error, requests in flight finish but no new request starts", async () => {
+    const { db, typeIds } = seedCourse([{ name: "bad", refs: 1 }, { name: "good", refs: 1 }]);
+    const out = tmpDir();
+    const respond = responder();
+    const steps: string[] = [];
+    let goodFinished = false;
+    const ask: Ask = async (request) => {
+      const text = textOf(request);
+      steps.push(request.step);
+      if (request.step === "generate" && text.includes("Question type: bad")) throw new Error("boom");
+      await new Promise((r) => setTimeout(r, 20));
+      goodFinished = true;
+      return respond(request.step, text);
+    };
+    await expect(runGentest(db, args(out, { typeIds, perType: 2 }), ask)).rejects.toThrow("boom");
+    expect(goodFinished).toBe(true);
+    expect(steps).toEqual(["generate", "generate"]);
+    const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+    expect(run.report.stopped).toBe("error");
+    expect(run.blocks.map((b: { typeName: string; stopped: boolean }) => [b.typeName, b.stopped])).toEqual([["bad", true], ["good", true]]);
+  });
+
+  it("an error in the plant run still writes run.json with stopped error, then rethrows", async () => {
+    const { db, typeIds } = seedCourse([{ name: "plain", refs: 1 }]);
+    const out = tmpDir();
+    const fake = fakeAsk();
+    const ask: Ask = async (request) => {
+      if (fake.requests.length === 2) throw new Error("plant boom");
+      return fake.ask(request);
+    };
+    await expect(runGentest(db, args(out, { typeIds, perType: 1, plant: true }), ask)).rejects.toThrow("plant boom");
+    const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+    expect(run.report).toMatchObject({ stopped: "error", served: 1 });
+    expect(run.notes.join(" ")).toContain("plant boom");
+    expect(readFileSync(join(out, "blocks.md"), "utf8")).toContain("## Block 1");
+  });
+
+  it("a reply that is not JSON discards the attempt and the run goes on", async () => {
+    const { db, typeIds } = seedCourse([{ name: "plain", refs: 1 }]);
+    const fake = fakeAsk();
+    let thrown = false;
+    const ask: Ask = async (request) => {
+      if (request.step === "verify" && !thrown) {
+        thrown = true;
+        throw new ReplyNotJson("model reply to the verify step was not JSON");
+      }
+      return fake.ask(request);
+    };
+    const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
+    expect(report).toMatchObject({ stopped: null, blocks: 2, served: 2, attempts: 3, discards: { disagreed: 1 } });
     expectTotalsAddUp(report);
   });
 
