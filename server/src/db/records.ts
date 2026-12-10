@@ -540,3 +540,29 @@ export function figuresForReview(db: Db, courseId: number): Array<StoredFigure &
 export function setFigureExcluded(db: Db, figureId: number, excluded: boolean): void {
   db.prepare("UPDATE figure SET excluded = ? WHERE id = ?").run(excluded ? 1 : 0, figureId);
 }
+
+// ---- reads for the HTTP API ----
+
+export function courseById(db: Db, id: number): { id: number; name: string } | null {
+  return (db.prepare("SELECT id, name FROM course WHERE id = ?").get(id) as { id: number; name: string } | undefined) ?? null;
+}
+
+/** Every course with its number of topics and of source questions (on papers that are not excluded and have no error). */
+export function courseSummaries(db: Db): Array<{ id: number; name: string; topics: number; questions: number }> {
+  return db.prepare(
+    `SELECT c.id AS id, c.name AS name,
+       (SELECT COUNT(*) FROM topic o WHERE o.course_id = c.id) AS topics,
+       (SELECT COUNT(*) FROM source_question q JOIN paper p ON p.id = q.paper_id
+         WHERE p.course_id = c.id AND p.excluded = 0 AND p.error IS NULL) AS questions
+     FROM course c ORDER BY c.id`,
+  ).all() as Array<{ id: number; name: string; topics: number; questions: number }>;
+}
+
+/** A figure's image file and the course it belongs to, or null when no such figure exists. */
+export function figureFile(db: Db, figureId: number): { courseId: number; imagePath: string | null } | null {
+  const row = db.prepare(
+    `SELECT p.course_id AS course_id, f.image_path AS image_path
+     FROM figure f JOIN source_question q ON q.id = f.question_id JOIN paper p ON p.id = q.paper_id WHERE f.id = ?`,
+  ).get(figureId) as { course_id: number; image_path: string | null } | undefined;
+  return row ? { courseId: row.course_id, imagePath: row.image_path } : null;
+}

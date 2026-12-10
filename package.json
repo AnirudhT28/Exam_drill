@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "tsx server/src/http/serve.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "ingest": "tsx server/src/cli.ts ingest",
@@ -11,7 +12,9 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
+    "@hono/node-server": "^2.1.11",
     "better-sqlite3": "^13.2.0",
+    "hono": "^5.0.1",
     "mupdf": "^1.28.6",
     "sharp": "^0.35.6"
   },

@@ -1,0 +1,346 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/drill/session.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/drill/session.js")>();
+  return { ...real, makeSession: vi.fn(real.makeSession) };
+});
+
+import { openDb, type Db } from "../src/db/open.js";
+import {
+  addPaper, createCourse, mapOf, questionById, questionsOf, replaceMap, replaceQuestions, updateFigure,
+} from "../src/db/records.js";
+import { makeSession } from "../src/drill/session.js";
+import type { Feedback, NextResult } from "../src/drill/session.js";
+import { makeApp } from "../src/http/app.js";
+import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
+import type { ExtractedFigure } from "../src/types.js";
+import { makePng, tmpDir } from "./fixtures.js";
+
+const textOf = (request: AskRequest) => request.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+
+/** Generates one new block per request (SECRET text in every key field) and verifies it. */
+class FakeDrill {
+  overCeiling = false;
+  failGenerate = false;
+  private made = 0;
+  private keys = new Map<string, number>();
+  ask: Ask = async (request) => {
+    if (this.overCeiling) throw new OverCeiling("over");
+    const text = textOf(request);
+    if (request.step === "generate" && this.failGenerate) return { setup: "SECRET-SETUP", parts: [] };
+    if (request.step === "generate") {
+      const n = ++this.made;
+      const setup = `Block ${n}: a rod of length $L = ${100 + n}$ m.`;
+      this.keys.set(setup, 10 + n);
+      const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
+      return {
+        setup,
+        parts: [
+          {
+            ...base, label: "a", prompt: "Which is right?", kind: "choice", choices: ["$3$", "$5$", "$7$"], correct_choice: 2,
+            mistakes: [`SECRET-MISTAKE-${n}-1`, "", `SECRET-MISTAKE-${n}-3`], value: null, unit: "", tolerance: null, answer_text: "",
+          },
+          {
+            ...base, label: "b", prompt: "Find the length.", kind: "value", choices: [], correct_choice: null, mistakes: [], value: 10 + n,
+            unit: "m", tolerance: 0.02, answer_text: "",
+          },
+        ],
+      };
+    }
+    if (request.step === "verify") {
+      const value = this.keys.get(/^Setup: (.*)$/m.exec(text)![1]!)!;
+      const letter = /^([A-Z])\. \$5\$$/m.exec(text)![1]!;
+      const common = { status: "answered", rule: "r", giveaway: false };
+      return {
+        parts: [
+          { ...common, label: "a", own_answer: "5", choice: letter, choice_text: "$5$", value: null, answer_text: "" },
+          { ...common, label: "b", own_answer: String(value), choice: null, choice_text: "", value, answer_text: "" },
+        ],
+        figure_conflict: "",
+      };
+    }
+    throw new Error(`unexpected ${request.step}`);
+  };
+}
+
+async function world(imagePath: string | null = "/fig.png") {
+  const db = openDb(":memory:");
+  const courseId = createCourse(db, "c").id;
+  const paper = addPaper(db, { courseId, stem: "p1", kind: "blank", blankId: null, sha256: "aa", pdfPath: "p1.pdf" });
+  const figure: ExtractedFigure = { page: 1, box: [0, 0, 1, 1], source: "region", slots: [] };
+  replaceQuestions(db, paper.id, [{
+    ref: "1", firstNumber: 1, setup: "Reference.", figures: [figure],
+    parts: [
+      { label: "a", prompt: "Pick one.", kind: "choice" as const, choices: ["x", "y", "z"], points: 1, figures: [] },
+      { label: "b", prompt: "Find it.", kind: "value" as const, choices: [], points: 1, figures: [] },
+    ],
+  }]);
+  const figureId = questionsOf(db, paper.id).flatMap((q) => q.figures)[0]!.id;
+  updateFigure(db, figureId, { verdict: "ok", imagePath });
+  replaceMap(db, courseId, { topics: [{ name: "T1", toolkit: [], usualMistakes: [], types: [{ name: "ty1", questionKeys: ["p1:1"] }] }] });
+  return { db, courseId, figureId, typeId: mapOf(db, courseId).topics[0]!.types[0]!.id, topicId: mapOf(db, courseId).topics[0]!.id };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+function setup(w: World, fake = new FakeDrill(), opts: { webDir?: string } = {}) {
+  const logs: string[] = [];
+  const app = makeApp(w.db, fake.ask, { ...opts, log: (line) => logs.push(line) });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(`/api${path}`, {
+      method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, text, json: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : null, res };
+  };
+  return { app, call, logs, fake };
+}
+
+/** Polls next until a block shows. */
+async function block(call: ReturnType<typeof setup>["call"], courseId: number) {
+  for (let i = 0; i < 200; i++) {
+    const r = await call("POST", `/courses/${courseId}/next`);
+    if (r.json.state === "block") return r;
+    await new Promise((go) => setTimeout(go, 5));
+  }
+  throw new Error("no block");
+}
+
+describe("http api", () => {
+  it("lists courses with their topic and question counts", async () => {
+    const w = await world();
+    const r = await setup(w).call("GET", "/courses");
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual([{ id: w.courseId, name: "c", topics: 1, questions: 1 }]);
+  });
+
+  it("gives the map with levels, spend and ceiling", async () => {
+    const w = await world();
+    const r = await setup(w).call("GET", `/courses/${w.courseId}/map`);
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ topics: [{ topicId: w.topicId, name: "T1", share: 1, level: 2 }], spentThisMonth: 0, ceiling: 20 });
+  });
+
+  it("next says preparing, then a block with no key material, and the same block again", async () => {
+    const w = await world();
+    const s = setup(w);
+    const first = await s.call("POST", `/courses/${w.courseId}/next`);
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ state: "preparing", topic: "T1" });
+    const shown = await block(s.call, w.courseId);
+    const row = questionById(w.db, shown.json.block.questionId)!;
+    expect(shown.text).not.toContain("SECRET");
+    for (const part of row.block.parts) for (const secret of [...part.steps, part.decidingStep]) expect(shown.text).not.toContain(secret);
+    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(shown.text).not.toContain(`"${name}"`);
+    expect(shown.json.block.figure).toEqual({ id: w.figureId });
+    const again = await s.call("POST", `/courses/${w.courseId}/next`);
+    expect(again.json.block.questionId).toBe(shown.json.block.questionId);
+  });
+
+  it("commit gives feedback, twice with identical bodies", async () => {
+    const w = await world();
+    const s = setup(w);
+    const shown = await block(s.call, w.courseId);
+    const id = shown.json.block.questionId as number;
+    const value = (questionById(w.db, id)!.block.parts[1] as { answer: number }).answer;
+    const body = { questionId: id, answers: [{ label: "a", choice: 1 }, { label: "b", text: String(value) }] };
+    const one = await s.call("POST", `/courses/${w.courseId}/commit`, body);
+    expect(one.status).toBe(200);
+    const feedback = one.json as Feedback;
+    expect(feedback).toMatchObject({ questionId: id, evidence: "correct", level: { topic: "T1", before: 2 } });
+    expect(feedback.parts[0]!.steps[0]).toContain("SECRET-STEP");
+    const two = await s.call("POST", `/courses/${w.courseId}/commit`, { ...body, answers: [{ label: "a", choice: 0 }] });
+    expect(two.status).toBe(200);
+    expect(two.text).toBe(one.text);
+  });
+
+  it("commit of a question that is not current is 409", async () => {
+    const w = await world();
+    const s = setup(w);
+    await block(s.call, w.courseId);
+    const r = await s.call("POST", `/courses/${w.courseId}/commit`, { questionId: 9999, answers: [] });
+    expect(r.status).toBe(409);
+    expect(r.json).toEqual({ error: "not current" });
+  });
+
+  it("commit that hits the spend ceiling is 402 and the block stays current", async () => {
+    const w = await world();
+    const fake = new FakeDrill();
+    const s = setup(w, fake);
+    const shown = await block(s.call, w.courseId);
+    const id = shown.json.block.questionId as number;
+    // A typed formula is graded by a model request, which the ceiling refuses.
+    const row = questionById(w.db, id)!;
+    expect(row.status).toBe("served");
+    const session = vi.mocked(makeSession).mock.results.at(-1)!.value as ReturnType<typeof makeSession>;
+    vi.spyOn(session, "commit").mockRejectedValueOnce(new OverCeiling("over"));
+    const r = await s.call("POST", `/courses/${w.courseId}/commit`, { questionId: id, answers: [{ label: "a", choice: 1 }] });
+    expect(r.status).toBe(402);
+    expect(r.json).toEqual({ error: "over ceiling" });
+    expect(questionById(w.db, id)!.status).toBe("served");
+  });
+
+  it("report marks the block and returns ok", async () => {
+    const w = await world();
+    const s = setup(w);
+    const shown = await block(s.call, w.courseId);
+    const id = shown.json.block.questionId as number;
+    const r = await s.call("POST", `/courses/${w.courseId}/report`, { questionId: id });
+    expect(r.json).toEqual({ ok: true });
+    expect(questionById(w.db, id)!.status).toBe("reported");
+  });
+
+  it("skip-topic returns a next result", async () => {
+    const w = await world();
+    const r = await setup(w).call("POST", `/courses/${w.courseId}/skip-topic`);
+    expect(r.status).toBe(200);
+    expect(["block", "preparing", "failed", "over ceiling"]).toContain((r.json as NextResult).state);
+  });
+
+  it("a failed result sends a fixed reason, and the detail stays out of the body", async () => {
+    const w = await world();
+    const fake = new FakeDrill();
+    const s = setup(w, fake);
+    fake.failGenerate = true;
+    let r = await s.call("POST", `/courses/${w.courseId}/next`);
+    for (let i = 0; i < 200 && r.json.state !== "failed"; i++) {
+      await new Promise((go) => setTimeout(go, 5));
+      r = await s.call("POST", `/courses/${w.courseId}/next`);
+    }
+    expect(r.json).toEqual({ state: "failed", reason: "The question could not be prepared." });
+    expect(s.logs.join("\n")).not.toBe("");
+  });
+
+  it("over ceiling during preparation is reported as such", async () => {
+    const w = await world();
+    const fake = new FakeDrill();
+    fake.overCeiling = true;
+    const s = setup(w, fake);
+    let r = await s.call("POST", `/courses/${w.courseId}/next`);
+    for (let i = 0; i < 200 && r.json.state !== "over ceiling"; i++) {
+      await new Promise((go) => setTimeout(go, 5));
+      r = await s.call("POST", `/courses/${w.courseId}/next`);
+    }
+    expect(r.json).toEqual({ state: "over ceiling" });
+  });
+
+  it("bad bodies are 400 naming the field, without echoing values", async () => {
+    const w = await world();
+    const s = setup(w);
+    const path = `/courses/${w.courseId}`;
+    const cases: Array<[string, unknown, string]> = [
+      [`${path}/commit`, { answers: [] }, "questionId"],
+      [`${path}/commit`, { questionId: "7", answers: [] }, "questionId"],
+      [`${path}/commit`, { questionId: 1.5, answers: [] }, "questionId"],
+      [`${path}/commit`, { questionId: 1 }, "answers"],
+      [`${path}/commit`, { questionId: 1, answers: "x" }, "answers"],
+      [`${path}/commit`, { questionId: 1, answers: [{ choice: 1 }] }, "answers[0].label"],
+      [`${path}/commit`, { questionId: 1, answers: [{ label: "a", choice: 1.5 }] }, "answers[0].choice"],
+      [`${path}/commit`, { questionId: 1, answers: [{ label: "a", text: 4 }] }, "answers[0].text"],
+      [`${path}/commit`, { questionId: 1, answers: [{ label: "a", selfMark: "yes" }] }, "answers[0].selfMark"],
+      [`${path}/commit`, { questionId: 1, answers: [null] }, "answers[0]"],
+      [`${path}/report`, {}, "questionId"],
+      ["/figures/1/excluded", { excluded: "no" }, "excluded"],
+    ];
+    for (const [route, body, field] of cases) {
+      const r = await s.call("POST", route, body);
+      expect(r.status, `${route} ${JSON.stringify(body)}`).toBe(400);
+      expect(r.json.error).toContain(field);
+    }
+    const notJson = await s.app.request(`/api${path}/report`, { method: "POST", body: "{nope", headers: { "content-type": "application/json" } });
+    expect(notJson.status).toBe(400);
+  });
+
+  it("an unknown course is 404 on every course route", async () => {
+    const w = await world();
+    const s = setup(w);
+    for (const [method, path, body] of [
+      ["GET", "/courses/999/map"], ["POST", "/courses/999/next"], ["POST", "/courses/999/skip-topic"],
+      ["POST", "/courses/999/commit", { questionId: 1, answers: [] }], ["POST", "/courses/999/report", { questionId: 1 }],
+      ["GET", "/courses/999/figures"], ["GET", "/courses/abc/map"],
+    ] as Array<[string, string, unknown?]>) {
+      const r = await s.call(method, path, body);
+      expect(r.status, `${method} ${path}`).toBe(404);
+    }
+  });
+
+  it("serves a figure image as png, and 404s an unknown figure or a missing file", async () => {
+    const dir = tmpDir();
+    const file = join(dir, "fig.png");
+    const png = await makePng(8, 8, [[1, 1, 4, 4]]);
+    writeFileSync(file, png);
+    const w = await world(file);
+    const s = setup(w);
+    const ok = await s.app.request(`/api/figures/${w.figureId}/image`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await ok.arrayBuffer()).equals(png)).toBe(true);
+    expect((await s.call("GET", "/figures/999/image")).status).toBe(404);
+    const missing = await world(join(dir, "gone.png"));
+    expect((await setup(missing).call("GET", `/figures/${missing.figureId}/image`)).status).toBe(404);
+    const none = await world(null);
+    expect((await setup(none).call("GET", `/figures/${none.figureId}/image`)).status).toBe(404);
+  });
+
+  it("lists figures for review and sets exclusion", async () => {
+    const w = await world();
+    const s = setup(w);
+    const list = await s.call("GET", `/courses/${w.courseId}/figures`);
+    expect(list.json).toEqual([{ id: w.figureId, paper: "p1", question: "1", verdict: "ok", excluded: false }]);
+    expect((await s.call("POST", `/figures/${w.figureId}/excluded`, { excluded: true })).json).toEqual({ ok: true });
+    expect((await s.call("GET", `/courses/${w.courseId}/figures`)).json[0].excluded).toBe(true);
+    expect((await s.call("POST", "/figures/999/excluded", { excluded: true })).status).toBe(404);
+  });
+
+  it("an unexpected error is 500 with a fixed body and the detail only in the log", async () => {
+    const w = await world();
+    const s = setup(w);
+    const session = vi.mocked(makeSession).mock.results.at(-1)!.value as ReturnType<typeof makeSession>;
+    vi.spyOn(session, "next").mockImplementationOnce(() => {
+      throw new Error("SECRET-DETAIL");
+    });
+    const r = await s.call("POST", `/courses/${w.courseId}/next`);
+    expect(r.status).toBe(500);
+    expect(r.json).toEqual({ error: "something went wrong" });
+    expect(r.text).not.toContain("SECRET");
+    expect(s.logs.join("\n")).toContain("SECRET-DETAIL");
+  });
+
+  it("an unknown api path is a json 404", async () => {
+    const w = await world();
+    const r = await setup(w).call("GET", "/nothing");
+    expect(r.status).toBe(404);
+    expect(r.json).toEqual({ error: "not found" });
+  });
+
+  it("serves the built page: files, index fallback, and nothing outside the folder", async () => {
+    const dir = tmpDir();
+    const web = join(dir, "dist");
+    mkdirSync(join(web, "assets"), { recursive: true });
+    writeFileSync(join(web, "index.html"), "<p>home</p>");
+    writeFileSync(join(web, "assets", "a.js"), "let a=1");
+    writeFileSync(join(dir, "secret.txt"), "outside");
+    const w = await world();
+    const s = setup(w, new FakeDrill(), { webDir: web });
+    const get = (path: string) => s.app.request(path);
+    const home = await get("/");
+    expect(home.status).toBe(200);
+    expect(home.headers.get("content-type")).toContain("text/html");
+    expect(await home.text()).toBe("<p>home</p>");
+    const js = await get("/assets/a.js");
+    expect(js.headers.get("content-type")).toContain("javascript");
+    expect(await js.text()).toBe("let a=1");
+    expect(await (await get("/some/route")).text()).toBe("<p>home</p>");
+    // The URL parser itself folds "/../" and "/%2e%2e/" away; that request lands on the index page, never outside the folder.
+    for (const path of ["/../secret.txt", "/%2e%2e/secret.txt"]) expect(await (await get(path)).text()).not.toContain("outside");
+    for (const path of [ "/..%2fsecret.txt", "/assets/..%2f..%2fsecret.txt", "/%00"]) {
+      const r = await get(path);
+      expect(r.status, path).toBe(404);
+      expect(await r.text()).not.toContain("outside");
+    }
+    const absent = setup(w, new FakeDrill(), { webDir: join(dir, "nope") });
+    expect((await absent.app.request("/")).status).toBe(404);
+  });
+});
