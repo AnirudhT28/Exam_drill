@@ -12,6 +12,19 @@
 
 **Revision note.** This plan was rewritten on Dec 10 after a GPT-6.2 review of the first draft. The first draft let the model read coordinates off a ruler, snapped edges to the nearest blank line, re-ran extraction, and scored only crops produced. All four were dropped for the reasons in that review.
 
+## As built (Dec 10)
+
+Tasks 1 to 6 were carried out, but the protocol in Tasks 1 to 3 and 5 below was changed during the pilots. What the code does now:
+
+- The model does not pick numbered lines. Code (`gaps.edge_moves`) measures whether each edge of the box passes through ink and where the next clean gap lies inward and outward. The model answers keep, tighten or extend per edge. `gaps.candidate_lines` and the line and label drawing in `pdf.close_up` are no longer used by the check.
+- There is no `split` and no `.s<n>` keys. A crop holding two figures gets the verdict `two_figures` and stays one crop.
+- Up to 4 rounds, not 3. Ink threshold 245, not 200. Close-up padding 0.15 and inset 12, not 0.10 and 4.
+- The manifest has a `run_id` that the review file must carry, or nothing counts as reviewed. A run limited with `--only-file` never passes.
+- Four pilots were run instead of one, all at low effort. The medium-effort pilot was skipped.
+- The controller's spot check in Task 6 Step 4 was done on 4 crops, not the full set described.
+
+Results and their limits are in the design doc, section "Stage 0c: figure-cropping retest".
+
 ## Global Constraints
 
 - Stop rule, copied from the spec: "more than 1 in 5 figures is cropped or matched wrongly before review" fails. Stage 0c passes for a course when `(wrong crops + lost figures) * 5 <= (final crops + lost figures)`, every final crop and every rejection has a reviewer verdict, and the run finished without error.

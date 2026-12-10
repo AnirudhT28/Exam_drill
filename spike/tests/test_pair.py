@@ -11,7 +11,7 @@ def test_request_lists_ids_from_the_blank_copy(tmp_path):
     assert '"1"' in fake.content[-1]["text"] and '"2"' in fake.content[-1]["text"]
 
 
-def test_pairs_by_number_when_page_counts_differ(tmp_path):     # Review Focus 4
+def test_reply_filter_keeps_listed_parts_when_page_counts_differ(tmp_path):     # Review Focus 4
     paper = paper_with(ids=["1", "2"])                           # blank copy had 1 page
     fake = FakeAsk(returning={"answers": [answer("2", "a", "11"), answer("1", "a", "7")]})
     result = extract_answers(make_two_page_pdf(tmp_path), paper, str(tmp_path), ask=fake)

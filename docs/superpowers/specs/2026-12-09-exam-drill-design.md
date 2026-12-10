@@ -115,29 +115,43 @@ The stage 0b extraction was kept as it was, and every one of its figure boxes we
 | --- | --- | --- | --- |
 | Crops wrong, stage 0b | 10 of 42 (24%) | 45 of 81 (56%) | Stage 0b reviewer |
 | Crops wrong, stage 0c | 5 of 42 (12%) | 15 of 81 (19%) | A fresh reviewer per course viewed every crop against its page with the stage 0b standard, without seeing the old verdicts or the check's own verdicts |
-| Wrong in 0b, right now | 9 | 30 | Script, joining the two reviews by figure |
+| Wrong in 0b, right now | 9 | 30 | Script, joining the two reviews by figure. One of the Math 30 is a box the check did not move, so that one is the two reviewers disagreeing |
+| Wrong, by where the starting box came from | region 5 of 40, model-drawn 0 of 2 | region 12 of 72, model-drawn 3 of 9 (stage 0b: 9 of 9) | Script |
 | Right in 0b, wrong now | 4 | 0 | Same. All four PHYS boxes were not moved by the check (see below) |
 | Boxes the check moved | 13, of which 1 is wrong | 51, of which 10 are wrong | Script |
 | Boxes left as they were | 29, of which 4 are wrong | 30, of which 5 are wrong | Script |
 | Figures dropped | 0 | 0 | Script. Every starting figure is tracked; a dropped one would count as wrong |
 | Model requests, cost | 56, $1.04 | 154, $2.70 | Script, from token usage |
 
-The controller looked at four crops from each side of the verdicts and agreed with the reviewer on all of them.
+The controller viewed four crops in total from the full run (three the reviewer marked wrong, one marked ok) and agreed with all four. The plan called for five wrong, five ok and every unsettled crop per course; that check was not done in full.
 
-**Stop rule.** Both courses now pass the rule of at most 1 in 5 wrong. Math passes narrowly: 15 wrong of 81, and 17 would have failed. The five other Math years were not measured.
+**Stop rule.** Both courses pass the rule of at most 1 in 5 wrong on this one reviewer's reading. Three limits apply:
+
+- **The Math pass is within reviewer disagreement.** It is 15 wrong of 81, and 17 would have failed. On the 59 boxes the check left unchanged, the stage 0b and stage 0c reviewers disagree on 5 identical crops (4 PHYS went from ok to wrong, 1 Math from wrong to ok), and the Math reviewer marked 11 of its passing crops as borderline. Two of those going the other way is a fail. The honest reading is "much better than 56%, about at the line".
+- **The PHYS result is tuned on its own test figures.** The protocol, the gap settings, the prompt and the ink threshold were changed over four pilots against the same 10 PHYS crops that stage 0b had marked wrong. Math was not used for tuning, so Math is the only untuned evidence, and it is the marginal one.
+- The five other Math years were not measured.
 
 **What still goes wrong.**
 
 - Math, 5 crops: a column of two pictured answer options is one crop (2025 questions 6 and 8). The check flagged all five as unsettled or as two figures but could not separate them.
 - Math, 7 crops: a point or axis label is still cut (for example "(-1,1)" missing its opening bracket). The label is not separated from the next thing by a clean gap, so no move reaches it. Four of these were flagged unsettled; three were passed as ok.
 - Math, 3 crops: a table of numbers. The check passed all three as figures, although it is told to reject tables.
-- PHYS, 4 crops: a faint sliver of a neighbouring text line on a box the check did not move. The stage 0b reviewer had passed these same four boxes, so this is the second reviewer being stricter, not the check doing damage. The measured edge was reported clean because the sliver is lighter than the ink threshold.
+- PHYS, 4 crops: a faint sliver of a neighbouring text line on a box the check did not move. The stage 0b reviewer had passed these same four boxes, so this is the second reviewer being stricter, not the check doing damage. The code measured all four edges as clean. For the two bottom-edge cases the page image shows why: the edge sits exactly on the last blank row, the next row down has ink, and the code counts an edge on that boundary as clean while the rendered crop lets a trace of that row in. The two top-edge cases show no ink within six rows of the edge, so their cause is not established.
 - PHYS, 1 crop: a block of given values beside the figure is left out (18SP questions 14 to 15). The check judged the values to be in the question text already.
-- The check's own verdict is a useful flag but not a pass mark: of 108 crops it called ok, 11 are wrong; of 15 it called unsettled or two figures, 9 are wrong.
+- The check's own verdict is a useful flag but not a pass mark: of 108 crops it called ok, 11 are wrong; of 15 it called unsettled or two figures, 9 are wrong. Five of its seven two-figure flags were two panels of one figure that the reviewer accepted.
 
-**Pairing.** Answers are now matched on question content, with the printed number as a hint. On the 2010 paper, where the solution copy numbers four questions differently, a reviewer who listed the answers from the solution copy before seeing the stored ones found 30 of 30 stored answers on the right part, none missed and none invented (stage 0b: 7 on the wrong question, 4 missed). The 4 parts with no stored answer are extra-credit parts the solution copy does not contain. A sample of 10 stored answers each from 2018 and 2025 was all correct.
+**Pairing.** Answers are now matched on question content, with the printed number as a hint. On the 2010 paper, where the solution copy numbers four questions differently, a reviewer who listed the answers from the solution copy before seeing the stored ones found 30 of 30 stored answers on the right part, none missed and none invented (stage 0b: 7 on the wrong question, 4 missed). The 4 parts with no stored answer are extra-credit parts the solution copy does not contain. A sample of 10 stored answers each from 2018 and 2025 (every fourth stored answer) was all correct. Pairing was run once.
 
-**How it got there.** The first design had the model pick numbered gap lines drawn on the close-up. On a pilot of 20 PHYS figures (10 known wrong, 10 known right) it fixed 3 to 4 of the 10 in two attempts: the model described the fault correctly but would not trust a thin line near the figure. Letting code do the geometry fixed 6 of 10, and counting faint anti-aliased pixels as ink (threshold 200 to 245) brought it to 10 of 10 changed, 9 of them passed by the check. The planned comparison with medium effort was skipped because low effort already changed every known-wrong crop.
+**How it got there.** The first design had the model pick numbered gap lines drawn on the close-up. It was tried on a pilot of 20 PHYS figures: all 10 that stage 0b marked wrong, and 10 it marked right. The counts below are known-wrong crops that the check moved and then passed; no reviewer judged the pilot crops.
+
+| Pilot | Change | Moved and passed, of 10 |
+| --- | --- | --- |
+| 1 | Numbered gap lines | 4 |
+| 2 | Lines further from the figure, wider close-up, model told the lines are ink-free | 4 |
+| 3 | Code measures each edge; model answers keep, tighten or extend | 7 |
+| 4 | Faint anti-aliased pixels counted as ink (threshold 200 to 245) | 9, with all 10 changed |
+
+In pilots 1 and 2 the model described the fault correctly but would not trust a thin line near the figure. The planned comparison with medium effort was skipped because low effort already changed every known-wrong crop. Wall-clock time was not recorded.
 
 **Cost.** The whole stage spent $6.56 of its $15 cap: $2.22 on the four pilots and a probe, $1.04 and $2.70 on the two runs, and $0.60 on pairing three papers. A figure costs about $0.03 to check.
 
@@ -315,7 +329,7 @@ Node is not installed on Ani's machine and must be installed first. Model output
 | --- | --- | --- |
 | 0. Generation test | Done. Results above |  |
 | 0b. Ingestion test script | Throwaway. The four PHYS 212 papers in `papers/phys212/` in, source questions, draft map and figure crops out, no screen. Also run on Math 241 papers if they have been supplied by then | Measured against `papers/phys212/hand-count.md` (99 questions, 9 topics, by question number): questions extracted, figures cropped and matched correctly, time and cost. The figure reference is built by hand as part of this stage |
-| 0c. Figure-cropping retest | Done. Results above. Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
+| 0c. Figure-cropping retest | Done; both courses pass on one reviewer's reading, Math at the line (see the limits above). Throwaway. Rework cropping and pairing in `spike/ingest/` and re-measure on the same figures stage 0b reviewed, with the extraction kept as it was. Plan: `docs/superpowers/plans/2026-12-10-stage-0c-figure-retest.md` | The stage 0b figure rule passes for both courses: at most 1 in 5 figures wrong or lost, judged the same way, with every dropped figure counted |
 | 1. Ingestion | Database, PDF pipeline, review screen | PHYS 212 goes from PDFs to a reviewed exam map in under 30 minutes |
 | 2. Drill | Generation with figure reuse, code checks, verification with the shortcut check, buffer, grading, hint rungs, confidence, mistake classes, order and retests, placement, level rule, worked blocks, skill map, spend ceiling | A one-hour session runs end to end and resumes after closing |
 | 3. Side lane and mock mode | Chat with no answer before commit, raw exchanges and notes into the learner state; timed mock papers | A side question changes a later block; 20 attempts to get the answer out of the chat before committing all fail; a timed mock runs |
