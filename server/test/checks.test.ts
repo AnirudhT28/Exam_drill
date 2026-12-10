@@ -30,15 +30,26 @@ describe("checkBlock", () => {
   });
 
   it("rule 2: the prompt lists its own choices, reported once", () => {
-    const byText = checkBlock(block([choice({ prompt: "Is it $2$ or $3$?" })]), ctx());
-    expect(byText).toHaveLength(1);
-    expect(byText[0]).toContain("a");
-    const byMarkers = checkBlock(block([choice({ prompt: "Pick one.\n(a) first (b) second" })]), ctx());
+    const byMarkers = checkBlock(block([choice({ prompt: "Pick one: (a) 4.0 m (b) 6.0 m" })]), ctx());
     expect(byMarkers).toHaveLength(1);
-    const both = checkBlock(block([choice({ prompt: "(a) $2$ or (b) $3$" })]), ctx());
+    const both = checkBlock(block([choice({ prompt: "(a) $2$ or (b) $3$ and $4$ and $3$" })]), ctx());
     expect(both).toHaveLength(1);
-    expect(checkBlock(block([choice({ prompt: "Which is larger than $2$?" })]), ctx())).toEqual([]);
-    expect(checkBlock(block([choice({ prompt: "A) first B. second" })]), ctx())).toHaveLength(1);
+    const quoted = checkBlock(block([choice({ choices: ["red car", "blue car", "green car"], mistakes: ["m", "m", null], prompt: "Is it a red car or a blue car?" })]), ctx());
+    expect(quoted).toHaveLength(1);
+    expect(quoted[0]).toContain("a");
+  });
+
+  it("rule 2: ordinary prompts pass", () => {
+    const pass = (choices: string[], prompt: string) => {
+      const mistakes = choices.map((_, i) => (i === choices.length - 1 ? null : "m"));
+      expect(checkBlock(block([choice({ choices, mistakes, correct: choices.length - 1, prompt })]), ctx()), prompt).toEqual([]);
+    };
+    pass(["$x$", "$y$"], "Let $x$ and $y$ be reals. Which is larger?");
+    pass(["$0$", "$1$"], "Let $X$ take values $0$ and $1$.");
+    pass(["2", "3"], "A sample of 20 from year 2021.");
+    pass(["No", "Yes"], "Note: is it so?");
+    pass(["$2$", "$3$"], "A line through A and B. Find C. Then D.");
+    pass(["$2$", "$3$"], "Which is larger than $2$? A) is a label (a) only.");
   });
 
   it("rule 3: a kind outside the allowed kinds", () => {
@@ -48,12 +59,12 @@ describe("checkBlock", () => {
   });
 
   it("rule 4: e-notation, but not words or TeX", () => {
-    for (const text of ["Take $6.0e-6$ m", "speed 3E8", "about 2e+3 units", "1e5"]) {
+    for (const text of ["Take 6.0e-6 T", "speed 3E8 m/s", "about 2e+3 units", "1e5"]) {
       const out = checkBlock(block([value({ prompt: text })]), ctx());
       expect(out, text).toHaveLength(1);
       expect(out[0]).toContain("b");
     }
-    for (const text of ["$e^{-2}$", "$2e^{x}$", "the 2eV gap", "see 3e", "area x2e3", "2e3x", "one hundred and one e"]) {
+    for (const text of ["$2e-2$", "$4e-1\\pi$", "$e^{-2}$", "$2e^{x}$", "the 2eV gap", "see 3e", "area x2e3", "2e3x", "one hundred and one e"]) {
       expect(checkBlock(block([value({ prompt: text })]), ctx()), text).toEqual([]);
     }
     expect(checkBlock(block([value()], "Mass 6.0e-6 kg"), ctx())).toHaveLength(1);
@@ -64,17 +75,22 @@ describe("checkBlock", () => {
     expect(out).toHaveLength(1);
     expect(out[0]).toContain("b");
     expect(checkBlock(block([value({ prompt: "Costs \\$5 and $x$." })]), ctx())).toEqual([]);
+    expect(checkBlock(block([value({ prompt: "a \\\\$x$" })]), ctx())).toEqual([]);
     expect(checkBlock(block([value({ steps: ["$a$", "$b$ and $c"] })]), ctx())).toHaveLength(1);
   });
 
-  it("rule 6: figure words without a figure", () => {
-    for (const text of ["See the Figure.", "as is shown here", "the pictured beam", "a diagram of it", "the graph above", "the plot above"]) {
+  it("rule 6: figure references without a figure", () => {
+    for (const text of ["See the figure.", "Use figure above.", "as shown here", "the pictured beam", "as shown in the figure", "the graph above", "plot shown", "shown below"]) {
       const out = checkBlock(block([value({ prompt: text })]), ctx());
       expect(out, text).toHaveLength(1);
       expect(out[0]).toContain("b");
     }
-    expect(checkBlock(block([value({ prompt: "A configuration of a graph." })]), ctx())).toEqual([]);
-    expect(checkBlock(block([value({ prompt: "as is shown in the figure" })]), ctx({ hasFigure: true }))).toEqual([]);
+    for (const text of ["It can be shown that $x>0$.", "shown in Table 1", "3 significant figure", "a tree diagram", "a Venn diagram"]) {
+      expect(checkBlock(block([value({ prompt: text })]), ctx()), text).toEqual([]);
+    }
+    expect(checkBlock(block([value({ steps: ["as shown in the figure"], decidingStep: "the figure" })]), ctx())).toEqual([]);
+    expect(checkBlock(block([value()], "As shown in the figure"), ctx())).toHaveLength(1);
+    expect(checkBlock(block([value({ prompt: "as shown in the figure" })]), ctx({ hasFigure: true }))).toEqual([]);
   });
 
   it("rule 7: slot labels are each used once", () => {

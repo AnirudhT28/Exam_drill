@@ -6,9 +6,41 @@ export type CheckContext = { kinds: Kind[]; hasFigure: boolean; slots: string[] 
 const tidy = (s: string) => s.trim().replace(/\s+/g, " ");
 // A digit run with no letter or digit before it, e or E, an optional sign, digits, and no letter or digit after.
 const E_NOTATION = /(?<![A-Za-z\d])\d+(?:\.\d+)?[eE][+-]?\d+(?![A-Za-z\d])/;
-const FIGURE_WORDS = /\b(?:figure|shown|pictured|diagram|graph above|plot above)\b/i;
-// (a), (b), A), B. at the start of a line or after a space.
-const CHOICE_MARKER = /(?<=^|\s)(?:\([a-hA-H]\)|[A-H][.)])/gm;
+// A reference to a figure the student cannot see. Deliberately narrow: "it can be shown that" and "tree diagram" are fine.
+const FIGURE_REFERENCE = new RegExp(
+  "\\b(?:the figure|figure (?:above|below)|pictured|as shown|shown in the (?:figure|diagram|graph|plot|picture)|shown (?:above|below)|(?:graph|plot|diagram|picture) (?:above|below|shown))\\b",
+  "i",
+);
+const PAREN_LETTER = /\(([a-hA-H])\)/g;
+const MIN_CHOICE_QUOTE = 4;
+
+/** Splits on `$` not preceded by an odd number of backslashes; odd-numbered segments are TeX. */
+function splitOnDollars(text: string): string[] {
+  const segments: string[] = [];
+  let start = 0;
+  let slashes = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") slashes++;
+    else {
+      if (text[i] === "$" && slashes % 2 === 0) {
+        segments.push(text.slice(start, i));
+        start = i + 1;
+      }
+      slashes = 0;
+    }
+  }
+  segments.push(text.slice(start));
+  return segments;
+}
+
+const isWordChar = (c: string | undefined) => c !== undefined && /[A-Za-z0-9]/.test(c);
+
+function quotedWhole(prompt: string, text: string): boolean {
+  for (let at = prompt.indexOf(text); at !== -1; at = prompt.indexOf(text, at + 1)) {
+    if (!isWordChar(prompt[at - 1]) && !isWordChar(prompt[at + text.length])) return true;
+  }
+  return false;
+}
 
 function fields(part: Part): Array<[string, string]> {
   const out: Array<[string, string]> = [["prompt", part.prompt]];
@@ -20,11 +52,14 @@ function fields(part: Part): Array<[string, string]> {
   return out;
 }
 
-function textProblems(where: string, text: string, ctx: CheckContext): string[] {
+function textProblems(where: string, text: string, ctx: CheckContext, scanFigure: boolean): string[] {
   const problems: string[] = [];
-  if (E_NOTATION.test(text)) problems.push(`${where} writes a number in e-notation; write it as TeX`);
-  if ((text.replace(/\\\$/g, "").match(/\$/g) ?? []).length % 2 !== 0) problems.push(`${where} has unbalanced $ signs`);
-  if (!ctx.hasFigure && FIGURE_WORDS.test(text)) problems.push(`${where} refers to a figure that does not exist`);
+  const segments = splitOnDollars(text);
+  if (segments.filter((_, i) => i % 2 === 0).some((t) => E_NOTATION.test(t))) {
+    problems.push(`${where} writes a number in e-notation; write it as TeX`);
+  }
+  if (segments.length % 2 === 0) problems.push(`${where} has unbalanced $ signs`);
+  if (scanFigure && !ctx.hasFigure && FIGURE_REFERENCE.test(text)) problems.push(`${where} refers to a figure that does not exist`);
   return problems;
 }
 
@@ -34,9 +69,9 @@ function choiceProblems(part: Part & { kind: "choice" }, at: string, ctx: CheckC
   if (part.choices.length < 2) problems.push(`${at} has fewer than two choices`);
   else if (new Set(texts).size < texts.length) problems.push(`${at} has two equal choices`);
 
-  const inPrompt = new Set(texts.filter((t) => t !== "" && part.prompt.includes(t)));
-  const markers = part.prompt.match(CHOICE_MARKER)?.length ?? 0;
-  if (inPrompt.size >= 2 || markers >= 2) problems.push(`${at} prompt lists its own choices`);
+  const quoted = new Set(texts.filter((t) => t.length >= MIN_CHOICE_QUOTE && quotedWhole(part.prompt, t)));
+  const letters = new Set([...part.prompt.matchAll(PAREN_LETTER)].map((m) => m[1]!.toLowerCase()));
+  if (quoted.size >= 2 || letters.size >= 2) problems.push(`${at} prompt lists its own choices`);
 
   if (ctx.slots.length > 0 && texts.length > 0 && texts.every((t) => ctx.slots.some((s) => tidy(s) === t))) {
     const want = ctx.slots.map(tidy).sort();
@@ -50,7 +85,7 @@ function choiceProblems(part: Part & { kind: "choice" }, at: string, ctx: CheckC
 
 /** Structural faults in a generated block, found without a model; empty means it passes. */
 export function checkBlock(block: Block, ctx: CheckContext): string[] {
-  const problems = textProblems("setup", block.setup, ctx);
+  const problems = textProblems("setup", block.setup, ctx, true);
   for (const part of block.parts) {
     const at = `part ${part.label}`;
     if (!ctx.kinds.includes(part.kind)) problems.push(`${at} has kind ${part.kind}, which this question type does not use`);
@@ -58,7 +93,10 @@ export function checkBlock(block: Block, ctx: CheckContext): string[] {
     if (part.kind === "value" && !(part.tolerance > 0 && part.tolerance <= 0.2)) {
       problems.push(`${at} has tolerance ${part.tolerance}; it must be above 0 and at most 0.2`);
     }
-    for (const [name, text] of fields(part)) problems.push(...textProblems(`${at} ${name}`, text, ctx));
+    for (const [name, text] of fields(part)) {
+      const seenByStudent = name === "prompt" || name.startsWith("choice");
+      problems.push(...textProblems(`${at} ${name}`, text, ctx, seenByStudent));
+    }
   }
   return problems;
 }
