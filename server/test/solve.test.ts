@@ -17,7 +17,7 @@ describe("solveQuestion", () => {
     const choices = Array.from({ length: 13 }, (_, i) => `option ${i + 1}`);
     const fake = new FakeAskSeq([{ parts: [{ label: "a", choice: 13, mistakes: [{ choice: 1, mistake: "forgot sign" }, { choice: 13, mistake: "same" }, { choice: 14, mistake: "far" }] }] }]);
     const result = await solveQuestion({ question: question([part("a", choices)]), figurePaths: ["/f.png"], courseId: 2, ask: fake.ask });
-    expect(SOLVE_VERSION).toBe(1);
+    expect(SOLVE_VERSION).toBe(2);
     expect(result).toEqual([{ label: "a", answer: "option 13", mistakes: [{ choice: "option 1", mistake: "forgot sign" }] }]);
     expect(text(fake)).toContain("(13) option 13");
     expect(text(fake)).toContain("For every other choice, name in a few words the mistake that leads to it.");
@@ -29,5 +29,21 @@ describe("solveQuestion", () => {
     const fake = new FakeAskSeq([{ parts: [{ label: "a", choice: 9, mistakes: [{ choice: 1, mistake: "m" }] }] }]);
     const result = await solveQuestion({ question: question([part("a", ["x", "y"])]), figurePaths: [], courseId: 2, ask: fake.ask });
     expect(result).toEqual([{ label: "a", answer: null, mistakes: [{ choice: "x", mistake: "m" }] }]);
+  });
+
+  it("matches reply labels written with the word Part, case, spaces or a colon", async () => {
+    const fake = new FakeAskSeq([{ parts: [
+      { label: "Part 1", choice: 1, mistakes: [] },
+      { label: " part 2: ", choice: 2, mistakes: [] },
+    ] }]);
+    const result = await solveQuestion({ question: question([part("1", ["x", "y"]), part("2", ["x", "y"])]), figurePaths: [], courseId: 2, ask: fake.ask });
+    expect(result.map((r) => [r.label, r.answer])).toEqual([["1", "x"], ["2", "y"]]);
+    expect(text(fake)).toContain("exactly as it appears after the word Part");
+  });
+
+  it("a part whose own label is Part A still matches a reply Part A", async () => {
+    const fake = new FakeAskSeq([{ parts: [{ label: "Part A", choice: 2, mistakes: [] }] }]);
+    const result = await solveQuestion({ question: question([part("Part A", ["x", "y"])]), figurePaths: [], courseId: 2, ask: fake.ask });
+    expect(result).toEqual([{ label: "Part A", answer: "y", mistakes: [] }]);
   });
 });
