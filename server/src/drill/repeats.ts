@@ -9,6 +9,7 @@ const COMMON_VALUES = [0, 0.5, 1, 2];
 /** An expression answer this long (after normalising) is distinctive. */
 const LONG_EXPRESSION = 12;
 
+const NUMBER_ONLY = /^[+-]?\d+(\.\d+)?$/;
 const SPAN = /\$[^$]+\$/g;
 
 function textsOf(part: Part): string[] {
@@ -34,12 +35,12 @@ function normalise(text: string): string {
 
 /**
  * The block's maths: every `$…$` span in the setup, prompts, choices and answers, normalised, without duplicates.
- * A span with no digit is notation, not content, and is dropped.
+ * A span with no digit is notation, and a span that is only a number ("1", "-2", "0.5") is not distinctive; both are dropped.
  */
 export function fingerprint(block: Block): string[] {
   const texts = [block.setup, ...block.parts.flatMap(textsOf)];
   const spans = texts.flatMap((t) => (t.match(SPAN) ?? []).map(normalise));
-  return [...new Set(spans.filter((s) => /\d/.test(s)))];
+  return [...new Set(spans.filter((s) => /\d/.test(s) && !NUMBER_ONLY.test(s.slice(1, -1))))];
 }
 
 /** The Jaccard index of two sets of spans; 0 when both are empty. */

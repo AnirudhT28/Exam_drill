@@ -314,8 +314,8 @@ describe("runGentest", () => {
     const respond = responder();
     // Generates, in order: integral A, integral A again (a repeat), integral B. The number leads so the choices follow it.
     const integrals = [
-      "1. $\\iint_R xy \\, dA$ with $0 \\le x \\le 3$",
-      "1. $\\iint_R xy \\, dA$ with $0 \\le x \\le 3$",
+      "1. $\\iint_R xy^2 \\, dA$ with $0 \\le x \\le 3$",
+      "1. $\\iint_R xy^2 \\, dA$ with $0 \\le x \\le 3$",
       "2. $\\int_0^3 e^{2t} \\, dt$ with $k = 7$",
     ];
     let made = 0;

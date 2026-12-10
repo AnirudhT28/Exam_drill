@@ -19,6 +19,19 @@ describe("fingerprint and similarity", () => {
     expect(fingerprint(b).sort()).toEqual(["$(a+1)$", "$X2$", "$\\int_0^2\\fracx3dx$", "$\\sin2x$", "$x2$", "$x^2+y^2=1$"].sort());
   });
 
+  it("spans that are only a number are dropped; spans like $12\\pi$, $x=2$ and $0\\le x\\le2$ are kept", () => {
+    const a = block("Take $1$, $-2$, $0.5$, $+3$, $12\\pi$, $x=2$, $0 \\le x \\le 2$.", value(3));
+    expect(fingerprint(a).sort()).toEqual(["$0\\lex\\le2$", "$12\\pi$", "$x=2$"].sort());
+  });
+
+  it("two blocks sharing only the choices $1$, $2$, $4$ have similarity 0 and are not a repeat", () => {
+    const choices = (extra: string): Part => ({ ...base, label: "a", prompt: `Pick ${extra}.`, kind: "choice", choices: ["$1$", "$2$", "$3$", "$4$"], correct: 2, mistakes: ["a", "b", null, "d"] });
+    const a = block("Setup one.", choices("$x=5$"));
+    const b = block("Setup two.", choices("$y=6$"));
+    expect(similarity(fingerprint(a), fingerprint(b))).toBe(0);
+    expect(isRepeat(a, [b])).toEqual({ repeat: false, of: null, score: 0 });
+  });
+
   it("$X$ and $x$ are different spans", () => {
     expect(fingerprint(block("Take $X1$.", value(3)))).not.toEqual(fingerprint(block("Take $x1$.", value(3))));
   });
