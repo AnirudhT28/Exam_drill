@@ -1,7 +1,7 @@
 import fitz
 
 from spike.ingest.gaps import candidate_lines
-from spike.ingest.pdf import annotate_page, candidate_regions, close_up, crop, render_page, render_pages
+from spike.ingest.pdf import annotate_page, candidate_regions, close_up, crop, label_layout, render_page, render_pages
 from spike.tests.fixtures import (
     make_adjacent_pdf,
     make_background_pdf,
@@ -111,3 +111,61 @@ def test_close_up_draws_each_line(tmp_path):
     close_up(png, box, {"window": lines["window"], "h": [], "v": []}, without)
     pix = fitz.Pixmap(without)
     assert not any(_is_blue(pix.pixel(x, y)) for x in range(pix.width))
+
+
+def _assert_layout_ok(items, out_w, out_h, lines_by_kind):
+    canvas = fitz.Rect(0, 0, out_w, out_h)
+    for i, a in enumerate(items):
+        assert a["rect"] in canvas, a
+        for b in items[i + 1:]:
+            assert not a["rect"].intersects(b["rect"]), (a["text"], b["text"])
+        (sx, sy), (ex, ey) = a["leader"]
+        grown = fitz.Rect(a["rect"].x0 - 1, a["rect"].y0 - 1, a["rect"].x1 + 1, a["rect"].y1 + 1)
+        assert grown.contains(fitz.Point(sx, sy))
+        want = lines_by_kind[a["kind"]][int(a["text"][1:]) - 1]
+        assert abs((ey if a["kind"] == "h" else ex) - want) < 0.5
+
+
+def test_label_layout_crowded_lines_stay_attached_and_inside():
+    box = (600, 600, 1000, 900)
+    hs = [100 + 20 * i for i in range(6)]
+    vs = [100 + 20 * i for i in range(6)]
+    items = label_layout(box, hs, vs, 1234, 1400)
+    assert [i["text"] for i in items] == ["H%d" % k for k in range(1, 7)] + ["V%d" % k for k in range(1, 7)]
+    _assert_layout_ok(items, 1234, 1400, {"h": hs, "v": vs})
+    for item in items:
+        assert not item["rect"].intersects(fitz.Rect(*box))
+        (sx, sy), (ex, ey) = item["leader"]
+        assert ((sx - ex) ** 2 + (sy - ey) ** 2) ** 0.5 < 150
+
+
+def test_label_layout_moves_to_the_far_side_when_box_is_near_the_edge():
+    box = (10, 10, 600, 400)
+    items = label_layout(box, [200, 300], [300, 500], 1234, 1400)
+    _assert_layout_ok(items, 1234, 1400, {"h": [200, 300], "v": [300, 500]})
+    for item in items:
+        assert not item["rect"].intersects(fitz.Rect(*box))
+
+
+def test_label_layout_lines_at_the_canvas_edge_stay_inside():
+    hs = [1395, 1398]
+    vs = [1, 3]
+    items = label_layout((300, 300, 900, 900), hs, vs, 1234, 1400)
+    _assert_layout_ok(items, 1234, 1400, {"h": hs, "v": vs})
+
+
+def test_close_up_draws_vertical_lines_in_green(tmp_path):
+    png, box, lines = _close_up_inputs(tmp_path)
+    assert lines["v"]
+    out = str(tmp_path / "v.png")
+    close_up(png, box, {"window": lines["window"], "h": [], "v": [lines["v"][0]]}, out)
+    pix = fitz.Pixmap(out)
+    wx0, _, wx1, _ = lines["window"]
+    x = int(round((lines["v"][0] - wx0) / (wx1 - wx0) * pix.width))
+    y = pix.height - 5
+
+    def green(p):
+        return p[1] > 120 and p[0] < 80 and p[2] < 80
+
+    assert any(green(pix.pixel(c, y)) for c in (x - 1, x, x + 1))
+    assert not any(green(pix.pixel(c, 5)) for c in range(pix.width) if abs(c - x) > 40)
