@@ -52,7 +52,8 @@ export function addPaper(
   p: { courseId: number; stem: string; kind: "blank" | "solution"; blankId: number | null; sha256: string; pdfPath: string },
 ): PaperRow {
   db.prepare(
-    "INSERT OR IGNORE INTO paper (course_id, stem, kind, blank_id, sha256, pdf_path) VALUES (?, ?, ?, ?, ?, ?)",
+    `INSERT INTO paper (course_id, stem, kind, blank_id, sha256, pdf_path) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (course_id, sha256) DO NOTHING`,
   ).run(p.courseId, p.stem, p.kind, p.blankId, p.sha256, p.pdfPath);
   return paperRow(db.prepare("SELECT * FROM paper WHERE course_id = ? AND sha256 = ?").get(p.courseId, p.sha256) as Row);
 }
@@ -213,7 +214,7 @@ export function replaceMap(db: Db, courseId: number, map: ExamMap): void {
     const assign = db.prepare(
       `UPDATE source_question SET type_id = ?
        WHERE id IN (SELECT q.id FROM source_question q JOIN paper p ON p.id = q.paper_id
-                    WHERE p.course_id = ? AND p.stem || ':' || q.ref = ?)`,
+                    WHERE p.course_id = ? AND p.kind = 'blank' AND p.stem || ':' || q.ref = ?)`,
     );
     for (const topic of map.topics) {
       const topicId = Number(insTopic.run(courseId, topic.name, json(topic.toolkit), json(topic.usualMistakes)).lastInsertRowid);

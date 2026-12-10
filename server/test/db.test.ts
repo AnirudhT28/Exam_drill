@@ -65,6 +65,13 @@ describe("records", () => {
     expect(sol.blankId).toBe(paper.id);
   });
 
+  it("addPaper raises a constraint failure other than a repeated hash", () => {
+    const { db, course } = seed();
+    const bad = { courseId: course.id, stem: "x", kind: "neither" as "blank", blankId: null, sha256: "cc", pdfPath: "x.pdf" };
+    expect(() => addPaper(db, bad)).toThrow(/CHECK constraint/);
+    expect(papersOf(db, course.id)).toHaveLength(1);
+  });
+
   it("round-trips paper error, facts and pages", () => {
     const { db, course, paper } = seed();
     setPaperError(db, paper.id, "boom");
@@ -145,6 +152,17 @@ describe("records", () => {
     expect(stored[0]!.typeId).toBe(t.types[0]!.id);
     expect(stored[1]!.typeId).toBeNull();
     expect(out.topics[1]!.types).toEqual([]);
+  });
+
+  it("replaceMap assigns a key only to the blank paper of that name, not its solution copy", () => {
+    const { db, course, paper } = seed();
+    const sol = addPaper(db, { courseId: course.id, stem: "p1", kind: "solution", blankId: paper.id, sha256: "bb", pdfPath: "s.pdf" });
+    replaceQuestions(db, paper.id, questions);
+    replaceQuestions(db, sol.id, questions);
+    replaceMap(db, course.id, { topics: [{ name: "T", toolkit: [], usualMistakes: [], types: [{ name: "ty", questionKeys: ["p1:1-2"] }] }] });
+    expect(questionsOf(db, paper.id)[0]!.typeId).not.toBeNull();
+    expect(questionsOf(db, sol.id)[0]!.typeId).toBeNull();
+    expect(mapOf(db, course.id).topics[0]!.types[0]!.questionKeys).toEqual(["p1:1-2"]);
   });
 
   it("deleting a course leaves every other table empty", () => {
