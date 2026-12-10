@@ -48,7 +48,7 @@ def _cap(lines, low, high, keep):
     return sorted(set(near_low) | set(near_high))
 
 
-def candidate_lines(png_path, box, pad=0.10, min_band=3, inset=4, keep=6,
+def candidate_lines(png_path, box, pad=0.15, min_band=3, inset=12, keep=6,
                     ink_below=200, speckle=0.002):
     """Lines (page fractions) where a crop edge may sit, around `box`."""
     pix = fitz.Pixmap(png_path)

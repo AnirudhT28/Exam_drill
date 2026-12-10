@@ -244,3 +244,12 @@ def test_a_question_that_breaks_the_context_is_an_error(tmp_path):
     del q["setup"]
     result, _ = go(tmp_path, frozen([q]), [])
     assert [e["origin"] for e in result["errors"]] == ["structured:1:1"]
+
+
+def test_crop_entries_keep_the_model_reason_outside_the_run_id(tmp_path):
+    first, _ = go(tmp_path, one_figure(), [reply("ok", reason="axis labels all inside")])
+    assert first["crops"][0]["reason"] == "axis labels all inside"
+    (tmp_path / "out" / "cache" / "refine-structured_1_1.json").unlink()
+    again, _ = go(tmp_path, one_figure(), [reply("ok", reason="worded differently")])
+    assert again["crops"][0]["reason"] == "worded differently"
+    assert again["run_id"] == first["run_id"]

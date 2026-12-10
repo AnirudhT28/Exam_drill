@@ -67,20 +67,21 @@ def test_sends_close_up_then_crop_then_text(tmp_path):
 
 def test_adjust_moves_only_the_named_edge(tmp_path):
     pdf = make_structured_pdf(tmp_path)
-    result, _ = run(tmp_path, [reply("adjust", bottom=1), reply("ok")], pdf=pdf)
+    # H lines here: above the question text, just above the rectangle, just below it
+    result, _ = run(tmp_path, [reply("adjust", bottom=3), reply("ok")], pdf=pdf)
     moved = result["boxes"][0]
     assert result["verdict"] == "ok" and result["rounds"] == 2
-    assert moved[3] == lines_for(pdf, START, tmp_path)["h"][0] != START[3]
+    assert moved[3] == lines_for(pdf, START, tmp_path)["h"][2] != START[3]
     assert moved[:3] == START[:3]
 
 
 def test_adjust_on_last_round_is_not_applied(tmp_path):
     pdf = make_structured_pdf(tmp_path)
-    replies = [reply("adjust", bottom=2), reply("adjust", top=1), reply("adjust", left=1)]
+    replies = [reply("adjust", bottom=3), reply("adjust", top=2), reply("adjust", left=1)]
     result, _ = run(tmp_path, replies, pdf=pdf)
     first = lines_for(pdf, START, tmp_path)
-    second_box = START[:3] + [first["h"][1]]
-    third_box = [START[0], lines_for(pdf, second_box, tmp_path)["h"][0]] + second_box[2:]
+    second_box = START[:3] + [first["h"][2]]
+    third_box = [START[0], lines_for(pdf, second_box, tmp_path)["h"][1]] + second_box[2:]
     assert result["verdict"] == "unsettled" and result["rounds"] == 3
     assert result["boxes"] == [third_box]
 
@@ -175,9 +176,11 @@ def test_unfixable_crop_is_unsettled_with_the_model_reason(tmp_path):
     assert "tick labels cut off on the left" in result["reason"]
 
 
-def test_instructions_give_a_route_for_an_unfixable_crop():
-    from spike.ingest.refine import INSTRUCTIONS
-    assert "no numbered line would fix it" in INSTRUCTIONS and "every edge null" in INSTRUCTIONS
+def test_instructions_say_lines_are_ink_free_and_keep_the_last_resort():
+    from spike.ingest.refine import INSTRUCTIONS, PROMPT_VERSION
+    assert PROMPT_VERSION == 2
+    assert "free of ink" in INSTRUCTIONS and "first line beyond it" in INSTRUCTIONS
+    assert "last resort" in INSTRUCTIONS and "every edge null" in INSTRUCTIONS
 
 
 def test_rounds_below_one_is_refused(tmp_path):

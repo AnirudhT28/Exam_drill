@@ -5,7 +5,7 @@ from spike.ingest import llm
 from spike.ingest.gaps import candidate_lines
 from spike.ingest.pdf import close_up, crop, render_page
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 REPLY_TOKENS = 2000
 
 INSTRUCTIONS = """\
@@ -18,11 +18,18 @@ A correct crop holds the whole figure and nothing else.
 - Nothing else: no question text, no answer choices, no part of a neighbouring line of text. Even a sliver of a text line along an edge makes the crop wrong.
 - When the figure is itself one of a set of pictured answer options, each option's picture with its own label is one figure; the other options are not part of it.
 
-The first image also has numbered lines drawn through blank space: blue horizontal lines H1, H2, ... counted from the top, and green vertical lines V1, V2, ... counted from the left. The labels sit in a column or row near the edge of the image, each joined to its own line by a short leader; follow the leader to see which line a label names. You can only move an edge by naming one of these lines: the top or bottom edge takes an H line, the left or right edge takes a V line. Give null for an edge you keep. If no line fits better than the current edge, keep that edge.
+The first image also has numbered lines: blue horizontal lines H1, H2, ... counted from the top, and green vertical lines V1, V2, ... counted from the left. The labels sit in a column or row near the edge of the image, each joined to its own line by a short leader; follow the leader to see which line a label names.
+
+The program places every numbered line in a strip that is completely free of ink: across the whole width of the current crop for an H line, and across its whole height for a V line. So a line never cuts a figure or a line of text, even when it looks very close to one; an edge put on that line cleanly separates what is on its two sides. The only question for each edge is which things should be inside the crop.
+
+You can only move an edge by naming one of these lines: the top or bottom edge takes an H line, the left or right edge takes a V line. Give null for an edge you keep.
+- To include something that is now outside the crop, such as a label or a block of values beside the figure, pick the first line beyond it.
+- To exclude something, such as a line of question text, pick the line between it and the figure.
+- If no line would put an edge in a better place than it is now, keep that edge.
 
 Give one verdict:
 - ok: the crop is correct as it is.
-- adjust: the crop is wrong. Name the lines that fix it in edges. If the crop is wrong but no numbered line would fix it, still answer adjust, with every edge null, and say in reason what is wrong. Never answer ok for a crop you can see is wrong.
+- adjust: the crop is wrong. Name the lines that fix it in edges. As a last resort, when the crop is wrong and there is truly no numbered line on the side an edge needs to move to, still answer adjust, with every edge null, and say in reason what is wrong. Never answer ok for a crop you can see is wrong.
 - split: the outline holds two or more separate figures. Give one entry in children per figure, each with its four edges named as lines (null keeps the current crop's edge). Leave edges all null.
 - not_a_figure: the outline holds a table of numbers or a block of text rather than a figure.
 

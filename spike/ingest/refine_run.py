@@ -74,7 +74,8 @@ def _entries(paper, question, fig, origin, result, out_dir, pdf_path):
             path = os.path.join(out_dir, "crops", _safe(key) + ".png")
             crops.append(dict(common, key=key, box=box, start=result["start"],
                               source="region" if fig.get("region_id") is not None else "model",
-                              verdict=result["verdict"], rounds=result["rounds"], file=path))
+                              verdict=result["verdict"], rounds=result["rounds"],
+                              reason=result["reason"], file=path))
             crop(pdf_path, fig["page"], box, path)
     except Exception:
         for c in crops:

@@ -9,7 +9,7 @@ def test_gap_between_figure_and_next_line_is_a_line(tmp_path):
     png = make_ink_png(tmp_path, _FIG_AND_TEXT)
     lines = candidate_lines(png, [0.20, 0.20, 0.80, 0.56])   # bottom edge cuts the text line
     px = [round(y * 200) for y in lines["h"]]
-    assert 104 in px            # band rows 100-109, edge nearest the centre is 100, inset 4
+    assert 105 in px            # band rows 100-109 is under 2 * inset (24), so its middle
     assert all(not (110 <= y < 120) for y in px)
 
 
@@ -43,7 +43,7 @@ def _gap_lines(lines):
 
 def test_one_stray_pixel_does_not_break_a_gap(tmp_path):
     png = make_ink_png(tmp_path, _WIDE + [(400, 105, 401, 106)], size=(800, 200))
-    assert _gap_lines(candidate_lines(png, _WIDE_BOX)) == [104]
+    assert _gap_lines(candidate_lines(png, _WIDE_BOX)) == [105]   # middle of rows 100-109
 
 
 def test_a_three_pixel_mark_splits_a_gap(tmp_path):
