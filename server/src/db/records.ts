@@ -268,6 +268,26 @@ export function markStep(db: Db, courseId: number, scope: string, step: string, 
   ).run(courseId, scope, step, signature);
 }
 
+/** Forget every step recorded for each of `scopes`, so those steps run again. */
+export function clearSteps(db: Db, courseId: number, scopes: string[]): void {
+  const remove = db.prepare("DELETE FROM step_done WHERE course_id = ? AND scope = ?");
+  db.transaction(() => {
+    for (const scope of scopes) remove.run(courseId, scope);
+  })();
+}
+
+/** The id of the newest spend row, or 0; spend rows added later have larger ids. */
+export function lastSpendId(db: Db): number {
+  return (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM spend").get() as { id: number }).id;
+}
+
+/** Requests made and dollars spent for the course in spend rows after `afterId`. */
+export function spendSince(db: Db, courseId: number, afterId: number): { requests: number; dollars: number } {
+  return db.prepare(
+    "SELECT count(*) AS requests, COALESCE(SUM(dollars), 0) AS dollars FROM spend WHERE course_id = ? AND id > ?",
+  ).get(courseId, afterId) as { requests: number; dollars: number };
+}
+
 export function addSpend(
   db: Db,
   row: { at: Date; courseId: number | null; step: string; tokensIn: number; tokensOut: number; dollars: number },

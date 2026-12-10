@@ -76,14 +76,14 @@ describe("topicShares", () => {
 });
 
 describe("buildMap", () => {
-  it("sends the questions and returns the repaired map", async () => {
+  it("sends the questions and returns the repaired map with the keys it moved", async () => {
     const fake = new FakeAskSeq([{
       topics: [{
         name: "T", question_ids: ["A:1", "A:1", "X:1"], toolkit: ["f"], usual_mistakes: ["m"],
         types: [{ name: "ty", question_ids: ["A:1", "X:1"] }],
       }],
     }]);
-    const map = await buildMap({
+    const { map, moved } = await buildMap({
       questions: [{ key: "A:1", question: question("1") }, { key: "A:2", question: question("2") }],
       courseId: 4, ask: fake.ask,
     });
@@ -93,6 +93,7 @@ describe("buildMap", () => {
         { name: "Unsorted", toolkit: [], usualMistakes: [], types: [{ name: "Unsorted", questionKeys: ["A:2"] }] },
       ],
     });
+    expect(moved).toEqual(["X:1", "A:2"]);
     expect(fake.requests[0]).toMatchObject({ step: "map", courseId: 4 });
     const text = fake.requests[0]!.content.map((c) => (c.type === "text" ? c.text : "")).join("");
     expect(text).toContain('"key":"A:2"');

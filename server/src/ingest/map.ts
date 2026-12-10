@@ -77,12 +77,12 @@ export function repairMap(map: ExamMap, keys: string[]): { map: ExamMap; moved: 
   return { map: { topics }, moved };
 }
 
-/** Ask the model to group every question into topics and types, then repair the result. */
+/** Ask the model to group every question into topics and types, then repair the result; `moved` is what the repair touched. */
 export async function buildMap(args: {
   questions: Array<{ key: string; question: ExtractedQuestion }>;
   courseId: number;
   ask: Ask;
-}): Promise<ExamMap> {
+}): Promise<{ map: ExamMap; moved: string[] }> {
   const { questions, courseId, ask } = args;
   const payload = questions.map(({ key, question }) => ({
     key,
@@ -103,5 +103,5 @@ export async function buildMap(args: {
       types: t.types.map((ty) => ({ name: ty.name, questionKeys: ty.question_ids })),
     })),
   };
-  return repairMap(raw, questions.map((q) => q.key)).map;
+  return repairMap(raw, questions.map((q) => q.key));
 }
