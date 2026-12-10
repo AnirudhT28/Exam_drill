@@ -166,7 +166,7 @@ The spike was rebuilt as the app's pipeline in TypeScript (`server/src`), storin
 | --- | --- | --- | --- |
 | Papers without error | 4 of 4 | 2 of 2, both paired | The command's report |
 | Time, cost, model requests | 185 s, $3.20, 145 | 212 s, $2.81, 109 | The command's report; dollars from token usage. Papers ran 4 at a time and figures 6 at a time |
-| A second run of the same command | 0 requests, under 1 s | not run | The command's report |
+| A second run of the same command | 0 requests, under 1 s | 0 requests, under 1 s | The command's report, after the last fix |
 | Blocks found, of the hand reference | 38 of 38 | no reference for these two years alone | `spike/ingest/score.py` on the exported questions |
 | Blocks matching the reference exactly | 37 of 38 | not scored | Same. The one mismatch is the missed graph below |
 | Figure crops wrong | 6 of 42 (14%) | 6 of 29 (21%) | A fresh reviewer per course viewed every crop against its page with the stage 0b standard, without seeing the check's verdicts |
@@ -177,10 +177,10 @@ The spike was rebuilt as the app's pipeline in TypeScript (`server/src`), storin
 | Boxes the model drew itself | 0 | 5, all right | Same |
 | Tables cropped as figures | none on these papers | 0 of 2 tables | Math reviewer looked at every page |
 | Parts with an official answer | no solutions | 85 of 85 | Database count. Not checked against the solution copies in this stage |
-| Multiple-choice parts solved | 98 of 99 | 57 of 63 | Database count, after the fix below. The answers were not checked |
+| Multiple-choice parts solved | 99 of 99 | 60 of 63 | Database count, after the two fixes below. The 3 Math parts sit in questions that also have written parts, which are not sent to the solving pass. The answers were not checked |
 | Topics, question types | 6, 15 | 10, 22 | Database count. Every question is in exactly one type |
 
-Total spend was $7.45 of a $12 cap, including $1.41 to repeat the solving pass after a fix and $0.03 on a probe.
+Total spend was $8.89 of a $12 cap, including $2.85 to repeat the solving pass twice after fixes and $0.03 on a probe.
 
 **Against the pass marks.**
 
@@ -200,7 +200,7 @@ The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of
 - PHYS, 4 crops: a one-to-three pixel trace of a neighbouring text line at the top or bottom edge. The check passed all four. This is the boundary-row fault recorded in stage 0c, and it is not fixed.
 - PHYS, 1 crop and the 1 missed figure: a question that uses two separate pictures (a loop and a graph of the field against time) got a crop of the first only. Extraction listed one of the two regions.
 - PHYS, 1 crop: a list of given values beside the figure is left out (the same block as in stage 0c). The reviewer called it a judgement.
-- Math, 3 crops: a point label or tick labels cut at an edge, as in stage 0c.
+- Math, 2 crops: a point label or tick labels cut at an edge, as in stage 0c.
 - Math, 3 of the 10 sets of pictured options: one set is missing its first option, one has a cut label, and one includes the border of the answer box above.
 - Math, 1 crop: two panels with the question's text and answer boxes between them.
 - The check's "unsettled" flag was right every time on Math (4 of 4 wrong), so the review screen should show flagged figures first.
@@ -211,7 +211,7 @@ The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of
 - Pictured options as one figure: 11 sets came back as one figure each, where stage 0b returned one crop per option; 8 of the 11 are right.
 - Tables as text: neither Math table became a figure (stage 0c: 3 tables cropped on three papers). Whether the copied table text is faithful was not checked.
 
-**Found by the real run.** The solving pass stored nothing for 74 of the 99 PHYS parts on the first run: the model answered with labels written "Part 1" and the code expected "1". The unit tests had used matching labels. It was fixed and the pass repeated. The other steps had no such fault that was noticed, but only the figure crops and the question counts were checked against the pages.
+**Found by the real run.** The solving pass stored nothing for 74 of the 99 PHYS parts on the first run: the model answered with labels written "Part 1" and the code expected "1". The unit tests had used matching labels. After that fix 4 parts that were sent still had no stored answer, and nothing in the report said so; the final code review found them in the database. The solving pass now asks once more when a part is missing, the report counts parts left unsolved or unpaired, and labels are matched the same forgiving way when pairing. On the repeat run every part sent was solved (one question needed the second ask). Other steps may hide similar faults: only the figure crops and the question counts were checked against the pages.
 
 **Not measured.** The quality of the topic map, the toolkit lists, the usual mistakes, the figure descriptions, the exam facts (the time limit came back empty for both courses) and the solved answers; the accuracy of the paired answers; the six other Math years; formula sheets; a paper that exists only as a solution copy.
 
