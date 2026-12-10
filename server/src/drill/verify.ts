@@ -66,7 +66,7 @@ function generator(seed: number): () => number {
   };
 }
 
-/** A permutation of 0..n-1 fixed by the seed and the part's position, never the identity. */
+/** A permutation of 0..n-1 fixed by the seed and the part's position, */
 function shuffled(n: number, seed: number, position: number): number[] {
   const next = generator((Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(position + 1, 0x85ebca6b)) >>> 0);
   const order = Array.from({ length: n }, (_, i) => i);
@@ -76,7 +76,7 @@ function shuffled(n: number, seed: number, position: number): number[] {
     order[i] = order[j] as number;
     order[j] = held;
   }
-  return n > 1 && order.every((v, i) => v === i) ? [...order.slice(1), order[0] as number] : order;
+  return order;
 }
 
 const KIND_WORDS: Record<Part["kind"], string> = {
@@ -87,7 +87,7 @@ const KIND_WORDS: Record<Part["kind"], string> = {
 };
 
 function showPart(part: Part, order: number[]): string {
-  const lines = [`Part (${part.label}) [${KIND_WORDS[part.kind]}]: ${part.prompt}`];
+  const lines = [`Part ${part.label} [${KIND_WORDS[part.kind]}]: ${part.prompt}`];
   if (part.kind === "choice") order.forEach((original, i) => lines.push(`${i + 1}. ${part.choices[original]}`));
   if (part.kind === "value" && part.unit.trim() !== "") lines.push(`Unit: ${part.unit}`);
   return lines.join("\n");
@@ -101,7 +101,7 @@ export async function verifyBlock(args: { block: Block; figurePath: string | nul
   const content: Content = [];
   if (figurePath) content.push({ type: "image", path: figurePath });
   content.push({ type: "text", text });
-  const reply = (await ask({ step: "verify", courseId, content, schema: VERIFY_SCHEMA, effort: "medium" })) as {
+  const reply = (await ask({ step: "verify", courseId, content, schema: VERIFY_SCHEMA, })) as {
     parts?: Array<Record<string, unknown>>; figure_conflict?: unknown;
   } | null;
   const parts = Array.isArray(reply?.parts) ? reply.parts : [];
@@ -146,6 +146,18 @@ async function disagreement(part: Part, s: Record<string, unknown>, order: unkno
   }
 }
 
+const unwrapped = (label: string): string => normalLabel(label).replace(/^\((.*)\)$|^\[(.*)\]$/, (_m, a?: string, b?: string) => (a ?? b ?? "").trim());
+
+/** The block part a reply label names: exact, then normalised, then normalised without surrounding brackets. */
+function findPart(block: Block, label: string): number {
+  const tiers: Array<(l: string) => string> = [(l) => l, normalLabel, unwrapped];
+  for (const norm of tiers) {
+    const at = block.parts.findIndex((p) => norm(p.label) === norm(label));
+    if (at >= 0) return at;
+  }
+  return -1;
+}
+
 /** Decides in code whether the verifier's answers agree with the key. Only errors from `ask` propagate. */
 export async function compareBlock(args: { block: Block; verification: Verification; courseId: number; ask: Ask }): Promise<{ agrees: boolean; reasons: string[] }> {
   const { block, verification, courseId, ask } = args;
@@ -153,17 +165,27 @@ export async function compareBlock(args: { block: Block; verification: Verificat
   const v: unknown = verification;
   const solved = isObject(v) && Array.isArray(v.parts) ? v.parts : [];
   const order = isObject(v) && Array.isArray(v.order) ? v.order : [];
-  const byLabel = new Map<string, Record<string, unknown>>();
+  const answers = new Map<number, Record<string, unknown>[]>();
   for (const s of solved) {
-    if (isObject(s) && typeof s.label === "string" && !byLabel.has(normalLabel(s.label))) byLabel.set(normalLabel(s.label), s);
+    const label = isObject(s) && typeof s.label === "string" ? s.label : null;
+    const at = label === null ? -1 : findPart(block, label);
+    if (at < 0) {
+      reasons.push(`verifier answered a part that does not exist: ${label ?? JSON.stringify(s)}`);
+      continue;
+    }
+    answers.set(at, [...(answers.get(at) ?? []), s as Record<string, unknown>]);
   }
   for (const [i, part] of block.parts.entries()) {
-    const s = byLabel.get(normalLabel(part.label));
-    if (!s) {
+    const found = answers.get(i) ?? [];
+    if (found.length === 0) {
       reasons.push(`part ${part.label}: no answer from the verifier`);
       continue;
     }
-    const why = await disagreement(part, s, order[i], courseId, ask);
+    if (found.length > 1) {
+      reasons.push(`part ${part.label}: answered twice by the verifier`);
+      continue;
+    }
+    const why = await disagreement(part, found[0] as Record<string, unknown>, order[i], courseId, ask);
     if (why) reasons.push(`part ${part.label}: ${why}`);
   }
   const conflict = isObject(v) ? v.figureConflict : undefined;

@@ -43,24 +43,28 @@ describe("verifyBlock", () => {
   });
 
   it("shuffles choices by the seed, numbers them from 1, and is deterministic", async () => {
-    const run = async (seed: number) => {
+    const run = async (seed: number, b: Block = block(choice(), value())) => {
       const fake = new FakeAskSeq([{ parts: [], figure_conflict: "" }]);
-      const v = await verifyBlock({ block: block(choice(), value()), figurePath: null, seed, courseId: 1, ask: fake.ask });
+      const v = await verifyBlock({ block: b, figurePath: null, seed, courseId: 1, ask: fake.ask });
       return { v, text: JSON.stringify(fake.requests[0]!.content) };
     };
     const one = await run(42);
-    const again = await run(42);
-    expect(again.v.order).toEqual(one.v.order);
+    expect((await run(42)).v.order).toEqual(one.v.order);
     expect(one.v.order).toHaveLength(2);
     expect([...one.v.order[0]!].sort()).toEqual([0, 1, 2, 3, 4]);
-    expect(one.v.order[0]!).not.toEqual([0, 1, 2, 3, 4]);
-    expect(one.v.order[1]!).toEqual([]);
-    const orders = new Set<string>();
-    for (let s = 0; s < 20; s++) orders.add(JSON.stringify((await run(s)).v.order[0]!));
-    expect(orders.size).toBeGreaterThan(5);
-    // shown text lists the choices in shuffled order, numbered from 1
+    expect(one.v.order[1]).toEqual([]);
     const shown = one.v.order[0]!.map((orig, i) => `${i + 1}. ${["$2$", "$3$", "$4$", "$5$", "$6$"][orig]}`).join("\\n");
     expect(one.text).toContain(shown);
+    expect(one.text).toContain("Part a [");
+    expect(one.text).not.toContain("Part (a)");
+    const two = new Set<string>();
+    const positions = new Set<number>();
+    for (let s = 1; s <= 50; s++) {
+      two.add(JSON.stringify((await run(s, block(choice({ choices: ["$1$", "$2$"], correct: 0, mistakes: [null, "m"] })))).v.order[0]));
+      positions.add((await run(s)).v.order[0]!.indexOf(2));
+    }
+    expect(two).toEqual(new Set(["[0,1]", "[1,0]"]));
+    expect(positions.size).toBe(5);
   });
 
   it("maps the reply to camelCase", async () => {
@@ -151,6 +155,27 @@ describe("compareBlock", () => {
     const missing = await compare(block(choice(), value()), [camel(solved({ choice: 3 }))], [[0, 1, 2, 3, 4], []], never);
     expect(missing.agrees).toBe(false);
     expect(missing.reasons).toEqual(["part b: no answer from the verifier"]);
+  });
+
+  it("matches reply labels '(a)', 'Part (a)' and 'a' to part 'a', and to a part labelled '(a)'", async () => {
+    for (const [partLabel, replyLabel] of [["a", "(a)"], ["a", "Part (a)"], ["a", "a"], ["(a)", "(a)"], ["(a)", "a"], ["(a)", "Part (a)"]] as const) {
+      const r = await compare(block(choice({ label: partLabel })), [camel(solved({ label: replyLabel, choice: 3 }))], [[0, 1, 2, 3, 4]], never);
+      expect(r.reasons, `${partLabel} / ${replyLabel}`).toEqual([]);
+    }
+  });
+
+  it("two replies for one part is a disagreement even when the first is right", async () => {
+    const parts = [camel(solved({ choice: 3 })), camel(solved({ label: "Part a", choice: 1 }))];
+    const r = await compare(block(choice()), parts, [[0, 1, 2, 3, 4]], never);
+    expect(r.agrees).toBe(false);
+    expect(r.reasons).toEqual(["part a: answered twice by the verifier"]);
+  });
+
+  it("a reply for a part that does not exist is a disagreement", async () => {
+    const parts = [camel(solved({ choice: 3 })), camel(solved({ label: "z", choice: 1 }))];
+    const r = await compare(block(choice()), parts, [[0, 1, 2, 3, 4]], never);
+    expect(r.agrees).toBe(false);
+    expect(r.reasons).toEqual(["verifier answered a part that does not exist: z"]);
   });
 
   it("a malformed verification is a disagreement, never a throw", async () => {
