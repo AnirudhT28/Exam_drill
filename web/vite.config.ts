@@ -17,7 +17,8 @@ function apiServer(): Plugin {
     name: "api-server",
     apply: "serve",
     configureServer(server) {
-      child = spawn(process.execPath, ["--import", "tsx", "server/src/http/serve.ts"], { cwd: repo, stdio: "inherit" });
+      // Vite serves the page here, so the API server does not need a built one.
+      child = spawn(process.execPath, ["--import", "tsx", "server/src/http/serve.ts", "--api-only"], { cwd: repo, stdio: "inherit" });
       server.httpServer?.on("close", stop);
       process.once("exit", stop);
     },
