@@ -9,7 +9,7 @@ vi.mock("../src/drill/session.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, createCourse, mapOf, questionById, questionsOf, replaceMap, replaceQuestions, updateFigure,
+  addPaper, addQuestion, createCourse, mapOf, markServed, questionById, questionsOf, replaceMap, replaceQuestions, updateFigure,
 } from "../src/db/records.js";
 import { makeSession } from "../src/drill/session.js";
 import type { Feedback, NextResult } from "../src/drill/session.js";
@@ -184,6 +184,32 @@ describe("http api", () => {
     expect(questionById(w.db, id)!.status).toBe("served");
   });
 
+  it("self-mark re-grades a committed self-marked part once, and is 409 for anything else", async () => {
+    const w = await world();
+    const s = setup(w);
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId, typeId: w.typeId, figureId: null, difficulty: "exam", secondsToProduce: 1, createdAt: new Date(),
+      block: {
+        setup: "Written.",
+        parts: [{ kind: "self_marked", label: "b", prompt: "Explain.", answer: "MODEL-SOLUTION", steps: ["w"], decidingStep: "w" }],
+      },
+    });
+    markServed(w.db, id, new Date());
+    const path = `/courses/${w.courseId}/self-mark`;
+    expect((await s.call("POST", path, { questionId: id, label: "b", right: true })).status).toBe(409);
+
+    const committed = await s.call("POST", `/courses/${w.courseId}/commit`, { questionId: id, answers: [{ label: "b", text: "mine", selfMark: false }] });
+    expect(committed.json).toMatchObject({ evidence: "miss", parts: [{ right: false, correctAnswer: "MODEL-SOLUTION", selfMarked: false }] });
+    const one = await s.call("POST", path, { questionId: id, label: "b", right: true });
+    expect(one.status).toBe(200);
+    expect(one.json).toMatchObject({ questionId: id, evidence: "correct", parts: [{ right: true, selfMarked: true }] });
+    const two = await s.call("POST", path, { questionId: id, label: "b", right: false });
+    expect(two.text).toBe(one.text);
+    const other = await s.call("POST", path, { questionId: id, label: "a", right: true });
+    expect(other.status).toBe(409);
+    expect(other.json).toEqual({ error: "not allowed" });
+  });
+
   it("report marks the block and returns ok", async () => {
     const w = await world();
     const s = setup(w);
@@ -212,7 +238,8 @@ describe("http api", () => {
       r = await s.call("POST", `/courses/${w.courseId}/next`);
     }
     expect(r.json).toEqual({ state: "failed", reason: "The question could not be prepared." });
-    expect(s.logs.join("\n")).toContain("question could not be prepared");
+    const detail = [1, 2, 3].map((i) => `attempt ${i}: the reply was not in the expected form`).join("\n");
+    expect(s.logs).toContain(`question could not be prepared: ${detail}`);
   });
 
   it("over ceiling during preparation is reported as such", async () => {
@@ -244,6 +271,9 @@ describe("http api", () => {
       [`${path}/commit`, { questionId: 1, answers: [{ label: "a", selfMark: "yes" }] }, "answers[0].selfMark"],
       [`${path}/commit`, { questionId: 1, answers: [null] }, "answers[0]"],
       [`${path}/report`, {}, "questionId"],
+      [`${path}/self-mark`, { label: "b", right: true }, "questionId"],
+      [`${path}/self-mark`, { questionId: 1, right: true }, "label"],
+      [`${path}/self-mark`, { questionId: 1, label: "b", right: "yes" }, "right"],
       ["/figures/1/excluded", { excluded: "no" }, "excluded"],
     ];
     for (const [route, body, field] of cases) {
@@ -261,6 +291,7 @@ describe("http api", () => {
     for (const [method, path, body] of [
       ["GET", "/courses/999/map"], ["POST", "/courses/999/next"], ["POST", "/courses/999/skip-topic"],
       ["POST", "/courses/999/commit", { questionId: 1, answers: [] }], ["POST", "/courses/999/report", { questionId: 1 }],
+      ["POST", "/courses/999/self-mark", { questionId: 1, label: "b", right: true }],
       ["GET", "/courses/999/figures"], ["GET", "/courses/abc/map"],
     ] as Array<[string, string, unknown?]>) {
       const r = await s.call(method, path, body);

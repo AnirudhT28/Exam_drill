@@ -14,7 +14,7 @@ import {
   addPaper, addQuestion, commitQuestion, createCourse, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
   readyQuestions, replaceMap, replaceQuestions, reportQuestion, setLevel, updateFigure,
 } from "../src/db/records.js";
-import type { Block } from "../src/drill/block.js";
+import type { Block, Part } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
 import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
@@ -539,6 +539,100 @@ describe("drill session", () => {
     expect(feedback.evidence).toBe("miss");
     expect(questionById(s.db, s.first.questionId)?.status).toBe("committed");
     await s.session.idle();
+  });
+
+  describe("self-marking", () => {
+    const pick: Part = { kind: "choice", label: "a", prompt: "Pick.", choices: ["$1$", "$2$"], correct: 1, mistakes: ["MISTAKE", null], steps: ["s"], decidingStep: "s" };
+    const written: Part = { kind: "self_marked", label: "b", prompt: "Explain.", answer: "MODEL-SOLUTION", steps: ["w"], decidingStep: "w" };
+
+    /** A session with no production, and a way to serve and commit a hand-made block on T1. */
+    function selfMarkWorld() {
+      const w = world([{ name: "T1", types: ["ty1", "ty1b"] }]);
+      const now = clock();
+      const session = makeSession(w.db, new DrillAsk().ask, now);
+      const commitBlock = async (typeName: string, block: Block, answers: Answer[]) => {
+        const id = addQuestion(w.db, {
+          courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId(typeName), figureId: null, difficulty: "exam", block,
+          secondsToProduce: 1, createdAt: now(),
+        });
+        markServed(w.db, id, now());
+        const feedback = feedbackOf(await session.commit(w.courseId, id, answers));
+        await session.idle();
+        return { id, feedback };
+      };
+      return { ...w, session, commitBlock };
+    }
+
+    it("a self-marked part counts as wrong until the student marks it right, which re-grades the block and its level", async () => {
+      const s = selfMarkWorld();
+      await s.commitBlock("ty1", { setup: "one", parts: [pick] }, [{ label: "a", choice: 1 }]);
+      const { id, feedback } = await s.commitBlock("ty1b", { setup: "two", parts: [pick, written] }, [
+        { label: "a", choice: 1 }, { label: "b", text: "my working", selfMark: false },
+      ]);
+      expect(feedback.evidence).toBe("neutral");
+      expect(feedback.parts[1]).toMatchObject({
+        label: "b", right: false, yourAnswer: "my working", correctAnswer: "MODEL-SOLUTION", selfMarked: false,
+      });
+      expect(feedback.parts[0]).not.toHaveProperty("selfMarked");
+      expect(feedback.level).toEqual({ topic: "T1", before: 2, after: 2 });
+
+      const marked = s.session.selfMark(s.courseId, id, "b", true);
+      expect(marked).toEqual({
+        ...feedback, evidence: "correct",
+        parts: [feedback.parts[0], { ...feedback.parts[1], right: true, reason: "marked right by the student", selfMarked: true }],
+        level: { topic: "T1", before: 2, after: 3 },
+      });
+      expect(questionById(s.db, id)?.result).toEqual(marked);
+      // Two correct blocks of two types at exam level: the replay moves the topic up, as a commit would have.
+      expect(levelsOf(s.db, s.courseId)[0]).toMatchObject({ level: 3, streak: [] });
+
+      // Once per part: a second call changes nothing and returns the stored feedback.
+      expect(s.session.selfMark(s.courseId, id, "b", false)).toEqual(marked);
+      expect(levelsOf(s.db, s.courseId)[0]).toMatchObject({ level: 3 });
+    });
+
+    it("marking it wrong keeps the result but uses up the mark", async () => {
+      const s = selfMarkWorld();
+      const { id, feedback } = await s.commitBlock("ty1", { setup: "one", parts: [pick, written] }, [
+        { label: "a", choice: 0 }, { label: "b", text: "x", selfMark: false },
+      ]);
+      const marked = s.session.selfMark(s.courseId, id, "b", false);
+      expect(marked).toEqual({ ...feedback, parts: [feedback.parts[0], { ...feedback.parts[1], selfMarked: true }] });
+      expect(s.session.selfMark(s.courseId, id, "b", true)).toEqual(marked);
+      expect(levelsOf(s.db, s.courseId)[0]).toMatchObject({ level: 2 });
+    });
+
+    it("a judge failure keeps the block neutral after a self-mark", async () => {
+      const s = selfMarkWorld();
+      const formula: Part = { kind: "expression", label: "c", prompt: "Write.", answer: "x", steps: ["e"], decidingStep: "e" };
+      vi.mocked(gradeBlock).mockResolvedValueOnce({
+        parts: [{ label: "c", right: false, reason: "could not be graded" }, { label: "b", right: false, reason: "marked wrong by the student" }],
+        evidence: "neutral",
+      });
+      const { id } = await s.commitBlock("ty1", { setup: "one", parts: [formula, written] }, [{ label: "c", text: "x" }, { label: "b", text: "y", selfMark: false }]);
+      const marked = s.session.selfMark(s.courseId, id, "b", true);
+      expect(marked).toMatchObject({ evidence: "neutral" });
+    });
+
+    it("is not allowed for a block that is not committed, a part that is not self-marked, or another course", async () => {
+      const s = selfMarkWorld();
+      const { id } = await s.commitBlock("ty1", { setup: "one", parts: [pick, written] }, [{ label: "a", choice: 1 }, { label: "b", text: "x" }]);
+      const notAllowed = { error: "not allowed" };
+      expect(s.session.selfMark(s.courseId, id, "a", true)).toEqual(notAllowed);
+      expect(s.session.selfMark(s.courseId, id, "z", true)).toEqual(notAllowed);
+      expect(s.session.selfMark(s.courseId + 1, id, "b", true)).toEqual(notAllowed);
+      expect(s.session.selfMark(s.courseId, 9999, "b", true)).toEqual(notAllowed);
+
+      const served = addQuestion(s.db, {
+        courseId: s.courseId, topicId: s.topicId("T1"), typeId: s.typeId("ty1"), figureId: null, difficulty: "exam",
+        block: { setup: "two", parts: [written] }, secondsToProduce: 1, createdAt: new Date(),
+      });
+      markServed(s.db, served, new Date());
+      expect(s.session.selfMark(s.courseId, served, "b", true)).toEqual(notAllowed);
+      expect(s.session.report(s.courseId, id)).toEqual({ ok: true });
+      expect(s.session.selfMark(s.courseId, id, "b", true)).toEqual(notAllowed);
+      expect(questionById(s.db, served)?.status).toBe("served");
+    });
   });
 
   it("a report that lands while the block is being graded makes that commit not current", async () => {

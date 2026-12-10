@@ -192,6 +192,17 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json(session.report(id, questionId));
   });
 
+  api.post("/courses/:id/self-mark", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    if (typeof body.label !== "string") throw new BadBody("label must be a string");
+    if (typeof body.right !== "boolean") throw new BadBody("right must be a boolean");
+    const result = session.selfMark(id, questionId, body.label, body.right);
+    return "error" in result ? c.json(result, 409) : c.json(result);
+  });
+
   api.get("/courses/:id/figures", (c) => {
     const id = courseOf(c);
     if (id === null) return notFound(c);

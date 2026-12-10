@@ -1,14 +1,14 @@
 import type { Db } from "../db/open.js";
 import {
   addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
-  questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, typeForGeneration,
+  questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, setQuestionResult, typeForGeneration,
 } from "../db/records.js";
 import { OverCeiling, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
 import type { Block, Difficulty, Part } from "./block.js";
 import { summaryOf } from "./generate.js";
-import { gradeBlock, type Answer } from "./grade.js";
-import { applyEvidence } from "./level.js";
+import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
+import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
@@ -21,6 +21,8 @@ export type Feedback = {
   questionId: number; evidence: Evidence;
   parts: Array<{
     label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[]; decidingStep: string;
+    /** On a self-marked part only: whether the student has marked it after seeing the model answer (allowed once). */
+    selfMarked?: boolean;
   }>;
   level: { topic: string; before: number; after: number };
 };
@@ -30,11 +32,17 @@ export type NextResult =
   | { state: "failed"; reason: string }
   | { state: "over ceiling" };
 type NotCurrent = { error: "not current" };
+type NotAllowed = { error: "not allowed" };
 export type Session = {
   /** The block to show now, or why there is none. Never waits on a model request and never throws for a model failure. */
   next(courseId: number): NextResult;
   commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent>;
   report(courseId: number, questionId: number): { ok: boolean };
+  /**
+   * The student's own mark for a self-marked part of a committed block, once per part: re-grades the block's evidence and
+   * replays the topic's level. A repeated call returns the stored feedback unchanged.
+   */
+  selfMark(courseId: number, questionId: number, label: string, right: boolean): Feedback | NotAllowed;
   /** After a failure: the next block is prepared on another topic. */
   skipTopic(courseId: number): void;
   /** Resolves when no production is running; for tests. */
@@ -47,6 +55,7 @@ const START_LEVEL = 2;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
 const NO_TOPIC = "no topic has a question type that a question can be prepared from";
 const NOT_CURRENT: NotCurrent = { error: "not current" };
+const NOT_ALLOWED: NotAllowed = { error: "not allowed" };
 
 /** One production's choices, all made when it starts. */
 type Plan = {
@@ -144,8 +153,9 @@ function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: b
     case "value":
       return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: valueText(part.answer, part.unit), mistake: null };
     case "expression":
-    case "self_marked":
       return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.answer, mistake: null };
+    case "self_marked":
+      return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.answer, mistake: null, selfMarked: false };
   }
 }
 
@@ -371,15 +381,21 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  /** The topic's level and streak replayed from level 2 over its committed blocks, oldest first. */
-  function recomputeLevel(courseId: number, topicId: number): void {
+  /**
+   * The topic's level and streak replayed from level 2 over its committed blocks, oldest first. Returns the level just after
+   * block `after`, or the final level when it is not given or not found.
+   */
+  function recomputeLevel(courseId: number, topicId: number, after?: number): number {
     let state: { level: number; streak: StreakEntry[] } = { level: START_LEVEL, streak: [] };
+    let levelAfter: number | null = null;
     for (const row of committedQuestionsOfTopic(db, courseId, topicId)) {
       const evidence = (row.result as { evidence?: unknown } | null)?.evidence;
       if (!isEvidence(evidence)) continue;
       state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty });
+      if (row.id === after) levelAfter = state.level;
     }
     setLevel(db, courseId, topicId, state.level, state.streak);
+    return levelAfter ?? state.level;
   }
 
   function report(courseId: number, questionId: number): { ok: boolean } {
@@ -399,6 +415,28 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return { ok: false };
   }
 
+  function selfMark(courseId: number, questionId: number, label: string, right: boolean): Feedback | NotAllowed {
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || question.status !== "committed") return NOT_ALLOWED;
+    if (!question.block.parts.some((p) => p.label === label && p.kind === "self_marked")) return NOT_ALLOWED;
+    const stored = question.result as Feedback;
+    const part = stored.parts.find((p) => p.label === label);
+    if (!part) return NOT_ALLOWED;
+    if (part.selfMarked) return stored;
+    return db.transaction((): Feedback => {
+      const parts = stored.parts.map((p) => (p.label === label
+        ? { ...p, right, reason: right ? SELF_MARKED.right : SELF_MARKED.wrong, selfMarked: true }
+        : p));
+      const evidence = parts.some((p) => p.reason === NOT_GRADED) ? "neutral" : evidenceOf(parts.map((p) => p.right));
+      // Stored before the replay, which reads each block's evidence from its stored result.
+      setQuestionResult(db, questionId, { ...stored, evidence, parts });
+      const after = recomputeLevel(courseId, question.topicId, questionId);
+      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, after } };
+      setQuestionResult(db, questionId, feedback);
+      return feedback;
+    })();
+  }
+
   function skipTopic(courseId: number): void {
     const c = stateOf(courseId);
     if (c.running) return;
@@ -415,5 +453,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, skipTopic, idle };
+  return { next, commit, report, selfMark, skipTopic, idle };
 }

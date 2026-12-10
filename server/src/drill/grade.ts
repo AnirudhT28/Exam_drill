@@ -8,6 +8,11 @@ import { withinTolerance } from "./verify.js";
 
 export type Answer = { label: string; choice?: number; text?: string; selfMark?: boolean };
 
+/** The reason given for a part whose judge request failed; such a block is neutral evidence. */
+export const NOT_GRADED = "could not be graded";
+/** The reasons given for a self-marked part. */
+export const SELF_MARKED = { right: "marked right by the student", wrong: "marked wrong by the student" } as const;
+
 const NUMBER = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i;
 
 /** A small recursive-descent parser for the accepted number forms. No eval. */
@@ -150,12 +155,12 @@ async function gradePart(part: Part, answer: Answer | undefined, block: Block, c
         return same ? done(true, "equivalent to the key") : done(false, "not equivalent to the key");
       } catch (e) {
         if (e instanceof OverCeiling) throw e;
-        return { ...done(false, "could not be graded"), failed: true };
+        return { ...done(false, NOT_GRADED), failed: true };
       }
     }
     case "self_marked":
       if (typeof answer.selfMark !== "boolean") return done(false, "no answer");
-      return answer.selfMark ? done(true, "marked right by the student") : done(false, "marked wrong by the student");
+      return answer.selfMark ? done(true, SELF_MARKED.right) : done(false, SELF_MARKED.wrong);
   }
 }
 
