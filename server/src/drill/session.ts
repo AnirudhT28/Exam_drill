@@ -9,7 +9,7 @@ import type { Block, Difficulty, Part } from "./block.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, type Answer } from "./grade.js";
 import { applyEvidence } from "./level.js";
-import { produceBlock, type Attempt } from "./produce.js";
+import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
 /** What the student sees of a block before committing it: nothing from its key. */
@@ -73,10 +73,53 @@ type CourseState = {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.stack ?? error.message : String(error));
 
-/** Each distinct reason the attempts were discarded, in order. */
+const OUTCOME_WORDS: Record<Exclude<Outcome, "disagreed">, string> = {
+  served: "the question was accepted",
+  unparsable: "the reply was not in the expected form",
+  "failed checks": "the question failed a format check",
+  repeat: "the question repeated an earlier one",
+  "stopped early": "the reply was cut off before it finished",
+};
+
+/** "(a)", "(a) and (b)", "(a), (b) and (c)". */
+function partList(labels: string[]): string {
+  const shown = labels.map((l) => `(${l.replace(/^\((.*)\)$/, "$1")})`);
+  return shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
+/**
+ * Why each attempt was discarded, one line per attempt, in category words only: nothing from the discarded block's key or the
+ * verifier's reply, except the labels of the parts the checker disagreed on.
+ */
 function reasonsOf(attempts: Attempt[]): string {
-  const reasons = [...new Set(attempts.flatMap((a) => a.reasons))];
-  return reasons.length > 0 ? reasons.join("; ") : attempts.map((a) => a.outcome).join("; ");
+  return attempts.map((a, i) => {
+    let words: string;
+    if (a.outcome === "disagreed") {
+      const known = new Set(a.block?.parts.map((p) => p.label) ?? []);
+      const labels = [...new Set(a.reasons.flatMap((r) => /^part (.+?): /.exec(r)?.[1] ?? []))].filter((l) => known.has(l));
+      const part = labels.length === 0 ? "" : ` on part${labels.length === 1 ? "" : "s"} ${partList(labels)}`;
+      words = `the checker disagreed with the answer${part}`;
+    } else {
+      words = OUTCOME_WORDS[a.outcome];
+    }
+    return `attempt ${i + 1}: ${words}`;
+  }).join("\n");
+}
+
+const SIGNIFICANT = 6;
+
+/** A value with at most 6 significant digits, as TeX "$a \times 10^{n}$" below 1e-4 or from 1e7 up, else a plain decimal; then the unit. */
+export function valueText(value: number, unit: string): string {
+  const rounded = Number(value.toPrecision(SIGNIFICANT));
+  const size = Math.abs(rounded);
+  let text: string;
+  if (rounded !== 0 && (size < 1e-4 || size >= 1e7)) {
+    const [mantissa, exponent] = rounded.toExponential().split("e") as [string, string];
+    text = `$${mantissa} \\times 10^{${Number(exponent)}}$`;
+  } else {
+    text = String(rounded);
+  }
+  return unit.trim() === "" ? text : `${text} ${unit}`;
 }
 
 function studentPart(part: Part): StudentBlock["parts"][number] {
@@ -99,7 +142,7 @@ function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: b
       };
     }
     case "value":
-      return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.unit.trim() === "" ? `${part.answer}` : `${part.answer} ${part.unit}`, mistake: null };
+      return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: valueText(part.answer, part.unit), mistake: null };
     case "expression":
     case "self_marked":
       return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.answer, mistake: null };
@@ -154,11 +197,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       usableTypes.set(topic.id, sources);
     }
     const levels = levelsOf(db, courseId);
-    const topics = (skip: number | null) => levels.map((l) => ({
-      topicId: l.topicId, share: l.share, level: l.level, usable: (usableTypes.get(l.topicId)?.length ?? 0) > 0 && l.topicId !== skip,
+    const topics = (left: Array<number | null>) => levels.map((l) => ({
+      topicId: l.topicId, share: l.share, level: l.level, usable: (usableTypes.get(l.topicId)?.length ?? 0) > 0 && !left.includes(l.topicId),
     }));
     const last = lastTopics(db, courseId, 1)[0] ?? null;
-    const topicId = chooseTopic(topics(c.skip), last) ?? chooseTopic(topics(null), last);
+    const answering = currentQuestion(db, courseId)?.topicId ?? null;
+    // Neither the newest block's topic nor the one being answered, so no prepared block depends on the answer in progress;
+    // failing that, not the newest block's topic; failing that, any usable topic.
+    const pick = (skip: number | null) => chooseTopic(topics([skip, last, answering]), null) ?? chooseTopic(topics([skip]), last);
+    const topicId = pick(c.skip) ?? pick(null);
     c.skip = null;
     if (topicId === null) return null;
 

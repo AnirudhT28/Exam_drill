@@ -4,6 +4,10 @@ vi.mock("../src/drill/produce.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/drill/produce.js")>();
   return { ...real, produceBlock: vi.fn(real.produceBlock) };
 });
+vi.mock("../src/drill/grade.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/drill/grade.js")>();
+  return { ...real, gradeBlock: vi.fn(real.gradeBlock) };
+});
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
@@ -12,9 +16,9 @@ import {
 } from "../src/db/records.js";
 import type { Block } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
-import type { Answer } from "../src/drill/grade.js";
+import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
-import { makeSession, type Feedback, type NextResult, type StudentBlock } from "../src/drill/session.js";
+import { makeSession, valueText, type Feedback, type NextResult, type StudentBlock } from "../src/drill/session.js";
 import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
 
@@ -66,10 +70,12 @@ class DrillAsk {
   maxInFlight = 0;
   overCeiling = false;
   failTypes = new Set<string>();
+  /** Types whose verifier answers part b with another value. */
+  disagreeTypes = new Set<string>();
   error: Error | null = null;
   private holding = false;
   private gate: Array<() => void> = [];
-  private keys = new Map<string, number>();
+  private keys = new Map<string, { value: number; disagree: boolean }>();
   private made = 0;
 
   get waiting(): number {
@@ -113,7 +119,7 @@ class DrillAsk {
     const n = ++this.made;
     const value = 10 + n;
     const setup = `${topic} block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`;
-    this.keys.set(setup, value);
+    this.keys.set(setup, { value, disagree: this.disagreeTypes.has(type) });
     const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
     return {
       setup,
@@ -131,7 +137,8 @@ class DrillAsk {
   }
 
   private verify(text: string): unknown {
-    const value = this.keys.get(/^Setup: (.*)$/m.exec(text)![1]!)!;
+    const key = this.keys.get(/^Setup: (.*)$/m.exec(text)![1]!)!;
+    const value = key.disagree ? key.value + 4321 : key.value;
     const letter = /^([A-Z])\. \$5\$$/m.exec(text)![1]!;
     const common = { status: "answered", rule: "r", giveaway: false };
     return {
@@ -282,8 +289,8 @@ describe("drill session", () => {
     expect(ready).toHaveLength(2);
     expect(fake.maxInFlight).toBe(1);
     const topics = [questionById(w.db, shown.questionId)!.topicId, ...ready.map((q) => q.topicId)];
-    expect(topics[1]).not.toBe(topics[0]);
-    expect(topics[2]).not.toBe(topics[1]);
+    // The ready blocks are on topics other than the one being answered, and other than each other.
+    expect(new Set(topics).size).toBe(3);
     expect(questionById(w.db, shown.questionId)?.status).toBe("served");
   });
 
@@ -378,7 +385,7 @@ describe("drill session", () => {
       expect(fake.generated).toHaveLength(3);
       const failed = session.next(w.courseId);
       expect(failed.state).toBe("failed");
-      expect((failed as { reason: string }).reason).toContain("the block has no parts");
+      expect((failed as { reason: string }).reason).toBe([1, 2, 3].map((i) => `attempt ${i}: the reply was not in the expected form`).join("\n"));
       return { w, fake, session };
     };
 
@@ -493,5 +500,63 @@ describe("drill session", () => {
     }
     const [f1, f2] = w.figureIds;
     expect(shown).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }, { id: f2 }]);
+  });
+
+  it("failed reasons are category words, with nothing from the discarded block or the verifier's reply", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }]);
+    const fake = new DrillAsk();
+    fake.disagreeTypes.add("ty1");
+    const session = makeSession(w.db, fake.ask, clock());
+    session.next(w.courseId);
+    await session.idle();
+    const failed = session.next(w.courseId);
+    expect(failed).toEqual({
+      state: "failed", reason: [1, 2, 3].map((i) => `attempt ${i}: the checker disagreed with the answer on part (b)`).join("\n"),
+    });
+    const reason = (failed as { reason: string }).reason;
+    expect(reason).not.toContain("$");
+    expect(reason.replace(/^attempt \d+: /gm, "")).not.toMatch(/\d/);
+  });
+
+  it("a value's correct answer is written with at most six significant digits and no e-notation", () => {
+    expect(valueText(0.00000012, "m")).toBe("$1.2 \\times 10^{-7}$ m");
+    expect(valueText(134.0412866, "")).toBe("134.041");
+    expect(valueText(5, "kg")).toBe("5 kg");
+    expect(valueText(12000000, "")).toBe("$1.2 \\times 10^{7}$");
+    expect(valueText(0, " ")).toBe("0");
+  });
+
+  it("a ceiling hit while grading leaves the block served and the level unchanged, and a later commit succeeds", async () => {
+    const s = await started();
+    const levels = levelsOf(s.db, s.courseId);
+    vi.mocked(gradeBlock).mockRejectedValueOnce(new OverCeiling("over the ceiling"));
+    await expect(s.session.commit(s.courseId, s.first.questionId, wrong)).rejects.toBeInstanceOf(OverCeiling);
+    expect(questionById(s.db, s.first.questionId)).toMatchObject({ status: "served", answers: null, result: null });
+    expect(levelsOf(s.db, s.courseId)).toEqual(levels);
+    expect(blockOf(s.session.next(s.courseId)).questionId).toBe(s.first.questionId);
+
+    const feedback = feedbackOf(await s.session.commit(s.courseId, s.first.questionId, wrong));
+    expect(feedback.evidence).toBe("miss");
+    expect(questionById(s.db, s.first.questionId)?.status).toBe("committed");
+    await s.session.idle();
+  });
+
+  it("a report that lands while the block is being graded makes that commit not current", async () => {
+    const s = await started();
+    const levels = levelsOf(s.db, s.courseId);
+    let finish: () => void = () => {};
+    const real = vi.mocked(gradeBlock).getMockImplementation()!;
+    vi.mocked(gradeBlock).mockImplementationOnce(async (args) => {
+      await new Promise<void>((go) => (finish = go));
+      return real(args);
+    });
+    const commit = s.session.commit(s.courseId, s.first.questionId, wrong);
+    await Promise.resolve();
+    expect(s.session.report(s.courseId, s.first.questionId)).toEqual({ ok: true });
+    finish();
+    expect(await commit).toEqual({ error: "not current" });
+    expect(questionById(s.db, s.first.questionId)).toMatchObject({ status: "reported", answers: null, result: null });
+    expect(levelsOf(s.db, s.courseId)).toEqual(levels);
+    await s.session.idle();
   });
 });
