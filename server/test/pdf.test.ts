@@ -60,6 +60,46 @@ test("nearby shapes merge", () => {
   expect(candidateRegions(write(pdf))[0]).toHaveLength(1);
 });
 
+test("a straight line does not widen the box of a rectangle beside it", () => {
+  // a 200 pt horizontal line 10 pt above a 60 x 60 rectangle
+  const pdf = makePdf(["0 0 0 RG 1 w 100 492 m 300 492 l S 100 432 60 60 re S"]);
+  const [box] = candidateRegions(write(pdf))[0]!;
+  expect(candidateRegions(write(pdf))[0]).toHaveLength(1);
+  expect(box![0]).toBeCloseTo(94 / 612, 6);
+  expect(box![2]).toBeCloseTo(166 / 612, 6);
+});
+
+/** One page whose only mark is the letter A in a Type3 font whose glyph is a filled 1000 x 1000 square. */
+function makeType3Pdf(): Uint8Array {
+  const content = "BT /F1 60 Tf 100 600 Td (A) Tj ET";
+  const glyph = "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /sq 6 0 R >> " +
+      "/Encoding << /Type /Encoding /Differences [65 /sq] >> /FirstChar 65 /LastChar 65 /Widths [1000] >>",
+    `<< /Length ${glyph.length} >>\nstream\n${glyph}\nendstream`,
+  ];
+  // The cross-reference table is left for MuPDF to rebuild.
+  const body = objects.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join("");
+  return new Uint8Array(Buffer.from(`%PDF-1.4\n${body}trailer\n<< /Size 7 /Root 1 0 R >>\n%%EOF\n`, "latin1"));
+}
+
+test("a Type3 glyph counts as a drawn shape, as PyMuPDF reports it", () => {
+  const [box] = candidateRegions(write(makeType3Pdf()))[0]!;
+  // the glyph is the square x 100..160, y 132..192 from the top, plus 6 points of padding
+  expect(box![0]).toBeCloseTo(94 / 612, 4);
+  expect(box![1]).toBeCloseTo(126 / 792, 4);
+  expect(box![2]).toBeCloseTo(166 / 612, 4);
+  expect(box![3]).toBeCloseTo(198 / 792, 4);
+});
+
+test("an out-of-range page is a range error", async () => {
+  await expect(renderPage(write(makePdf([STRUCTURED])), 2, join(tmpDir(), "p.png"))).rejects.toThrow(RangeError);
+});
+
 test("a page-sized background does not swallow the figures", () => {
   const pdf = makePdf([`0.95 g 0 0 612 792 re f\n${STRUCTURED}`]);
   const regions = candidateRegions(write(pdf));

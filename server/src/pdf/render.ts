@@ -25,7 +25,7 @@ export function openPdf(pdfPath: string): mupdf.Document {
 
 function loadPage(doc: mupdf.Document, pdfPath: string, page: number): mupdf.Page {
   if (!Number.isInteger(page) || page < 1 || page > doc.countPages()) {
-    throw new UnreadablePdf(pdfPath, `it has no page ${page}`);
+    throw new RangeError(`${basename(pdfPath)} has no page ${page}`);
   }
   return doc.loadPage(page - 1);
 }

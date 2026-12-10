@@ -8,6 +8,9 @@ export const MIN_SIZE = 40;
 export const MAX_PAGE_FRACTION = 0.8;
 export const PAD = 6;
 
+// A straight stroked line has bounds of about GEOMETRY's width on one side; PyMuPDF reports zero, so such lines are dropped.
+const DEGENERATE = 0.001;
+
 type Rect = [number, number, number, number];
 
 const width = (r: Rect) => r[2] - r[0];
@@ -98,6 +101,7 @@ class Type3Glyphs {
   private loadGlyph(font: mupdf.PDFObject, code: number): mupdf.PDFPage | null {
     const encoding = font.get("Encoding");
     const differences = encoding.isDictionary() ? encoding.get("Differences") : null;
+    // Type3 fonts without an Encoding Differences array are skipped.
     if (!differences?.isArray()) return null;
     let at = 0;
     let name: string | null = null;
@@ -145,7 +149,7 @@ function pageRegions(page: mupdf.Page, type3: Type3Glyphs | null): Box[] {
   const pageArea = bw * bh;
   // Drop degenerate boxes and page-sized backgrounds before merging, so they cannot swallow the real figures.
   const rects = drawnRects(page, type3).filter(
-    (r) => width(r) > 0 && height(r) > 0 && width(r) * height(r) <= MAX_PAGE_FRACTION * pageArea,
+    (r) => width(r) > DEGENERATE && height(r) > DEGENERATE && width(r) * height(r) <= MAX_PAGE_FRACTION * pageArea,
   );
   const boxes: Box[] = [];
   for (const r of merge(rects, MERGE_GAP)) {
