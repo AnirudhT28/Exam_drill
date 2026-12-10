@@ -38,7 +38,7 @@ function world(topics: TopicSpec[] = [{ name: "T1", types: ["ty1"] }, { name: "T
       { label: "b", prompt: "Find it.", kind: "value" as const, choices: [], points: 1, figures: [] },
     ],
   })));
-  for (const f of questionsOf(db, paper.id).flatMap((q) => q.figures)) updateFigure(db, f.id, { verdict: "ok", imagePath: `/fig${f.id}.png` });
+  for (const f of questionsOf(db, paper.id).flatMap((q) => q.figures)) updateFigure(db, f.id, { verdict: "ok", imagePath: `/fig${f.id}.png`, description: f.id % 2 ? `Figure ${f.id}.` : null });
   replaceMap(db, courseId, {
     topics: topics.map((t) => ({
       name: t.name, toolkit: [], usualMistakes: [], types: t.types.map((n) => ({ name: n, questionKeys: [`p1:${typeNames.indexOf(n) + 1}`] })),
@@ -317,11 +317,11 @@ describe("drill session", () => {
       parts: [
         {
           label: "a", right: false, reason: "not the correct choice", yourAnswer: "$3$", correctAnswer: "$5$", mistake: `SECRET-MISTAKE-${n}-1`,
-          steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
+          yourChoice: 0, correctChoice: 1, steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
         },
         {
           label: "b", right: false, reason: "outside tolerance", yourAnswer: "0", correctAnswer: `${valueOf(s.db, row.id)} m`, mistake: null,
-          steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
+          yourChoice: null, correctChoice: null, steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
         },
       ],
       level: { topic: "T1", before: 2, after: 2 },
@@ -499,7 +499,10 @@ describe("drill session", () => {
       shown.push(blockOf(s.session.next(s.courseId)).figure);
     }
     const [f1, f2] = w.figureIds;
-    expect(shown).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }, { id: f2 }]);
+    // The figure's description from ingestion is its alt text; a figure without one gets "".
+    const one = { id: f1, description: f1! % 2 ? `Figure ${f1}.` : "" };
+    const two = { id: f2, description: f2! % 2 ? `Figure ${f2}.` : "" };
+    expect(shown).toEqual([one, two, one, two]);
   });
 
   it("failed reasons are category words, with nothing from the discarded block or the verifier's reply", async () => {

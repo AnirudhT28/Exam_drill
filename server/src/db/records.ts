@@ -558,11 +558,11 @@ export function courseSummaries(db: Db): Array<{ id: number; name: string; topic
   ).all() as Array<{ id: number; name: string; topics: number; questions: number }>;
 }
 
-/** A figure's image file and the course it belongs to, or null when no such figure exists. */
-export function figureFile(db: Db, figureId: number): { courseId: number; imagePath: string | null } | null {
+/** A figure's image file, its description and the course it belongs to, or null when no such figure exists. */
+export function figureFile(db: Db, figureId: number): { courseId: number; imagePath: string | null; description: string | null } | null {
   const row = db.prepare(
-    `SELECT p.course_id AS course_id, f.image_path AS image_path
+    `SELECT p.course_id AS course_id, f.image_path AS image_path, f.description AS description
      FROM figure f JOIN source_question q ON q.id = f.question_id JOIN paper p ON p.id = q.paper_id WHERE f.id = ?`,
-  ).get(figureId) as { course_id: number; image_path: string | null } | undefined;
-  return row ? { courseId: row.course_id, imagePath: row.image_path } : null;
+  ).get(figureId) as { course_id: number; image_path: string | null; description: string | null } | undefined;
+  return row ? { courseId: row.course_id, imagePath: row.image_path, description: row.description } : null;
 }

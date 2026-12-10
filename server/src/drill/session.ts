@@ -1,6 +1,6 @@
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
+  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
   questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, setQuestionResult, typeForGeneration,
 } from "../db/records.js";
 import { OverCeiling, type Ask } from "../llm/ask.js";
@@ -12,15 +12,17 @@ import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
-/** What the student sees of a block before committing it: nothing from its key. */
+/** What the student sees of a block before committing it: nothing from its key. The figure's description is its alt text. */
 export type StudentBlock = {
-  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
+  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number; description: string } | null; setup: string;
   parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string }>;
 };
 export type Feedback = {
   questionId: number; evidence: Evidence;
   parts: Array<{
     label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[]; decidingStep: string;
+    /** On a choice part, the 0-based indexes of the correct choice and of the student's (null when none was made); null on other parts. */
+    correctChoice: number | null; yourChoice: number | null;
     /** On a self-marked part only: whether the student has marked it after seeing the model answer (allowed once). */
     selfMarked?: boolean;
   }>;
@@ -140,13 +142,17 @@ function studentPart(part: Part): StudentBlock["parts"][number] {
 }
 
 function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: boolean; reason: string }): Feedback["parts"][number] {
-  const common = { label: part.label, right: graded.right, reason: graded.reason, steps: [...part.steps], decidingStep: part.decidingStep };
+  const common = {
+    label: part.label, right: graded.right, reason: graded.reason, steps: [...part.steps], decidingStep: part.decidingStep,
+    correctChoice: null, yourChoice: null,
+  };
   switch (part.kind) {
     case "choice": {
       const chosen = typeof answer?.choice === "number" ? answer.choice : -1;
       const valid = Number.isInteger(chosen) && chosen >= 0 && chosen < part.choices.length;
       return {
         ...common, yourAnswer: valid ? part.choices[chosen]! : "", correctAnswer: part.choices[part.correct] ?? "",
+        correctChoice: part.correct, yourChoice: valid ? chosen : null,
         mistake: valid && chosen !== part.correct ? part.mistakes[chosen] ?? null : null,
       };
     }
@@ -190,7 +196,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const name = namesOf(row.courseId).get(row.typeId);
     return {
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
-      figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
+      figure: row.figureId === null ? null : { id: row.figureId, description: figureFile(db, row.figureId)?.description ?? "" }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
     };
   }
 

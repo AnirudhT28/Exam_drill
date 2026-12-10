@@ -80,7 +80,7 @@ async function world(imagePath: string | null = "/fig.png") {
     ],
   }]);
   const figureId = questionsOf(db, paper.id).flatMap((q) => q.figures)[0]!.id;
-  updateFigure(db, figureId, { verdict: "ok", imagePath });
+  updateFigure(db, figureId, { verdict: "ok", imagePath, description: "A bowl closed by a flat disc." });
   replaceMap(db, courseId, { topics: [{ name: "T1", toolkit: [], usualMistakes: [], types: [{ name: "ty1", questionKeys: ["p1:1"] }] }] });
   return { db, courseId, figureId, typeId: mapOf(db, courseId).topics[0]!.types[0]!.id, topicId: mapOf(db, courseId).topics[0]!.id };
 }
@@ -136,7 +136,7 @@ describe("http api", () => {
     expect(shown.text).not.toContain("SECRET");
     for (const part of row.block.parts) for (const secret of [...part.steps, part.decidingStep]) expect(shown.text).not.toContain(secret);
     for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(shown.text).not.toContain(`"${name}"`);
-    expect(shown.json.block.figure).toEqual({ id: w.figureId });
+    expect(shown.json.block.figure).toEqual({ id: w.figureId, description: "A bowl closed by a flat disc." });
     const again = await s.call("POST", `/courses/${w.courseId}/next`);
     expect(again.json.block.questionId).toBe(shown.json.block.questionId);
   });
@@ -153,6 +153,7 @@ describe("http api", () => {
     const feedback = one.json as Feedback;
     expect(feedback).toMatchObject({ questionId: id, evidence: "correct", level: { topic: "T1", before: 2 } });
     expect(feedback.parts[0]!.steps[0]).toContain("SECRET-STEP");
+    expect(feedback.parts.map((p) => [p.yourChoice, p.correctChoice])).toEqual([[1, 1], [null, null]]);
     const two = await s.call("POST", `/courses/${w.courseId}/commit`, { ...body, answers: [{ label: "a", choice: 0 }] });
     expect(two.status).toBe(200);
     expect(two.text).toBe(one.text);
