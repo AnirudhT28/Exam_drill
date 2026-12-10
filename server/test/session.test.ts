@@ -1,0 +1,497 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/drill/produce.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/drill/produce.js")>();
+  return { ...real, produceBlock: vi.fn(real.produceBlock) };
+});
+
+import { openDb, type Db } from "../src/db/open.js";
+import {
+  addPaper, addQuestion, commitQuestion, createCourse, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
+  readyQuestions, replaceMap, replaceQuestions, reportQuestion, setLevel, updateFigure,
+} from "../src/db/records.js";
+import type { Block } from "../src/drill/block.js";
+import { summaryOf } from "../src/drill/generate.js";
+import type { Answer } from "../src/drill/grade.js";
+import { produceBlock } from "../src/drill/produce.js";
+import { makeSession, type Feedback, type NextResult, type StudentBlock } from "../src/drill/session.js";
+import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
+import type { ExtractedFigure } from "../src/types.js";
+
+type TopicSpec = { name: string; types: string[] };
+
+/** A course whose topics each have question types with one reference question (a choice part and a value part). */
+function world(topics: TopicSpec[] = [{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }], figures = 0) {
+  const db = openDb(":memory:");
+  const courseId = createCourse(db, "c").id;
+  const paper = addPaper(db, { courseId, stem: "p1", kind: "blank", blankId: null, sha256: "aa", pdfPath: "p1.pdf" });
+  const typeNames = topics.flatMap((t) => t.types);
+  const figure: ExtractedFigure = { page: 1, box: [0, 0, 1, 1], source: "region", slots: [] };
+  replaceQuestions(db, paper.id, typeNames.map((name, i) => ({
+    ref: String(i + 1), firstNumber: i + 1, setup: `Reference for ${name}.`, figures: Array.from({ length: figures }, () => figure),
+    parts: [
+      { label: "a", prompt: "Pick one.", kind: "choice" as const, choices: ["x", "y", "z"], points: 1, figures: [] },
+      { label: "b", prompt: "Find it.", kind: "value" as const, choices: [], points: 1, figures: [] },
+    ],
+  })));
+  for (const f of questionsOf(db, paper.id).flatMap((q) => q.figures)) updateFigure(db, f.id, { verdict: "ok", imagePath: `/fig${f.id}.png` });
+  replaceMap(db, courseId, {
+    topics: topics.map((t) => ({
+      name: t.name, toolkit: [], usualMistakes: [], types: t.types.map((n) => ({ name: n, questionKeys: [`p1:${typeNames.indexOf(n) + 1}`] })),
+    })),
+  });
+  const map = mapOf(db, courseId);
+  const topicId = (name: string) => map.topics.find((t) => t.name === name)!.id;
+  const typeId = (name: string) => map.topics.flatMap((t) => t.types).find((t) => t.name === name)!.id;
+  const figureIds = questionsOf(db, paper.id).flatMap((q) => q.figures.map((f) => f.id));
+  return { db, courseId, topicId, typeId, figureIds };
+}
+
+/** A clock that moves on one second each time it is read. */
+function clock(): () => Date {
+  let t = Date.UTC(2026, 11, 10, 9, 0, 0);
+  return () => new Date((t += 1000));
+}
+
+const textOf = (request: AskRequest) => request.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+
+/**
+ * Answers generate and verify requests by step. Each generated block is new and verifies. Replies can be held back
+ * until `release`. `overCeiling` refuses every request as the spend ceiling would, before anything is sent.
+ */
+class DrillAsk {
+  sent: AskRequest[] = [];
+  refused = 0;
+  inFlight = 0;
+  maxInFlight = 0;
+  overCeiling = false;
+  failTypes = new Set<string>();
+  error: Error | null = null;
+  private holding = false;
+  private gate: Array<() => void> = [];
+  private keys = new Map<string, number>();
+  private made = 0;
+
+  get waiting(): number {
+    return this.gate.length;
+  }
+  get generated(): AskRequest[] {
+    return this.sent.filter((r) => r.step === "generate");
+  }
+  hold(): void {
+    this.holding = true;
+  }
+  release(): void {
+    this.holding = false;
+    for (const go of this.gate.splice(0)) go();
+  }
+
+  ask: Ask = async (request) => {
+    if (this.overCeiling) {
+      this.refused++;
+      throw new OverCeiling("over the ceiling");
+    }
+    this.sent.push(request);
+    this.inFlight++;
+    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+    try {
+      if (this.holding) await new Promise<void>((go) => this.gate.push(go));
+      if (this.error) throw this.error;
+      const text = textOf(request);
+      if (request.step === "generate") return this.generate(text);
+      if (request.step === "verify") return this.verify(text);
+      throw new Error(`unexpected ${request.step} request`);
+    } finally {
+      this.inFlight--;
+    }
+  };
+
+  private generate(text: string): unknown {
+    const topic = /^Topic: (.*)$/m.exec(text)![1]!;
+    const type = /^Question type: (.*)$/m.exec(text)![1]!;
+    if (this.failTypes.has(type)) return { setup: "s", parts: [] };
+    const n = ++this.made;
+    const value = 10 + n;
+    const setup = `${topic} block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`;
+    this.keys.set(setup, value);
+    const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
+    return {
+      setup,
+      parts: [
+        {
+          ...base, label: "a", prompt: "Which is right?", kind: "choice", choices: ["$3$", "$5$", "$7$"], correct_choice: 2,
+          mistakes: [`SECRET-MISTAKE-${n}-1`, "", `SECRET-MISTAKE-${n}-3`], value: null, unit: "", tolerance: null, answer_text: "",
+        },
+        {
+          ...base, label: "b", prompt: "Find the length.", kind: "value", choices: [], correct_choice: null, mistakes: [], value, unit: "m",
+          tolerance: 0.02, answer_text: "",
+        },
+      ],
+    };
+  }
+
+  private verify(text: string): unknown {
+    const value = this.keys.get(/^Setup: (.*)$/m.exec(text)![1]!)!;
+    const letter = /^([A-Z])\. \$5\$$/m.exec(text)![1]!;
+    const common = { status: "answered", rule: "r", giveaway: false };
+    return {
+      parts: [
+        { ...common, label: "a", own_answer: "5", choice: letter, choice_text: "$5$", value: null, answer_text: "" },
+        { ...common, label: "b", own_answer: String(value), choice: null, choice_text: "", value, answer_text: "" },
+      ],
+      figure_conflict: "",
+    };
+  }
+}
+
+function blockOf(result: NextResult): StudentBlock {
+  if (result.state !== "block") throw new Error(`expected a block, got ${JSON.stringify(result)}`);
+  return result.block;
+}
+
+function feedbackOf(result: Feedback | { error: "not current" }): Feedback {
+  if ("error" in result) throw new Error("expected feedback, got not current");
+  return result;
+}
+
+const valueOf = (db: Db, questionId: number): number => {
+  const part = questionById(db, questionId)!.block.parts[1]!;
+  if (part.kind !== "value") throw new Error("part b is not a value part");
+  return part.answer;
+};
+const right = (db: Db, questionId: number): Answer[] => [{ label: "a", choice: 1 }, { label: "b", text: String(valueOf(db, questionId)) }];
+const wrong: Answer[] = [{ label: "a", choice: 0 }, { label: "b", text: "0" }];
+
+/** A session already showing its first block, with the buffer filled. */
+async function started(w = world(), fake = new DrillAsk()) {
+  const now = clock();
+  const session = makeSession(w.db, fake.ask, now);
+  session.next(w.courseId);
+  await session.idle();
+  return { ...w, fake, session, now, first: blockOf(session.next(w.courseId)) };
+}
+
+/** Shows the current block, commits it with `answers`, and waits for the buffer. */
+async function answer(s: Awaited<ReturnType<typeof started>>, answers: (id: number) => Answer[]) {
+  const block = blockOf(s.session.next(s.courseId));
+  const feedback = feedbackOf(await s.session.commit(s.courseId, block.questionId, answers(block.questionId)));
+  await s.session.idle();
+  return { block, feedback };
+}
+
+describe("drill session", () => {
+  it("the first call says preparing, and the block appears once production finishes", async () => {
+    const w = world();
+    const fake = new DrillAsk();
+    fake.hold();
+    const session = makeSession(w.db, fake.ask, clock());
+    const first = session.next(w.courseId);
+    expect(first).toMatchObject({ state: "preparing", topic: "T1" });
+    const second = session.next(w.courseId);
+    expect(second).toMatchObject({ state: "preparing", topic: "T1" });
+    expect((second as { sinceSeconds: number }).sinceSeconds).toBeGreaterThan((first as { sinceSeconds: number }).sinceSeconds);
+    expect(fake.generated).toHaveLength(1);
+    expect(questionCount(w.db, w.courseId)).toBe(0);
+    fake.release();
+    await session.idle();
+    const block = blockOf(session.next(w.courseId));
+    expect(block).toMatchObject({ topic: "T1", type: "ty1", difficulty: "exam" });
+    expect(questionById(w.db, block.questionId)?.status).toBe("served");
+  });
+
+  it("a served block is returned again by next until it is committed, with no new generate request", async () => {
+    const s = await started();
+    await s.session.idle();
+    const requests = s.fake.generated.length;
+    for (let i = 0; i < 3; i++) expect(blockOf(s.session.next(s.courseId)).questionId).toBe(s.first.questionId);
+    await s.session.idle();
+    expect(s.fake.generated).toHaveLength(requests);
+    await s.session.commit(s.courseId, s.first.questionId, wrong);
+    expect(blockOf(s.session.next(s.courseId)).questionId).not.toBe(s.first.questionId);
+  });
+
+  it("a new session on the same database returns the same served block and keeps ready blocks", async () => {
+    const s = await started();
+    await s.session.idle();
+    const ready = readyQuestions(s.db, s.courseId).map((q) => q.id);
+    expect(ready).toHaveLength(2);
+
+    const fresh = new DrillAsk();
+    const again = makeSession(s.db, fresh.ask, clock());
+    expect(blockOf(again.next(s.courseId)).questionId).toBe(s.first.questionId);
+    expect(readyQuestions(s.db, s.courseId).map((q) => q.id)).toEqual(ready);
+    await again.idle();
+    expect(fresh.sent).toEqual([]);
+
+    // A production cut off by a restart leaves no row behind; the next session serves the ready blocks in order.
+    s.fake.hold();
+    await again.commit(s.courseId, s.first.questionId, wrong);
+    const shown = blockOf(s.session.next(s.courseId));
+    expect(shown.questionId).toBe(ready[0]);
+    expect(s.fake.waiting).toBe(1);
+    const count = questionCount(s.db, s.courseId);
+    const third = makeSession(s.db, new DrillAsk().ask, clock());
+    expect(blockOf(third.next(s.courseId)).questionId).toBe(ready[0]);
+    expect(questionCount(s.db, s.courseId)).toBe(count);
+    expect(readyQuestions(s.db, s.courseId).map((q) => q.id)).toEqual([ready[1]]);
+    await again.idle();
+    await third.idle();
+    s.fake.release();
+    await s.session.idle();
+  });
+
+  it("the student block has no key, steps, deciding step, mistakes or correct index", async () => {
+    const s = await started();
+    const row = questionById(s.db, s.first.questionId)!;
+    const json = JSON.stringify(s.first);
+    for (const part of row.block.parts) {
+      for (const secret of [...part.steps, part.decidingStep]) expect(json).not.toContain(secret);
+      if (part.kind === "choice") for (const m of part.mistakes) if (m !== null) expect(json).not.toContain(m);
+    }
+    expect(json).not.toContain("SECRET");
+    for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(json).not.toContain(`"${name}"`);
+    expect(s.first).toEqual({
+      questionId: row.id, topic: "T1", type: "ty1", difficulty: "exam", figure: null, setup: row.block.setup,
+      parts: [
+        { label: "a", kind: "choice", prompt: "Which is right?", choices: ["$3$", "$5$", "$7$"], unit: "" },
+        { label: "b", kind: "value", prompt: "Find the length.", choices: [], unit: "m" },
+      ],
+    });
+  });
+
+  it("while a block is being answered the buffer fills to two ready blocks on other topics, one production at a time", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }]);
+    const fake = new DrillAsk();
+    const session = makeSession(w.db, fake.ask, clock());
+    session.next(w.courseId);
+    await session.idle();
+    expect(readyQuestions(w.db, w.courseId)).toHaveLength(2);
+
+    fake.hold();
+    const shown = blockOf(session.next(w.courseId));
+    // One block now being answered and one ready: a single production for the second ready block is waiting.
+    expect(readyQuestions(w.db, w.courseId)).toHaveLength(1);
+    expect(fake.waiting).toBe(1);
+    expect(fake.inFlight).toBe(1);
+    expect(blockOf(session.next(w.courseId)).questionId).toBe(shown.questionId);
+    expect(fake.waiting).toBe(1);
+    fake.release();
+    await session.idle();
+
+    const ready = readyQuestions(w.db, w.courseId);
+    expect(ready).toHaveLength(2);
+    expect(fake.maxInFlight).toBe(1);
+    const topics = [questionById(w.db, shown.questionId)!.topicId, ...ready.map((q) => q.topicId)];
+    expect(topics[1]).not.toBe(topics[0]);
+    expect(topics[2]).not.toBe(topics[1]);
+    expect(questionById(w.db, shown.questionId)?.status).toBe("served");
+  });
+
+  it("the same topic is never served twice in a row when another is usable", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }]);
+    // T1 has the most share; T3's only type is excluded, so it is never usable.
+    w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.typeId("ty3"));
+    const s = await started(w);
+    const topics: string[] = [];
+    for (let i = 0; i < 6; i++) topics.push((await answer(s, (id) => right(s.db, id))).block.topic);
+    expect(topics).not.toContain("T3");
+    topics.forEach((t, i) => {
+      if (i > 0) expect(t).not.toBe(topics[i - 1]);
+    });
+  });
+
+  it("commit grades, stores, moves the level and returns the key and steps", async () => {
+    const s = await started();
+    const a = await answer(s, () => wrong);
+    const row = questionById(s.db, a.block.questionId)!;
+    const n = /block (\d+)/.exec(row.block.setup)![1];
+    expect(a.feedback).toEqual({
+      questionId: row.id, evidence: "miss",
+      parts: [
+        {
+          label: "a", right: false, reason: "not the correct choice", yourAnswer: "$3$", correctAnswer: "$5$", mistake: `SECRET-MISTAKE-${n}-1`,
+          steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
+        },
+        {
+          label: "b", right: false, reason: "outside tolerance", yourAnswer: "0", correctAnswer: `${valueOf(s.db, row.id)} m`, mistake: null,
+          steps: [`SECRET-STEP-${n}`], decidingStep: `SECRET-DECIDING-${n}`,
+        },
+      ],
+      level: { topic: "T1", before: 2, after: 2 },
+    });
+    expect(row).toMatchObject({ status: "committed", answers: wrong, result: a.feedback });
+    expect(row.committedAt).not.toBeNull();
+
+    const b = await answer(s, (id) => right(s.db, id));
+    expect(b.block.topic).toBe("T2");
+    expect(b.feedback.evidence).toBe("correct");
+    expect(b.feedback.parts.map((p) => [p.right, p.mistake])).toEqual([[true, null], [true, null]]);
+    expect(b.feedback.level).toEqual({ topic: "T2", before: 2, after: 2 });
+
+    const c = await answer(s, () => wrong);
+    expect(c.block.topic).toBe("T1");
+    expect(c.feedback.level).toEqual({ topic: "T1", before: 2, after: 1 });
+    expect(levelsOf(s.db, s.courseId).find((l) => l.name === "T1")).toMatchObject({ level: 1, streak: [] });
+  });
+
+  it("a second commit of the same block returns the first feedback and does not move the level again", async () => {
+    const s = await started();
+    const a = await answer(s, () => wrong);
+    await answer(s, (id) => right(s.db, id));
+    const c = blockOf(s.session.next(s.courseId));
+    const [one, two] = await Promise.all([
+      s.session.commit(s.courseId, c.questionId, wrong),
+      s.session.commit(s.courseId, c.questionId, right(s.db, c.questionId)),
+    ]);
+    expect(feedbackOf(one).level).toEqual({ topic: "T1", before: 2, after: 1 });
+    expect(two).toEqual(one);
+    const levels = levelsOf(s.db, s.courseId);
+    expect(await s.session.commit(s.courseId, c.questionId, right(s.db, c.questionId))).toEqual(one);
+    expect(await s.session.commit(s.courseId, a.block.questionId, wrong)).toEqual(a.feedback);
+    expect(levelsOf(s.db, s.courseId)).toEqual(levels);
+    expect(questionById(s.db, c.questionId)?.answers).toEqual(wrong);
+    await s.session.idle();
+  });
+
+  it("commit for a block that is not current returns not current", async () => {
+    const s = await started();
+    const ready = readyQuestions(s.db, s.courseId)[0]!;
+    expect(await s.session.commit(s.courseId, ready.id, wrong)).toEqual({ error: "not current" });
+    expect(await s.session.commit(s.courseId, 9999, wrong)).toEqual({ error: "not current" });
+    expect(await s.session.commit(s.courseId + 1, s.first.questionId, wrong)).toEqual({ error: "not current" });
+    expect(s.session.report(s.courseId, s.first.questionId)).toEqual({ ok: true });
+    expect(await s.session.commit(s.courseId, s.first.questionId, wrong)).toEqual({ error: "not current" });
+    expect(questionById(s.db, ready.id)?.status).toBe("ready");
+    expect(levelsOf(s.db, s.courseId).every((l) => l.level === 2 && l.streak.length === 0)).toBe(true);
+  });
+
+  it("a production with no block gives failed with reasons, and skipTopic prepares another topic", async () => {
+    const topics = [{ name: "T1", types: ["ty1a", "ty1b"] }, { name: "T2", types: ["ty2"] }];
+    const failing = async () => {
+      const w = world(topics);
+      const fake = new DrillAsk();
+      fake.failTypes.add("ty1a");
+      const session = makeSession(w.db, fake.ask, clock());
+      expect(session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+      await session.idle();
+      // No block, so production stops rather than trying again on its own.
+      expect(fake.generated).toHaveLength(3);
+      const failed = session.next(w.courseId);
+      expect(failed.state).toBe("failed");
+      expect((failed as { reason: string }).reason).toContain("the block has no parts");
+      return { w, fake, session };
+    };
+
+    const skipped = await failing();
+    skipped.session.skipTopic(skipped.w.courseId);
+    expect(skipped.session.next(skipped.w.courseId)).toMatchObject({ state: "preparing", topic: "T2" });
+    await skipped.session.idle();
+    expect(blockOf(skipped.session.next(skipped.w.courseId))).toMatchObject({ topic: "T2", type: "ty2" });
+
+    // Without skipTopic, the next call starts again on the topic with the type that has not failed.
+    const retried = await failing();
+    expect(retried.session.next(retried.w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+    await retried.session.idle();
+    expect(blockOf(retried.session.next(retried.w.courseId))).toMatchObject({ topic: "T1", type: "ty1b" });
+  });
+
+  it("an unexpected error while preparing gives failed and is logged, never thrown", async () => {
+    const w = world();
+    const fake = new DrillAsk();
+    fake.error = new Error("disk on fire");
+    const lines: string[] = [];
+    const session = makeSession(w.db, fake.ask, clock(), (line) => lines.push(line));
+    expect(session.next(w.courseId).state).toBe("preparing");
+    await session.idle();
+    expect(session.next(w.courseId)).toEqual({ state: "failed", reason: "something went wrong while preparing a question" });
+    expect(lines.join("\n")).toContain("disk on fire");
+    expect(questionCount(w.db, w.courseId)).toBe(0);
+  });
+
+  it("over the ceiling, next says so and makes no request", async () => {
+    const w = world();
+    const fake = new DrillAsk();
+    fake.overCeiling = true;
+    const session = makeSession(w.db, fake.ask, clock());
+    session.next(w.courseId);
+    await session.idle();
+    expect(session.next(w.courseId)).toEqual({ state: "over ceiling" });
+    await session.idle();
+    expect(session.next(w.courseId)).toEqual({ state: "over ceiling" });
+    await session.idle();
+    expect(fake.sent).toEqual([]);
+    expect(questionCount(w.db, w.courseId)).toBe(0);
+
+    // Once the month's spend allows a request again, the next call prepares a block.
+    fake.overCeiling = false;
+    session.next(w.courseId);
+    await session.idle();
+    expect(blockOf(session.next(w.courseId)).topic).toBe("T1");
+  });
+
+  it("reporting a committed block undoes its effect on the level", async () => {
+    const s = await started();
+    const a = await answer(s, () => wrong);
+    await answer(s, (id) => right(s.db, id));
+    const c = await answer(s, () => wrong);
+    expect(c.feedback.level.after).toBe(1);
+
+    expect(s.session.report(s.courseId, c.block.questionId)).toEqual({ ok: true });
+    expect(questionById(s.db, c.block.questionId)?.status).toBe("reported");
+    expect(levelsOf(s.db, s.courseId).find((l) => l.name === "T1")).toMatchObject({
+      level: 2, streak: [{ evidence: "miss", typeId: s.typeId("ty1"), difficulty: "exam" }],
+    });
+    expect(s.session.report(s.courseId, c.block.questionId)).toEqual({ ok: false });
+    expect(s.session.report(s.courseId, readyQuestions(s.db, s.courseId)[0]!.id)).toEqual({ ok: false });
+    expect(s.session.report(s.courseId + 1, a.block.questionId)).toEqual({ ok: false });
+
+    // Reporting the block being answered moves the session on to another block.
+    const d = blockOf(s.session.next(s.courseId));
+    expect(s.session.report(s.courseId, d.questionId)).toEqual({ ok: true });
+    expect(blockOf(s.session.next(s.courseId)).questionId).not.toBe(d.questionId);
+    await s.session.idle();
+  });
+
+  it("the earlier blocks of the type are passed to production, newest first", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }]);
+    const block = (setup: string): Block => ({
+      setup, parts: [{ kind: "value", label: "a", prompt: `Find $x$ for ${setup}.`, steps: ["s"], decidingStep: "s", answer: 1, unit: "", tolerance: 0.02 }],
+    });
+    const add = (setup: string, n: number) => addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("ty1"), figureId: null, difficulty: "exam", block: block(setup),
+      secondsToProduce: 1, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)),
+    });
+    const older = add("older", 1);
+    const newer = add("newer", 2);
+    markServed(w.db, older, new Date(Date.UTC(2026, 0, 1, 0, 1, 0)));
+    commitQuestion(w.db, older, [], { evidence: "neutral" }, new Date(Date.UTC(2026, 0, 1, 0, 2, 0)));
+    markServed(w.db, newer, new Date(Date.UTC(2026, 0, 1, 0, 3, 0)));
+    reportQuestion(w.db, newer);
+    setLevel(w.db, w.courseId, w.topicId("T1"), 1, []);
+
+    vi.mocked(produceBlock).mockClear();
+    const session = makeSession(w.db, new DrillAsk().ask, clock());
+    session.next(w.courseId);
+    await session.idle();
+    const args = vi.mocked(produceBlock).mock.calls[0]![0];
+    expect(args.earlier.map((b) => b.setup)).toEqual(["newer", "older"]);
+    expect(args.avoid).toEqual([summaryOf(block("older")), summaryOf(block("newer"))]);
+    expect(args.difficulty).toBe("easy");
+    expect(args.seed).toBe(2 + w.typeId("ty1"));
+    expect(args.figure).toBeNull();
+    expect(args.courseId).toBe(w.courseId);
+  });
+
+  it("figures of the type are used in rotation", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }], 2);
+    const s = await started(w);
+    const shown = [s.first.figure];
+    for (let i = 0; i < 3; i++) {
+      await s.session.commit(s.courseId, blockOf(s.session.next(s.courseId)).questionId, wrong);
+      await s.session.idle();
+      shown.push(blockOf(s.session.next(s.courseId)).figure);
+    }
+    const [f1, f2] = w.figureIds;
+    expect(shown).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }, { id: f2 }]);
+  });
+});

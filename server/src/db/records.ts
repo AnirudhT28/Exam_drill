@@ -486,6 +486,20 @@ export function lastTopics(db: Db, courseId: number, n: number): number[] {
   ).all(courseId, n) as Row[]).map((r) => r.topic_id);
 }
 
+/** How many generated questions the course has, of any status. */
+export function questionCount(db: Db, courseId: number): number {
+  return (db.prepare("SELECT count(*) AS n FROM question WHERE course_id = ?").get(courseId) as { n: number }).n;
+}
+
+/** The figure of the type's most recently produced question that had one, of any status, or null. */
+export function lastFigureOfType(db: Db, courseId: number, typeId: number): number | null {
+  const row = db.prepare(
+    `SELECT figure_id FROM question WHERE course_id = ? AND type_id = ? AND figure_id IS NOT NULL
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+  ).get(courseId, typeId) as { figure_id: number } | undefined;
+  return row?.figure_id ?? null;
+}
+
 const DEFAULT_LEVEL = 2;
 
 /** Every topic of the course with its exam share, level (2 when never set) and recent evidence. */

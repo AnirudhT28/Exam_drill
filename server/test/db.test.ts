@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
   addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
-  levelsOf, markServed, questionById, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
+  lastFigureOfType, levelsOf, markServed, questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
   setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
@@ -536,6 +536,25 @@ describe("figure exclusion", () => {
     expect(dropped.figures.map((f) => f.excluded)).toEqual([false, true]);
     expect(dropped.parts.map((p) => p.figures[0]!.excluded)).toEqual([false]);
     expect(db.prepare("SELECT count(*) AS n FROM figure WHERE excluded = 1").get()).toEqual({ n: 1 });
+  });
+
+  it("questionCount counts every status, and lastFigureOfType gives the newest question's figure of the type", () => {
+    const { db, course, ids, typeId } = figureSeed();
+    const topicId = mapOf(db, course.id).topics[0]!.id;
+    const q = (figureId: number | null, n: number) => addQuestion(db, {
+      courseId: course.id, topicId, typeId, figureId, difficulty: "exam", block: block(`b${n}`), secondsToProduce: 1, createdAt: at(n),
+    });
+    expect(questionCount(db, course.id)).toBe(0);
+    expect(lastFigureOfType(db, course.id, typeId)).toBeNull();
+    const first = q(ids[1], 1);
+    q(ids[0], 2);
+    q(null, 3);
+    markServed(db, first, at(4));
+    reportQuestion(db, first);
+    expect(questionCount(db, course.id)).toBe(3);
+    expect(questionCount(db, 999)).toBe(0);
+    expect(lastFigureOfType(db, course.id, typeId)).toBe(ids[0]);
+    expect(lastFigureOfType(db, course.id, typeId + 1)).toBeNull();
   });
 
   it("figuresForReview lists flagged verdicts first, then by id, with paper, question and exclusion", () => {

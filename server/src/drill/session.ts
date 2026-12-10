@@ -1,0 +1,372 @@
+import type { Db } from "../db/open.js";
+import {
+  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
+  questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, typeForGeneration,
+} from "../db/records.js";
+import { OverCeiling, type Ask } from "../llm/ask.js";
+import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
+import type { Block, Difficulty, Part } from "./block.js";
+import { summaryOf } from "./generate.js";
+import { gradeBlock, type Answer } from "./grade.js";
+import { applyEvidence } from "./level.js";
+import { produceBlock, type Attempt } from "./produce.js";
+import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
+
+/** What the student sees of a block before committing it: nothing from its key. */
+export type StudentBlock = {
+  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
+  parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string }>;
+};
+export type Feedback = {
+  questionId: number; evidence: Evidence;
+  parts: Array<{
+    label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[]; decidingStep: string;
+  }>;
+  level: { topic: string; before: number; after: number };
+};
+export type NextResult =
+  | { state: "block"; block: StudentBlock }
+  | { state: "preparing"; topic: string; sinceSeconds: number }
+  | { state: "failed"; reason: string }
+  | { state: "over ceiling" };
+type NotCurrent = { error: "not current" };
+export type Session = {
+  /** The block to show now, or why there is none. Never waits on a model request and never throws for a model failure. */
+  next(courseId: number): NextResult;
+  commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent>;
+  report(courseId: number, questionId: number): { ok: boolean };
+  /** After a failure: the next block is prepared on another topic. */
+  skipTopic(courseId: number): void;
+  /** Resolves when no production is running; for tests. */
+  idle(): Promise<void>;
+};
+
+/** How many produced, unshown blocks the session keeps ready. */
+export const BUFFER = 2;
+const START_LEVEL = 2;
+const SOMETHING_WRONG = "something went wrong while preparing a question";
+const NO_TOPIC = "no topic has a question type that a question can be prepared from";
+const NOT_CURRENT: NotCurrent = { error: "not current" };
+
+/** One production's choices, all made when it starts. */
+type Plan = {
+  topicId: number; topicName: string; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; earlier: Block[];
+  seed: number;
+};
+
+/** What the session remembers of one course for this server run; everything else is in the database. */
+type CourseState = {
+  running: Promise<void> | null;
+  preparing: { topic: string; since: Date } | null;
+  /** The reasons the last production ended with no block, until `next` reports them. */
+  failure: string | null;
+  /** The topic of the last production that ended with no block, for `skipTopic`. */
+  failedTopicId: number | null;
+  overCeiling: boolean;
+  /** Types whose production ended with no block this run; they are not chosen again. */
+  failedTypes: Set<number>;
+  /** A topic left out of the next choice only. */
+  skip: number | null;
+  /** Commits being graded, by question id, so a repeated commit waits for the first. */
+  commits: Map<number, Promise<Feedback | NotCurrent>>;
+};
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.stack ?? error.message : String(error));
+
+/** Each distinct reason the attempts were discarded, in order. */
+function reasonsOf(attempts: Attempt[]): string {
+  const reasons = [...new Set(attempts.flatMap((a) => a.reasons))];
+  return reasons.length > 0 ? reasons.join("; ") : attempts.map((a) => a.outcome).join("; ");
+}
+
+function studentPart(part: Part): StudentBlock["parts"][number] {
+  return {
+    label: part.label, kind: part.kind, prompt: part.prompt,
+    choices: part.kind === "choice" ? [...part.choices] : [],
+    unit: part.kind === "value" ? part.unit : "",
+  };
+}
+
+function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: boolean; reason: string }): Feedback["parts"][number] {
+  const common = { label: part.label, right: graded.right, reason: graded.reason, steps: [...part.steps], decidingStep: part.decidingStep };
+  switch (part.kind) {
+    case "choice": {
+      const chosen = typeof answer?.choice === "number" ? answer.choice : -1;
+      const valid = Number.isInteger(chosen) && chosen >= 0 && chosen < part.choices.length;
+      return {
+        ...common, yourAnswer: valid ? part.choices[chosen]! : "", correctAnswer: part.choices[part.correct] ?? "",
+        mistake: valid && chosen !== part.correct ? part.mistakes[chosen] ?? null : null,
+      };
+    }
+    case "value":
+      return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.unit.trim() === "" ? `${part.answer}` : `${part.answer} ${part.unit}`, mistake: null };
+    case "expression":
+    case "self_marked":
+      return { ...common, yourAnswer: answer?.text ?? "", correctAnswer: part.answer, mistake: null };
+  }
+}
+
+const isEvidence = (v: unknown): v is Evidence => v === "correct" || v === "miss" || v === "neutral";
+
+/** Whether a question can be generated for the type: it has references, and a usable figure when its references have figures. */
+const canGenerate = (source: GenerationSource | null): source is GenerationSource =>
+  source !== null && source.references.length > 0 && (!source.needsFigure || source.figures.length > 0);
+
+export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date(), log: (line: string) => void = () => {}): Session {
+  const courses = new Map<number, CourseState>();
+
+  const stateOf = (courseId: number): CourseState => {
+    let c = courses.get(courseId);
+    if (!c) {
+      c = {
+        running: null, preparing: null, failure: null, failedTopicId: null, overCeiling: false, failedTypes: new Set(), skip: null,
+        commits: new Map(),
+      };
+      courses.set(courseId, c);
+    }
+    return c;
+  };
+
+  const namesOf = (courseId: number) => {
+    const names = new Map<number, { topic: string; type: string }>();
+    for (const topic of mapOf(db, courseId).topics) for (const type of topic.types) names.set(type.id, { topic: topic.name, type: type.name });
+    return names;
+  };
+
+  function studentBlock(row: QuestionRow): StudentBlock {
+    const name = namesOf(row.courseId).get(row.typeId);
+    return {
+      questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
+      figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
+    };
+  }
+
+  /** Chooses the topic, type, figure and difficulty of the next block, or null when no topic is usable. */
+  function plan(courseId: number, c: CourseState): Plan | null {
+    const usableTypes = new Map<number, GenerationSource[]>();
+    const topicNames = new Map<number, string>();
+    for (const topic of mapOf(db, courseId).topics) {
+      topicNames.set(topic.id, topic.name);
+      const sources = topic.types
+        .filter((t) => !t.excluded && !c.failedTypes.has(t.id))
+        .map((t) => typeForGeneration(db, t.id))
+        .filter(canGenerate);
+      usableTypes.set(topic.id, sources);
+    }
+    const levels = levelsOf(db, courseId);
+    const topics = (skip: number | null) => levels.map((l) => ({
+      topicId: l.topicId, share: l.share, level: l.level, usable: (usableTypes.get(l.topicId)?.length ?? 0) > 0 && l.topicId !== skip,
+    }));
+    const last = lastTopics(db, courseId, 1)[0] ?? null;
+    const topicId = chooseTopic(topics(c.skip), last) ?? chooseTopic(topics(null), last);
+    c.skip = null;
+    if (topicId === null) return null;
+
+    const candidates = usableTypes.get(topicId)!.map((source) => ({ source, earlier: servedBlocksOfType(db, courseId, source.typeId) }));
+    const typeId = chooseType(candidates.map((t) => ({ typeId: t.source.typeId, references: t.source.references.length, servedCount: t.earlier.length })));
+    const { source, earlier } = candidates.find((t) => t.source.typeId === typeId)!;
+
+    let figure: StoredFigure | null = null;
+    if (source.figures.length > 0) {
+      const lastUsed = lastFigureOfType(db, courseId, typeId);
+      const at = source.figures.findIndex((f) => f.id === lastUsed);
+      figure = source.figures[(at + 1) % source.figures.length]!;
+    }
+    const level = levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL;
+    return {
+      topicId, topicName: topicNames.get(topicId) ?? "", source, figure, difficulty: difficultyFor(level), earlier,
+      seed: questionCount(db, courseId) + typeId,
+    };
+  }
+
+  /** Starts one production unless one is running. A block it produces is stored as ready, and the buffer keeps filling. */
+  function start(courseId: number): void {
+    const c = stateOf(courseId);
+    if (c.running) return;
+    c.failure = null;
+    let chosen: Plan | null;
+    try {
+      chosen = plan(courseId, c);
+    } catch (error) {
+      log(`preparing a question failed: ${messageOf(error)}`);
+      c.failure = SOMETHING_WRONG;
+      return;
+    }
+    if (chosen === null) {
+      c.failure = NO_TOPIC;
+      return;
+    }
+    const p = chosen;
+    c.preparing = { topic: p.topicName, since: now() };
+
+    const run = async (): Promise<void> => {
+      let stored = false;
+      try {
+        const produced = await produceBlock({
+          db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
+          seed: p.seed, courseId, ask,
+        });
+        c.overCeiling = false;
+        if (produced.served) {
+          addQuestion(db, {
+            courseId, topicId: p.topicId, typeId: p.source.typeId, figureId: produced.figureId, difficulty: p.difficulty, block: produced.served,
+            secondsToProduce: produced.attempts.reduce((sum, a) => sum + a.seconds, 0), createdAt: now(),
+          });
+          c.failedTopicId = null;
+          stored = true;
+        } else {
+          c.failedTypes.add(p.source.typeId);
+          c.failure = reasonsOf(produced.attempts);
+          c.failedTopicId = p.topicId;
+        }
+      } catch (error) {
+        if (error instanceof OverCeiling) {
+          c.overCeiling = true;
+        } else {
+          log(`preparing a question failed: ${messageOf(error)}`);
+          c.overCeiling = false;
+          c.failedTypes.add(p.source.typeId);
+          c.failure = SOMETHING_WRONG;
+          c.failedTopicId = p.topicId;
+        }
+      }
+      c.running = null;
+      c.preparing = null;
+      if (stored) fill(courseId);
+    };
+    c.running = run().catch((error: unknown) => {
+      c.running = null;
+      c.preparing = null;
+      log(`preparing a question failed: ${messageOf(error)}`);
+    });
+  }
+
+  /**
+   * Starts a production when fewer than BUFFER blocks are ready. After the ceiling was hit, only a call from `next`
+   * tries again.
+   */
+  function fill(courseId: number, fromNext = false): void {
+    const c = stateOf(courseId);
+    if (c.running || (c.overCeiling && !fromNext)) return;
+    if (readyQuestions(db, courseId).length < BUFFER) start(courseId);
+  }
+
+  function takeFailure(c: CourseState): NextResult {
+    const reason = c.failure ?? SOMETHING_WRONG;
+    c.failure = null;
+    return { state: "failed", reason };
+  }
+
+  function next(courseId: number): NextResult {
+    const c = stateOf(courseId);
+    const current = currentQuestion(db, courseId);
+    if (current) {
+      // A failure stays to be reported; production starts again on the next commit.
+      if (c.failure === null) fill(courseId, true);
+      return { state: "block", block: studentBlock(current) };
+    }
+    const ready = readyQuestions(db, courseId)[0];
+    if (ready) {
+      markServed(db, ready.id, now());
+      fill(courseId, true);
+      return { state: "block", block: studentBlock({ ...ready, status: "served" }) };
+    }
+    if (!c.running) {
+      if (c.failure !== null) return takeFailure(c);
+      start(courseId);
+      if (!c.running) return takeFailure(c);
+    }
+    if (c.overCeiling) return { state: "over ceiling" };
+    const preparing = c.preparing!;
+    return { state: "preparing", topic: preparing.topic, sinceSeconds: Math.max(0, Math.floor((now().getTime() - preparing.since.getTime()) / 1000)) };
+  }
+
+  async function grade(courseId: number, question: QuestionRow, answers: Answer[]): Promise<Feedback | NotCurrent> {
+    const graded = await gradeBlock({ block: question.block, answers, courseId, ask });
+    const result = db.transaction((): Feedback | NotCurrent => {
+      // Read again: the question may have been committed or reported while it was being graded.
+      const fresh = questionById(db, question.id);
+      if (fresh?.status === "committed") return fresh.result as Feedback;
+      if (fresh?.status !== "served") return NOT_CURRENT;
+      const topic = levelsOf(db, courseId).find((l) => l.topicId === question.topicId);
+      const before = topic?.level ?? START_LEVEL;
+      const moved = applyEvidence(
+        { level: before, streak: topic?.streak ?? [] },
+        { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty },
+      );
+      const feedback: Feedback = {
+        questionId: question.id, evidence: graded.evidence,
+        parts: question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!)),
+        level: { topic: topic?.name ?? "", before, after: moved.level },
+      };
+      commitQuestion(db, question.id, answers, feedback, now());
+      setLevel(db, courseId, question.topicId, moved.level, moved.streak);
+      return feedback;
+    })();
+    if (!("error" in result)) fill(courseId);
+    return result;
+  }
+
+  async function commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent> {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId) return NOT_CURRENT;
+    const pending = c.commits.get(questionId);
+    if (pending) return pending;
+    if (question.status === "committed") return question.result as Feedback;
+    if (question.status !== "served") return NOT_CURRENT;
+    const grading = grade(courseId, question, answers);
+    c.commits.set(questionId, grading);
+    try {
+      return await grading;
+    } finally {
+      c.commits.delete(questionId);
+    }
+  }
+
+  /** The topic's level and streak replayed from level 2 over its committed blocks, oldest first. */
+  function recomputeLevel(courseId: number, topicId: number): void {
+    let state: { level: number; streak: StreakEntry[] } = { level: START_LEVEL, streak: [] };
+    for (const row of committedQuestionsOfTopic(db, courseId, topicId)) {
+      const evidence = (row.result as { evidence?: unknown } | null)?.evidence;
+      if (!isEvidence(evidence)) continue;
+      state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty });
+    }
+    setLevel(db, courseId, topicId, state.level, state.streak);
+  }
+
+  function report(courseId: number, questionId: number): { ok: boolean } {
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId) return { ok: false };
+    if (question.status === "served") {
+      reportQuestion(db, questionId);
+      return { ok: true };
+    }
+    if (question.status === "committed") {
+      db.transaction(() => {
+        reportQuestion(db, questionId);
+        recomputeLevel(courseId, question.topicId);
+      })();
+      return { ok: true };
+    }
+    return { ok: false };
+  }
+
+  function skipTopic(courseId: number): void {
+    const c = stateOf(courseId);
+    if (c.running) return;
+    c.skip = c.failedTopicId;
+    c.failure = null;
+    if (readyQuestions(db, courseId).length < BUFFER) start(courseId);
+  }
+
+  async function idle(): Promise<void> {
+    for (;;) {
+      const running = [...courses.values()].flatMap((c) => (c.running ? [c.running] : []));
+      if (running.length === 0) return;
+      await Promise.all(running);
+    }
+  }
+
+  return { next, commit, report, skipTopic, idle };
+}
