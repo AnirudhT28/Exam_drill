@@ -15,7 +15,7 @@ function paper(pages: string[]): { pdfPath: string; workDir: string } {
 }
 
 type Fig = { page: number; region_ids: number[]; box: number[] | null; slots: string[] };
-const FACTS = { format: "multiple choice", time_limit_minutes: 90, allowed_aids: "none" };
+const FACTS: { format: string; time_limit_minutes: number | null; allowed_aids: string } = { format: "multiple choice", time_limit_minutes: 90, allowed_aids: "none" };
 
 function reply(figures: Fig[], partFigures: Fig[] = [], facts = FACTS) {
   return {
