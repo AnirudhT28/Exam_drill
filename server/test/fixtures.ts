@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
 import sharp from "sharp";
+import type { Ask, AskRequest, Content } from "../src/llm/ask.js";
 
 /** A PDF with one US Letter page (612 by 792 points) per entry; each entry is a content stream. */
 export function makePdf(pages: string[]): Uint8Array {
@@ -55,4 +56,23 @@ export function tmpDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "exam-harness-"));
   made.push(dir);
   return dir;
+}
+
+/** A stand-in for `Ask` that returns a copy of the next scripted reply on each call and records each request. */
+export class FakeAskSeq {
+  requests: AskRequest[] = [];
+  private replies: unknown[];
+  constructor(replies: unknown[]) {
+    this.replies = replies;
+  }
+  get contents(): Content[] {
+    return this.requests.map((r) => r.content);
+  }
+  ask: Ask = async (request) => {
+    if (this.requests.length >= this.replies.length) {
+      throw new Error(`called ${this.requests.length + 1} times with only ${this.replies.length} replies`);
+    }
+    this.requests.push(request);
+    return structuredClone(this.replies[this.requests.length - 1]);
+  };
 }
