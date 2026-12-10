@@ -83,6 +83,10 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 }
 .unit { color: var(--quiet); font-family: var(--serif); font-style: italic; white-space: nowrap; }
 .hint { margin: 6px 0 0; font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+/* How a number field is read: the number in the student's pen, a text that cannot be read in the marker's red. */
+.reading { margin: 2px 0 0; font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+.reading .readnum { color: var(--pen); font-size: var(--t-s); font-variant-numeric: lining-nums tabular-nums; }
+.reading.unread { color: var(--mark); }
 .preview { margin-top: var(--u); color: var(--pen); font-family: var(--serif); font-size: var(--t-body); overflow-x: auto; overflow-y: hidden; }
 .preview .lab { display: block; font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
 
@@ -167,6 +171,12 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 @media (prefers-reduced-motion: no-preference) {
   .track span { transition: width 1s linear; }
 }
+/* The monthly spend limit, raised from the page. */
+.limit { margin: calc(var(--u) * 3) 0 0; font-family: var(--sans); font-size: var(--t-m); line-height: 24px; }
+.limit .alabel { display: block; }
+.limitrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(var(--u) * 2) calc(var(--u) * 3); margin-top: 4px; }
+.limitfield { width: 7rem; flex: 0 0 7rem; font-variant-numeric: lining-nums tabular-nums; }
+.limit .problem { margin: var(--u) 0 0; }
 .timing { font-variant-numeric: tabular-nums; font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--quiet); margin: 0; }
 
 /* ---------- skill map: the examiner's table ---------- */
@@ -183,6 +193,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .map td.lv { white-space: nowrap; padding-left: 8px; font-variant-numeric: lining-nums tabular-nums; }
 .map tr.here td { font-weight: 600; }
 .map tr.here td:first-child { box-shadow: inset 2px 0 0 var(--pen); padding-left: 8px; }
+.map .spendline { margin: calc(var(--u) * 2) 0 0; font: 400 var(--t-xs)/16px var(--sans); color: var(--quiet); font-variant-numeric: lining-nums tabular-nums; }
 .bars { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: -1px; }
 .bars i { width: 3px; height: 11px; background: var(--rule); }
 .bars i.on { background: var(--ink); }
@@ -236,5 +247,5 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 @media (max-width: 420px) {
   .bar .course { display: none; }
   .actions .btn { width: 100%; }
-  .selfmark-buttons .btn { flex: 1 1 auto; }
+  .selfmark-buttons .btn, .limitrow .btn { flex: 1 1 auto; }
 }

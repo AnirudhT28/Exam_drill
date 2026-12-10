@@ -31,7 +31,7 @@ export function demoApi(state: string): Api {
   const written = params.has("written");
   const block: StudentBlock = {
     questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam",
-    figure: { id: 1, description: "A paraboloid bowl with its vertex at the origin, closed at the top by a flat disc at z = 4." },
+    figure: { id: 1 },
     setup: "Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\\mathbf{F} = \\langle x z,\\; y z,\\; 3 \\rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.",
     parts: [
       { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "" },
@@ -68,10 +68,11 @@ export function demoApi(state: string): Api {
     over: { state: "over ceiling" },
   };
   if (state === "feedback") answerSoon();
+  let ceiling = 20;
   return {
     courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120 }],
     map: async () => ({
-      topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling: 20,
+      topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling,
     }),
     next: async () => results[state] ?? { state: "block", block: { ...block, figure: params.has("nofigure") ? null : block.figure } },
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
@@ -85,6 +86,10 @@ export function demoApi(state: string): Api {
       { id: 1, paper: "sample-a", question: "2", verdict: "ok", excluded: true },
     ],
     setExcluded: async () => {},
+    setCeiling: async (dollars) => {
+      ceiling = dollars;
+      return { ceiling, spentThisMonth: 19.42 };
+    },
     figureUrl: (id) => svgUrl(params.has("grid") || id === 2 ? grid : bowl),
   };
 }

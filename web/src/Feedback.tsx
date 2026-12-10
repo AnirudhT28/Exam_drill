@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { NOT_READ } from "../../server/src/drill/number";
 import type { Feedback as FeedbackData, FeedbackPart, StudentBlock, StudentPart } from "./api";
 import { asMath, MathText } from "./MathText";
 
@@ -61,7 +62,7 @@ function Pair({ part, result }: { part: StudentPart; result: FeedbackPart }) {
   return (
     <dl className="pair">
       <div className="yours">
-        <dt>{result.right ? "Your answer" : "Your answer, marked wrong"}</dt>
+        <dt>{result.right ? "Your answer" : result.reason === NOT_READ ? `Your answer, ${NOT_READ}` : "Your answer, marked wrong"}</dt>
         <dd>
           {yours === "" ? <span className="none">No answer</span>
             : part.kind === "expression" ? <MathText text={asMath(result.yourAnswer)} />

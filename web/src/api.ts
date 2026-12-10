@@ -9,7 +9,7 @@ export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: n
 
 export type StudentPart = { label: string; kind: Kind; prompt: string; choices: string[]; unit: string };
 export type StudentBlock = {
-  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number; description: string } | null; setup: string;
+  questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: StudentPart[];
 };
 export type FeedbackPart = {
@@ -38,6 +38,8 @@ export type CommitResult =
 
 export type SelfMarkResult = { state: "marked"; feedback: Feedback } | { state: "not allowed" };
 
+export type Spend = { ceiling: number; spentThisMonth: number };
+
 export type FigureEntry = { id: number; paper: string; question: string; verdict: string | null; excluded: boolean };
 
 export interface Api {
@@ -50,6 +52,8 @@ export interface Api {
   report(courseId: number, questionId: number): Promise<{ ok: boolean }>;
   figures(courseId: number): Promise<FigureEntry[]>;
   setExcluded(figureId: number, excluded: boolean): Promise<void>;
+  /** Sets the monthly spend limit, in dollars from 1 to 500; a refused amount is an ApiError with status 400. */
+  setCeiling(dollars: number): Promise<Spend>;
   figureUrl(figureId: number): string;
 }
 
@@ -60,7 +64,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown, accept: number[] = []): Promise<{ status: number; json: T }> {
+async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, accept: number[] = []): Promise<{ status: number; json: T }> {
   const res = await fetch(`/api${path}`, method === "GET"
     ? { method }
     : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -89,5 +93,6 @@ export const httpApi: Api = {
   async setExcluded(figureId, excluded) {
     await call("POST", `/figures/${figureId}/excluded`, { excluded });
   },
+  setCeiling: async (dollars) => (await call<Spend>("PUT", "/settings/spend-ceiling", { dollars })).json,
   figureUrl: (figureId) => `/api/figures/${figureId}/image`,
 };

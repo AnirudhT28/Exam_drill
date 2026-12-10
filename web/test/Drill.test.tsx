@@ -47,14 +47,46 @@ describe("drill view", () => {
     expect(screen.getByRole("link", { name: "Skip to the question" }).getAttribute("href")).toBe("#question");
   });
 
-  it("uses the figure's description as its alt text", async () => {
-    await shown(fakeApi([{ state: "block", block: { ...block, figure: { id: 3, description: "A bowl and a disc." } } }]));
-    expect(screen.getByRole("img").getAttribute("alt")).toBe("A bowl and a disc.");
+  it("before commit, a figure's alt text is a plain one: nothing is known of what it shows", async () => {
+    await shown(fakeApi([{ state: "block", block: { ...block, figure: { id: 3 } } }]));
+    expect(screen.getByRole("img").getAttribute("alt")).toBe("Figure for this question");
   });
 
-  it("an empty figure description falls back to a plain alt text", async () => {
-    await shown(fakeApi([{ state: "block", block: { ...block, figure: { id: 3, description: " " } } }]));
-    expect(screen.getByRole("img").getAttribute("alt")).toBe("Figure for this question");
+  it("under a number field, says how the typed text is read, or that it cannot be read", async () => {
+    const { user } = await shown();
+    const field = screen.getByLabelText("Answer to (a)");
+    expect(screen.queryByText(/^Read as/)).toBeNull();
+    await user.type(field, "128pi/3");
+    const reading = screen.getByText(/^Read as/);
+    expect(reading.textContent).toBe("Read as 134.041");
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(reading.id);
+    await user.clear(field);
+    await user.type(field, "sqrt(2)/2");
+    expect(screen.queryByText(/^Read as/)).toBeNull();
+    const unread = screen.getByText(/as a number/);
+    expect(unread.textContent).toBe("Can’t read this as a number. Use a decimal, a fraction like 3/4, or pi (128pi/3).");
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(unread.id);
+    await user.clear(field);
+    await user.type(field, "1,5");
+    expect(screen.getByText(/^Read as/).textContent).toBe("Read as 1.5");
+  });
+
+  it("Check answers treats an unreadable number like a missing answer: it names the part, focuses it, and does not commit", async () => {
+    const { api, user } = await shown();
+    await answerAll(user);
+    await user.clear(screen.getByLabelText("Answer to (a)"));
+    await user.type(screen.getByLabelText("Answer to (a)"), "1,000");
+    screen.getAllByRole("radio")[0]!.focus();
+    await user.click(check());
+    expect(api.commit).not.toHaveBeenCalled();
+    const note = document.getElementById(check().getAttribute("aria-describedby")!)!;
+    expect(note.textContent).toBe("Part (a) can’t be read as a number.");
+    expect(document.activeElement).toBe(screen.getByLabelText("Answer to (a)"));
+    await user.clear(screen.getByLabelText("Answer to (a)"));
+    await user.type(screen.getByLabelText("Answer to (a)"), "1000");
+    expect(check().getAttribute("aria-describedby")).toBeNull();
+    await user.click(check());
+    await waitFor(() => expect(api.commit).toHaveBeenCalledTimes(1));
   });
 
   it("Check answers stays enabled; pressed early, it names the missing parts and focuses the first", async () => {
@@ -113,19 +145,30 @@ describe("drill view", () => {
     expect(screen.getByRole("button", { name: "Next question" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check answers" })).toBeNull();
     expect(api.map).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
     expect(live().textContent).toBe("Marked. 2 parts to revisit: (b) and (d).");
   });
 
-  it("keeps the typed answers when the spend ceiling stops the commit", async () => {
+  it("keeps the typed answers when the spend ceiling stops the commit, and the limit can be raised there", async () => {
     const api = fakeApi();
     api.commit.mockResolvedValueOnce({ state: "over ceiling" });
     const { user } = await shown(api);
     await answerAll(user);
     await user.click(check());
-    await screen.findByText(/spending limit/);
-    expect(screen.getByText(/\$19\.42 of \$20\.00/)).toBeTruthy();
+    const problem = await screen.findByText(/spending limit is reached/);
+    expect(problem.textContent).toContain("$19.42 spent of your $20.00 monthly limit");
     expect(screen.getByLabelText("Answer to (a)")).toHaveProperty("value", "8pi");
+    const limit = screen.getByLabelText("Monthly limit ($)");
+    await user.clear(limit);
+    await user.type(limit, "25");
+    await user.click(screen.getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(api.setCeiling).toHaveBeenCalledWith(25));
+    expect(await screen.findByText("The monthly limit is now $25.00. Check your answers again.")).toBeTruthy();
+    expect(screen.queryByLabelText("Monthly limit ($)")).toBeNull();
+    expect(screen.getByLabelText("Answer to (a)")).toHaveProperty("value", "8pi");
+    await waitFor(() => expect(document.activeElement).toBe(check()));
+    await user.click(check());
+    await screen.findByText(/This answer can come from:/);
   });
 
   it("a commit the server never answered keeps the typed answers and says so", async () => {
@@ -195,7 +238,7 @@ describe("drill view", () => {
     expect(api.selfMark).toHaveBeenCalledTimes(1);
     expect(api.selfMark).toHaveBeenCalledWith(1, 7, "d", true);
     expect(live().textContent).toBe("Part (d) marked right. 1 part to revisit: (b).");
-    expect(document.activeElement?.textContent).toBe("Right. (your own mark)");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Right. (your own mark)"));
   });
 
   it("a part already marked elsewhere shows the stored feedback and a note, with no retry", async () => {
@@ -258,7 +301,7 @@ describe("drill view", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.getByText("The question could not be prepared.")).toBeTruthy();
     expect(screen.queryByText(/seconds so far/)).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
     await user.click(another);
     expect(api.skipTopic).toHaveBeenCalledWith(1);
     expect(await screen.findByText(/Writing a question on Multiple integrals, then/)).toBeTruthy();
@@ -286,9 +329,36 @@ describe("drill view", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("over the ceiling shows the spend and the ceiling", async () => {
-    render(<Drill api={fakeApi([{ state: "over ceiling" }])} course={course} />);
-    expect(await screen.findByText(/\$19\.42 of \$20\.00/)).toBeTruthy();
+  it("over the ceiling shows the spend and the limit, explains the dollar kept back, and saving a new limit tries again", async () => {
+    const api = fakeApi([{ state: "over ceiling" }, { state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }]);
+    const user = userEvent.setup();
+    render(<Drill api={api} course={course} />);
+    const explain = await screen.findByText(/spent of your/);
+    expect(explain.textContent).toContain("$19.42 spent of your $20.00 monthly limit.");
+    expect(explain.textContent).toContain("$1 of it is kept back for checking answers");
+    const limit = screen.getByLabelText("Monthly limit ($)");
+    expect(limit).toHaveProperty("value", "20");
+    await user.clear(limit);
+    await user.type(limit, "30");
+    await user.click(screen.getByRole("button", { name: "Save limit" }));
+    await waitFor(() => expect(api.setCeiling).toHaveBeenCalledWith(30));
+    expect(await screen.findByText(/Writing a question on Multiple integrals, then/)).toBeTruthy();
+    expect(api.next).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Spent $19.42 of $30.00 this month")).toBeTruthy();
+  });
+
+  it("a limit the server refuses says what it takes, and does not try again", async () => {
+    const api = fakeApi([{ state: "over ceiling" }]);
+    api.setCeiling.mockRejectedValueOnce(new ApiError(400));
+    const user = userEvent.setup();
+    render(<Drill api={api} course={course} />);
+    const limit = await screen.findByLabelText("Monthly limit ($)");
+    await user.clear(limit);
+    await user.type(limit, "900");
+    await user.click(screen.getByRole("button", { name: "Save limit" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter an amount from $1 to $500, to the cent.");
+    expect(document.activeElement).toBe(limit);
+    expect(api.next).toHaveBeenCalledTimes(1);
   });
 
   it("the skill map lists every topic with its level and share", async () => {
@@ -300,5 +370,6 @@ describe("drill view", () => {
     expect(rows[1]!.textContent).toMatch(/^Flux, Stokes and Divergence.*2.*15%$/);
     expect(screen.getByRole("button", { name: /Show all/ }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Flux, Stokes and Divergence: level 2 of 5")).toBeTruthy();
+    expect(screen.getByText("Spent $19.42 of $20.00 this month")).toBeTruthy();
   });
 });

@@ -10,8 +10,9 @@
   --mat: #D5D9DE;     /* the ring that holds a figure's white plate */
   --figure-dim: none;
 
-  --serif: "STIX Two Text", "STIX Two", "Times New Roman", serif;
-  --sans: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Google Fonts first; with no network the page falls back to a close system face at once (the stylesheet asks for swap). */
+  --serif: "STIX Two Text", "STIX Two", Charter, "Iowan Old Style", Cambria, Georgia, "Times New Roman", serif;
+  --sans: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 
   /* 12 / 14 / 16 / 19 (body, 28 px line) / 23 / 28 */
   --t-xs: .75rem; --t-s: .875rem; --t-m: 1rem; --t-body: 1.1875rem; --t-l: 1.4375rem; --t-xl: 1.75rem;

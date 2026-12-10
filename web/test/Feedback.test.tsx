@@ -153,4 +153,11 @@ describe("feedback", () => {
     expect(props.onReport).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(2);
   });
+
+  it("a number that was not read as one says so beside the answer", () => {
+    show({ ...feedback, parts: feedback.parts.map((p) => (p.label === "a" ? { ...p, right: false, reason: "not read as a number", yourAnswer: "sqrt(2)" } : p)) });
+    const a = partOf("a");
+    expect(within(a).getByText("Your answer, not read as a number")).toBeTruthy();
+    expect(within(a).getByText("sqrt(2)")).toBeTruthy();
+  });
 });

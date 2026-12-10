@@ -60,6 +60,7 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
     report: vi.fn(async () => ({ ok: true })),
     figures: vi.fn(async () => []),
     setExcluded: vi.fn(async () => {}),
+    setCeiling: vi.fn(async (dollars: number) => ({ ceiling: dollars, spentThisMonth: map.spentThisMonth })),
     figureUrl: (id: number) => `/api/figures/${id}/image`,
   } satisfies Api;
   // An override replaces a mock; the type keeps the mocks so tests can set their next results.

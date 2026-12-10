@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { CourseMap } from "./api";
+import { money } from "./SpendLimit";
 
 const MAX_LEVEL = 5;
 const OPEN_KEY = "skill-map-open";
@@ -67,6 +68,7 @@ export function SkillMap({ map, current, currentNote }: { map: CourseMap | null;
             </tbody>
           </table>
         )}
+        {map && <p className="spendline">Spent {money(map.spentThisMonth)} of {money(map.ceiling)} this month</p>}
       </div>
     </aside>
   );

@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type StudentBlock, type StudentPart } from "./api";
+import { parseNumber } from "../../server/src/drill/number";
+import {
+  ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
+  type StudentPart,
+} from "./api";
 import { Feedback, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
 import { asMath, MathText, Scroller } from "./MathText";
 import { SkillMap } from "./SkillMap";
+import { money, SpendLimit } from "./SpendLimit";
 
 /** About how long a question takes to prepare when none is ready, in seconds. */
 const USUAL_SECONDS = 30;
@@ -19,8 +24,8 @@ type Screen =
   | { kind: "offline" }
   | { kind: "server error" };
 
-const money = (n: number) => `$${n.toFixed(2)}`;
 const SERVER_ERROR = "Something went wrong on the server.";
+const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
 
 /** The running head of the page: a skip link, the course, where the student is, and the other view. */
 export function Bar({ course, status, skipTo, children }: { course: Course; status?: string; skipTo: string; children?: ReactNode }) {
@@ -59,6 +64,15 @@ export function FigurePlate({ src, alt, lazy }: { src: string; alt: string; lazy
 /** The line above the block: topic, question type and difficulty, separated by commas. */
 const quietLine = (block: StudentBlock) => [block.topic, block.type, `${block.difficulty} level`].filter((s) => s.trim() !== "").join(", ");
 
+const SIGNIFICANT = 6;
+
+/** How a number field's text is read, with up to 6 significant digits; null when it is empty or cannot be read. */
+function readingOf(text: string): { read: string } | { unread: true } | null {
+  if (text.trim() === "") return null;
+  const value = parseNumber(text);
+  return value === null ? { unread: true } : { read: String(Number(value.toPrecision(SIGNIFICANT))) };
+}
+
 /** The attributes every answer field shares: no capitals, corrections or suggestions from the browser. */
 const fieldProps = (label: string) => ({
   id: `answer-${label}`, name: `answer-${label}`, autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false,
@@ -83,20 +97,25 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
           ))}
         </div>
       );
-    case "value":
+    case "value": {
+      const reading = readingOf(entered?.text ?? "");
       return (
         <div className="answer">
           <div className="aline">
             {name}
             <input
-              {...fieldProps(part.label)} className="write" type="text" aria-describedby={`${id}-hint`}
+              {...fieldProps(part.label)} className="write" type="text" aria-describedby={reading ? `${id}-hint ${id}-read` : `${id}-hint`}
               value={entered?.text ?? ""} onChange={(e) => onChange({ text: e.currentTarget.value })}
             />
             {part.unit.trim() !== "" && <span className="unit"><MathText text={part.unit} /></span>}
           </div>
           <p className="hint" id={`${id}-hint`}>Write π as pi. Fractions are fine.</p>
+          {reading && ("read" in reading
+            ? <p className="reading" id={`${id}-read`}>Read as <span className="readnum">{reading.read}</span></p>
+            : <p className="reading unread" id={`${id}-read`}>Can’t read this as a number. Use a decimal, a fraction like 3/4, or pi (128pi/3).</p>)}
         </div>
       );
+    }
     case "expression": {
       const text = entered?.text ?? "";
       return (
@@ -138,6 +157,8 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
 
 const filled = (part: StudentPart, e: EnteredPart | undefined) => (part.kind === "choice" ? e?.choice !== undefined : (e?.text ?? "").trim() !== "");
 const needed = (part: StudentPart) => part.kind === "choice" || part.kind === "value";
+/** A number field with text that cannot be read as a number; it would be marked wrong, so it is not sent. */
+const unreadable = (part: StudentPart, e: EnteredPart | undefined) => part.kind === "value" && filled(part, e) && parseNumber(e?.text ?? "") === null;
 
 function answersFor(block: StudentBlock, entered: Entered): Answer[] {
   return block.parts.map((part): Answer => {
@@ -152,7 +173,8 @@ type Heading = RefObject<HTMLHeadingElement | null>;
 
 /** The heading, setup and figure of a block, set like the top of a printed question. */
 function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; heading: Heading }) {
-  const alt = block.figure?.description.trim() || "Figure for this question";
+  // Nothing is known of what the figure shows before commit: its description could give the answer away.
+  const alt = "Figure for this question";
   return (
     <>
       <h1 className="runhead" ref={heading} tabIndex={-1}>{quietLine(block)}</h1>
@@ -166,20 +188,26 @@ function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; hea
   );
 }
 
-function Answering({ api, block, heading, entered, setEntered, onCommit, sending, problem }: {
+function Answering({ api, block, heading, entered, setEntered, onCommit, sending, problem, checkButton, limit }: {
   api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
-  sending: boolean; problem: string | null;
+  sending: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>; limit: ReactNode;
 }) {
   const [askedEarly, setAskedEarly] = useState(false);
   const missing = block.parts.filter((p) => needed(p) && !filled(p, entered[p.label]));
-  const note = askedEarly && missing.length > 0
-    ? `Answer ${missing.length === 1 ? "part" : "parts"} ${letters(missing.map((p) => p.label))} before checking.`
+  const unread = block.parts.filter((p) => unreadable(p, entered[p.label]));
+  const labels = (parts: StudentPart[]) => letters(parts.map((p) => p.label));
+  const note = askedEarly && missing.length + unread.length > 0
+    ? [
+      missing.length > 0 ? `Answer ${missing.length === 1 ? "part" : "parts"} ${labels(missing)} before checking.` : "",
+      unread.length === 1 ? `Part ${labels(unread)} can’t be read as a number.` : unread.length > 1 ? `Parts ${labels(unread)} can’t be read as numbers.` : "",
+    ].filter((s) => s !== "").join(" ")
     : null;
   const check = () => {
     if (sending) return;
-    if (missing.length > 0) {
+    const stopped = block.parts.filter((p) => missing.includes(p) || unread.includes(p));
+    if (stopped.length > 0) {
       setAskedEarly(true);
-      const first = missing[0]!;
+      const first = stopped[0]!;
       document.getElementById(first.kind === "choice" ? `answer-${first.label}-0` : `answer-${first.label}`)?.focus();
       return;
     }
@@ -200,13 +228,14 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, sending
         ))}
       </ol>
       <div className="actions">
-        <button type="button" className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
+        <button type="button" ref={checkButton} className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
           Check answers
         </button>
         {sending && <span className="quiet small">Checking your answers…</span>}
         {note && <span className="problem" id="check-note">{note}</span>}
       </div>
       {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+      {limit && <div className="actions-note">{limit}</div>}
     </>
   );
 }
@@ -229,11 +258,14 @@ function Preparing({ topic, sinceSeconds, heading }: { topic: string; sinceSecon
 }
 
 /** A state with no question: a headline, what it means, and what to do. */
-function Stop({ title, heading, children, actions }: { title: string; heading: Heading; children: ReactNode; actions: ReactNode }) {
+function Stop({ title, heading, children, form, actions }: {
+  title: string; heading: Heading; children: ReactNode; form?: ReactNode; actions: ReactNode;
+}) {
   return (
     <div className="waiting">
       <h1 className="lead" ref={heading} tabIndex={-1}>{title}</h1>
       <p className="explain">{children}</p>
+      {form}
       <div className="actions">{actions}</div>
     </div>
   );
@@ -246,6 +278,8 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The spend limit stopped a commit: the limit field shows under the note. */
+  const [limitStopped, setLimitStopped] = useState(false);
   const [said, setSaid] = useState("");
   const [shownIds, setShownIds] = useState<number[]>([]);
   const lastTopic = useRef<string | null>(null);
@@ -253,6 +287,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   const preparing = useRef<string | null>(null);
   const alive = useRef(true);
   const heading = useRef<HTMLHeadingElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
 
   /** Writes into the page's one live region; the same words twice are still read out. */
   const say = useCallback((words: string) => setSaid((old) => (old === words ? `${words}${NBSP}` : words)), []);
@@ -278,6 +313,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
         if (shownId.current !== result.block.questionId) {
           setEntered({});
           setProblem(null);
+          setLimitStopped(false);
           say(`New question: ${result.block.topic}.`);
         }
         shownId.current = result.block.questionId;
@@ -322,6 +358,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   /** A step the student asked for: the notes of the last screen go. */
   const moveOn = (call: () => Promise<NextResult> = () => api.next(course.id)) => {
     setProblem(null);
+    setLimitStopped(false);
     void request(call);
   };
 
@@ -392,8 +429,9 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       } else if (result.state === "over ceiling") {
         const m = await loadMap();
         setProblem(
-          `This month’s spending limit is reached${m ? ` (${money(m.spentThisMonth)} of ${money(m.ceiling)})` : ""}, so a typed formula cannot be checked. Your answers are kept here.`,
+          `This month’s spending limit is reached${m ? ` (${spentOf(m)})` : ""}, so a typed formula cannot be checked. Your answers are kept here; raise the limit to check them.`,
         );
+        setLimitStopped(true);
       } else {
         await closedElsewhere();
       }
@@ -448,6 +486,18 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
     moveOn();
   };
 
+  /** A new limit was saved: the map shows it, and the step it stopped is tried again. */
+  const limitSaved = (spend: Spend) => {
+    setMap((m) => (m ? { ...m, ...spend } : m));
+    if (screen.kind === "answering") {
+      setLimitStopped(false);
+      setProblem(`The monthly limit is now ${money(spend.ceiling)}. Check your answers again.`);
+      checkButton.current?.focus();
+    } else {
+      moveOn();
+    }
+  };
+
   const tryAgain = <button type="button" className="btn" onClick={() => moveOn()}>Try again</button>;
   let body: ReactNode;
   switch (screen.kind) {
@@ -458,7 +508,8 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       body = (
         <Answering
           api={api} block={screen.block} heading={heading} entered={entered} setEntered={setEntered} onCommit={() => void commit()}
-          sending={sending} problem={problem}
+          sending={sending} problem={problem} checkButton={checkButton}
+          limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
         />
       );
       break;
@@ -494,9 +545,13 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       break;
     case "over ceiling":
       body = (
-        <Stop title="This month’s spending limit is reached, so no new question can be prepared." heading={heading} actions={tryAgain}>
-          {map ? `${money(map.spentThisMonth)} of ${money(map.ceiling)} spent this month. ` : ""}
-          New questions can be prepared again next month, or once the limit is raised.
+        <Stop
+          title="This month’s spending limit is reached, so no new question can be prepared." heading={heading}
+          form={<SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} />}
+          actions={<button type="button" className="btn secondary" onClick={() => moveOn()}>Try again</button>}
+        >
+          {map ? `${spentOf(map)}. ` : ""}
+          $1 of it is kept back for checking answers, so new questions stop $1 short of the limit. Raise the limit to go on now, or wait for next month.
         </Stop>
       );
       break;
