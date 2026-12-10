@@ -1,0 +1,100 @@
+import json
+
+from spike.ingest import figure_score
+from spike.ingest.figure_score import score
+
+
+def crop(key, origin=None, source="model", verdict="ok"):
+    return {"key": key, "origin": origin or key, "paper": "p", "question": "1", "page": 1,
+            "box": [0, 0, 1, 1], "start": [0, 0, 1, 1], "source": source,
+            "verdict": verdict, "rounds": 1, "file": "x.png"}
+
+
+def rejection(origin):
+    return {"origin": origin, "paper": "p", "question": "1", "page": 1,
+            "start": [0, 0, 1, 1], "reason": "r"}
+
+
+def manifest(crops=(), rejected=(), errors=(), complete=True):
+    return {"complete": complete, "effort": "low", "crops": list(crops),
+            "rejected": list(rejected), "errors": list(errors), "requests": 0, "dollars": 0.0}
+
+
+def review(verdicts=None, rejections=None):
+    return {"verdicts": verdicts or {}, "rejections": rejections or {}}
+
+
+def test_lost_figure_counts_as_wrong_and_in_the_denominator():
+    crops = [crop("k%d" % i) for i in range(4)]
+    verdicts = {c["key"]: "ok" for c in crops}
+    s = score(manifest(crops, [rejection("lost")]),
+              review(verdicts, {"lost": "lost figure"}), {})
+    assert s["rate"] == [1, 5] and s["lost"] == 1 and s["wrong"] == 0 and s["passes"] is True
+    verdicts["k3"] = "wrong crop"
+    s = score(manifest(crops, [rejection("lost")]),
+              review(verdicts, {"lost": "lost figure"}), {})
+    assert s["rate"] == [2, 5] and s["wrong"] == 1 and s["passes"] is False
+
+
+def test_correct_rejection_leaves_the_rate_alone():
+    crops = [crop("k%d" % i) for i in range(4)]
+    s = score(manifest(crops, [rejection("table")]),
+              review({c["key"]: "ok" for c in crops}, {"table": "not a figure"}), {})
+    assert s["rate"] == [0, 4] and s["correct_rejections"] == 1 and s["passes"] is True
+
+
+def test_unreviewed_crop_or_rejection_fails():
+    crops = [crop("a"), crop("b")]
+    s = score(manifest(crops), review({"a": "ok"}), {})
+    assert s["unreviewed"] == ["b"] and s["passes"] is False
+    s = score(manifest(crops, [rejection("r")]), review({"a": "ok", "b": "ok"}), {})
+    assert s["unreviewed"] == ["r"] and s["passes"] is False
+    s = score(manifest(crops), review({"a": "ok", "b": "maybe"}), {})
+    assert s["unreviewed"] == ["b"] and s["passes"] is False
+
+
+def test_empty_run_fails():
+    s = score(manifest(), review(), {})
+    assert s["rate"] == [0, 0] and s["passes"] is False
+    s = score(manifest(rejected=[rejection("t")]), review(rejections={"t": "not a figure"}), {})
+    assert s["rate"] == [0, 0] and s["passes"] is False
+
+
+def test_incomplete_or_errored_manifest_fails():
+    crops = [crop("a")]
+    ok = review({"a": "ok"})
+    assert score(manifest(crops), ok, {})["passes"] is True
+    assert score(manifest(crops, complete=False), ok, {})["passes"] is False
+    assert score(manifest(crops, errors=[{"origin": "e", "error": "x"}]), ok, {})["passes"] is False
+
+
+def test_fixed_and_broken_against_the_baseline():
+    crops = [crop("w1.s1", "w1", verdict="split"), crop("w1.s2", "w1", verdict="split"),
+             crop("w2.s1", "w2", verdict="split"), crop("w2.s2", "w2", verdict="split"),
+             crop("ok1", source="region"), crop("ok2", verdict="unsettled"), crop("new")]
+    verdicts = {"w1.s1": "ok", "w1.s2": "ok", "w2.s1": "ok", "w2.s2": "wrong crop",
+                "ok1": "ok", "ok2": "wrong crop", "new": "ok"}
+    baseline = {"w1": "wrong crop", "w2": "wrong crop", "ok1": "ok", "ok2": "ok", "ok3": "ok"}
+    s = score(manifest(crops, [rejection("ok3")]),
+              review(verdicts, {"ok3": "lost figure"}), baseline)
+    assert s["fixed"] == 1 and s["broken"] == 2
+    assert s["baseline"] == [2, 5]
+    assert s["by_source"] == {"region": [0, 1], "model": [2, 6]}
+    assert s["by_verdict"] == {"ok": [0, 2], "split": [1, 4], "unsettled": [1, 1]}
+    assert s["crops"] == 7 and s["wrong"] == 2 and s["lost"] == 1
+
+
+def test_cli_scores_the_manifest_against_a_restricted_baseline(tmp_path, capsys):
+    out = tmp_path / "out2" / "phys212"
+    out.mkdir(parents=True)
+    (out / "manifest.json").write_text(json.dumps(manifest([crop("a")])))
+    (out / "figure-review.json").write_text(json.dumps(review({"a": "ok"})))
+    frozen = tmp_path / "out" / "phys212"
+    frozen.mkdir(parents=True)
+    (frozen / "figure-review.json").write_text(json.dumps(
+        {"verdicts": {"a": "wrong crop", "elsewhere": "wrong crop"}}))
+    code = figure_score.main(["phys212", "--out-root", str(tmp_path / "out2")],
+                             frozen_root=str(tmp_path / "out"))
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["baseline"] == [1, 1] and printed["fixed"] == 1 and printed["passes"] is True
+    assert code == 0
