@@ -23,10 +23,12 @@ const textOf = (request: AskRequest) => request.content.map((c) => (c.type === "
 /** Generates one new block per request (SECRET text in every key field) and verifies it. */
 class FakeDrill {
   overCeiling = false;
+  asked = 0;
   failGenerate = false;
   private made = 0;
   private keys = new Map<string, number>();
   ask: Ask = async (request) => {
+    this.asked++;
     if (this.overCeiling) throw new OverCeiling("over");
     const text = textOf(request);
     if (request.step === "generate" && this.failGenerate) return { setup: "SECRET-SETUP", parts: [] };
@@ -85,12 +87,12 @@ async function world(imagePath: string | null = "/fig.png") {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-function setup(w: World, fake = new FakeDrill(), opts: { webDir?: string } = {}) {
+function setup(w: World, fake = new FakeDrill(), opts: { webDir?: string; port?: number; dataDir?: string } = {}) {
   const logs: string[] = [];
   const app = makeApp(w.db, fake.ask, { ...opts, log: (line) => logs.push(line) });
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await app.request(`/api${path}`, {
-      method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      method, ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }),
     });
     const text = await res.text();
     return { status: res.status, text, json: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : null, res };
@@ -210,7 +212,7 @@ describe("http api", () => {
       r = await s.call("POST", `/courses/${w.courseId}/next`);
     }
     expect(r.json).toEqual({ state: "failed", reason: "The question could not be prepared." });
-    expect(s.logs.join("\n")).not.toBe("");
+    expect(s.logs.join("\n")).toContain("question could not be prepared");
   });
 
   it("over ceiling during preparation is reported as such", async () => {
@@ -272,7 +274,7 @@ describe("http api", () => {
     const png = await makePng(8, 8, [[1, 1, 4, 4]]);
     writeFileSync(file, png);
     const w = await world(file);
-    const s = setup(w);
+    const s = setup(w, new FakeDrill(), { dataDir: dir });
     const ok = await s.app.request(`/api/figures/${w.figureId}/image`);
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toBe("image/png");
@@ -280,6 +282,9 @@ describe("http api", () => {
     expect((await s.call("GET", "/figures/999/image")).status).toBe(404);
     const missing = await world(join(dir, "gone.png"));
     expect((await setup(missing).call("GET", `/figures/${missing.figureId}/image`)).status).toBe(404);
+    const outside = tmpDir();
+    const elsewhere = await world(file);
+    expect((await setup(elsewhere, new FakeDrill(), { dataDir: outside }).call("GET", `/figures/${elsewhere.figureId}/image`)).status).toBe(404);
     const none = await world(null);
     expect((await setup(none).call("GET", `/figures/${none.figureId}/image`)).status).toBe(404);
   });
@@ -308,6 +313,63 @@ describe("http api", () => {
     expect(s.logs.join("\n")).toContain("SECRET-DETAIL");
   });
 
+  describe("cross-site protection", () => {
+    it("refuses a non-JSON post, with no model request and no change", async () => {
+      const w = await world();
+      const s = setup(w);
+      const before = w.db.prepare("SELECT COUNT(*) AS n FROM question").get();
+      const sent: string[] = [];
+      for (const [path, body] of [["next", ""], ["commit", JSON.stringify({ questionId: 1, answers: [] })], ["report", "{}"], ["skip-topic", ""]] as const) {
+        for (const type of ["text/plain", undefined, "application/x-www-form-urlencoded"]) {
+          const res = await s.app.request(`/api/courses/${w.courseId}/${path}`, {
+            method: "POST", body, ...(type === undefined ? {} : { headers: { "content-type": type } }),
+          });
+          sent.push(`${res.status}`);
+          expect(await res.json()).toEqual({ error: "content type must be application/json" });
+        }
+      }
+      expect(new Set(sent)).toEqual(new Set(["415"]));
+      expect(s.fake.asked).toBe(0);
+      expect(w.db.prepare("SELECT COUNT(*) AS n FROM question").get()).toEqual(before);
+    });
+
+    it("accepts JSON with parameters", async () => {
+      const w = await world();
+      const s = setup(w);
+      const res = await s.app.request(`/api/courses/${w.courseId}/report`, {
+        method: "POST", body: JSON.stringify({ questionId: 1 }), headers: { "content-type": "application/json; charset=utf-8" },
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it("refuses a foreign Host or Origin, on GET and POST, and the wrong port", async () => {
+      const w = await world();
+      const s = setup(w, new FakeDrill(), { port: 5175 });
+      const ok = { host: "127.0.0.1:5175" };
+      const json = { "content-type": "application/json" };
+      const get = (headers: Record<string, string>) => s.app.request(`/api/courses`, { headers });
+      const post = (headers: Record<string, string>) =>
+        s.app.request(`/api/courses/${w.courseId}/next`, { method: "POST", body: "{}", headers: { ...json, ...headers } });
+      expect((await get(ok)).status).toBe(200);
+      expect((await get({ host: "localhost:5175" })).status).toBe(200);
+      expect((await post({ ...ok, origin: "http://localhost:5175" })).status).toBe(200);
+      for (const bad of [
+        { host: "evil.example:5175" }, { host: "127.0.0.1:9999" }, { host: "127.0.0.1" }, { host: "localhost.evil.example:5175" },
+        { ...ok, origin: "http://evil.example" }, { ...ok, origin: "http://127.0.0.1:9999" }, { ...ok, origin: "null" },
+        { ...ok, origin: "https://127.0.0.1:5175" },
+      ]) {
+        for (const r of [await get(bad), await post(bad)]) {
+          expect(r.status, JSON.stringify(bad)).toBe(403);
+          expect(await r.json()).toEqual({ error: "forbidden" });
+        }
+      }
+      // Without a configured port any port is accepted on the local names, other names still are not.
+      const open = setup(w);
+      expect((await open.app.request("/api/courses", { headers: { host: "localhost:1234" } })).status).toBe(200);
+      expect((await open.app.request("/api/courses", { headers: { host: "evil.example:1234" } })).status).toBe(403);
+    });
+  });
+
   it("an unknown api path is a json 404", async () => {
     const w = await world();
     const r = await setup(w).call("GET", "/nothing");
@@ -333,6 +395,7 @@ describe("http api", () => {
     expect(js.headers.get("content-type")).toContain("javascript");
     expect(await js.text()).toBe("let a=1");
     expect(await (await get("/some/route")).text()).toBe("<p>home</p>");
+    expect((await get("/assets/missing.js")).status).toBe(404);
     // The URL parser itself folds "/../" and "/%2e%2e/" away; that request lands on the index page, never outside the folder.
     for (const path of ["/../secret.txt", "/%2e%2e/secret.txt"]) expect(await (await get(path)).text()).not.toContain("outside");
     for (const path of [ "/..%2fsecret.txt", "/assets/..%2f..%2fsecret.txt", "/%00"]) {

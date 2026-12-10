@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import type { Db } from "../db/open.js";
@@ -9,7 +9,37 @@ import type { Answer } from "../drill/grade.js";
 import { makeSession, type NextResult } from "../drill/session.js";
 import { OverCeiling, type Ask } from "../llm/ask.js";
 
-export type AppOptions = { webDir?: string; log?: (line: string) => void; now?: () => Date };
+export type AppOptions = {
+  webDir?: string; log?: (line: string) => void; now?: () => Date;
+  /** The port the server listens on; when absent, any port is accepted on the local host names. */
+  port?: number;
+  /** Figure images are served only from inside this folder; when absent the check is skipped. */
+  dataDir?: string;
+};
+
+const LOCAL_NAMES = new Set(["127.0.0.1", "localhost"]);
+
+/** Whether `host` (a Host header value) names this machine on the server's port. */
+function isLocalHost(host: string | undefined, port: number | undefined): boolean {
+  if (host === undefined) return false;
+  let url: URL;
+  try {
+    url = new URL(`http://${host}`);
+  } catch {
+    return false;
+  }
+  if (url.username !== "" || url.password !== "" || url.pathname !== "/" || !LOCAL_NAMES.has(url.hostname)) return false;
+  return port === undefined || url.port === String(port);
+}
+
+function isLocalOrigin(origin: string, port: number | undefined): boolean {
+  try {
+    const url = new URL(origin);
+    return url.protocol === "http:" && url.origin === origin && isLocalHost(url.host, port);
+  } catch {
+    return false;
+  }
+}
 
 const FAILED_REASON = "The question could not be prepared.";
 const TYPES: Record<string, string> = {
@@ -77,6 +107,8 @@ function staticFile(webDir: string, urlPath: string): string | null {
   const file = resolve(root, `.${decoded.startsWith("/") ? "" : "/"}${decoded}`);
   if (file !== root && !file.startsWith(root + sep)) return null;
   if (existsSync(file) && statSync(file).isFile()) return file;
+  // A missing file with an extension is a missing asset, not a page route.
+  if (extname(decoded) !== "") return null;
   const index = resolve(root, "index.html");
   return existsSync(index) ? index : null;
 }
@@ -87,6 +119,18 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   const session = makeSession(db, ask, now, log);
   const app = new Hono();
   const api = new Hono();
+
+  // Another site open in the same browser must not drive the API, and a rebinding host name must not read it.
+  api.use("*", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (!isLocalHost(c.req.header("host") ?? new URL(c.req.url).host, opts.port) || (origin !== undefined && !isLocalOrigin(origin, opts.port))) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+    if (c.req.method !== "GET" && !/^application\/json\s*(;|$)/i.test(c.req.header("content-type") ?? "")) {
+      return c.json({ error: "content type must be application/json" }, 415);
+    }
+    await next();
+  });
 
   /** The course named in the path, or null when it is not a known course. */
   const courseOf = (c: Context): number | null => {
@@ -164,7 +208,9 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   api.get("/figures/:id/image", (c) => {
     const figure = figureOf(c);
     if (!figure || figure.imagePath === null || !existsSync(figure.imagePath)) return notFound(c);
-    return c.body(new Uint8Array(readFileSync(figure.imagePath)), 200, { "content-type": "image/png", "cache-control": "no-cache" });
+    const file = realpathSync(figure.imagePath);
+    if (opts.dataDir !== undefined && !file.startsWith(realpathSync(opts.dataDir) + sep)) return notFound(c);
+    return c.body(new Uint8Array(readFileSync(file)), 200, { "content-type": "image/png", "cache-control": "no-cache" });
   });
 
   api.post("/figures/:id/excluded", async (c) => {

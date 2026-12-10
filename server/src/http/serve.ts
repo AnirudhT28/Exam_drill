@@ -37,7 +37,7 @@ function main(argv: string[]): void {
   mkdirSync(dataDir, { recursive: true });
   const db = openDb(join(dataDir, "exam-drill.sqlite"));
   const webDir = resolve("web/dist");
-  const app = makeApp(db, makeAsk(db), { webDir: existsSync(webDir) ? webDir : undefined });
+  const app = makeApp(db, makeAsk(db), { webDir: existsSync(webDir) ? webDir : undefined, port: args.port, dataDir });
   serve({ fetch: app.fetch, hostname: HOST, port: args.port }, (info) => {
     console.log(`exam drill is running at http://${HOST}:${info.port}`);
   });
