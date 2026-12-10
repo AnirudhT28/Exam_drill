@@ -271,8 +271,8 @@ It was measured by a script that plays a student through the app's API on the re
 | Answer leaked before commit | 0 of 20 blocks | Script searched every pre-commit response for the block's steps, deciding steps, named mistakes and key field names; unit tests assert the same |
 | Wait before a block, instant answers | 20 to 105 seconds before 11 of 12 blocks | Run 1. An instant answer gives the app no time to prepare ahead, so this is the time to produce a block, not what a student would see |
 | Wait before a block, 75 seconds of thinking per block | none before 7 of 8 blocks; 50 seconds before the first, when nothing was ready | Run 2 |
-| Time to produce one block in the app | mean 41 s, longest 105 s | Database, all blocks of both runs |
-| Topics reached | 4 of 13 in run 1; 7 of 13 over both runs (20 blocks) | Script log |
+| Time to produce one block in the app | mean 41 s, longest 108 s | Database, all blocks of both runs |
+| Topics reached | 4 of 13 in run 1; 6 of 13 over both runs (20 blocks) | Script log |
 | Levels | moved up on two correct blocks on different question types and down on two misses running, as the rule says | Script log, read by the controller |
 | Repeats among served blocks | 1 of 10, a borderline case (same region, different density, order and second part) | `gentest` on the three types that repeated in stage 2a, read by a reviewer. Stage 2a had about 6 of 12 |
 | Repeats caught and discarded | 6, all of them real | Same reviewer read each discarded attempt |
