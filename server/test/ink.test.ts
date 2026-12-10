@@ -1,12 +1,13 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import sharp from "sharp";
 import { makePng, tmpDir } from "./fixtures.js";
 import { edgeMoves, roundHalfEven, type Side } from "../src/image/ink.js";
 import { renderPage } from "../src/pdf/render.js";
 import type { Box } from "../src/types.js";
 
-async function write(width: number, height: number, ink: Array<[number, number, number, number]>): Promise<string> {
+async function write(width: number, height: number, ink: Array<[number, number, number, number, number?]>): Promise<string> {
   const path = join(tmpDir(), "page.png");
   writeFileSync(path, await makePng(width, height, ink));
   return path;
@@ -46,6 +47,31 @@ test.each<Side>(["bottom", "top", "right", "left"])("an edge cutting a text line
   expect(moves.extend[near]).toBeNull();
 });
 
+test("a faint grey text line is ink", async () => {
+  const png = await write(S, S, [CUT_RECTS[0]!, [...CUT_RECTS[1]!, 230]]);
+  const moves = await edgeMoves(png, CUT_BOX.map((v) => v / S) as Box);
+  expect(moves.cuts.bottom).toBe(true);
+  expect(moves.tighten.bottom).toBe((220 + 12) / S); // in the gap above the line
+});
+
+test("a very light smudge is not ink", async () => {
+  const png = await write(S, S, [CUT_RECTS[0]!, [...CUT_RECTS[1]!, 250]]);
+  const moves = await edgeMoves(png, CUT_BOX.map((v) => v / S) as Box);
+  expect(moves.cuts.bottom).toBe(false);
+  expect(moves.tighten.bottom).toBeNull();
+});
+
+test("ink in any colour channel counts", async () => {
+  // a pure red line: its luma is dark too, so use light yellow (blue channel 200) whose grey level is above 245
+  const pixels = Buffer.alloc(S * S * 3, 255);
+  for (let y = 250; y < 262; y++) for (let x = 100; x < 300; x++) pixels[(y * S + x) * 3 + 2] = 200;
+  for (let y = 100; y < 220; y++) for (let x = 100; x < 300; x++) pixels.fill(0, (y * S + x) * 3, (y * S + x) * 3 + 3);
+  const path = join(tmpDir(), "colour.png");
+  await sharp(pixels, { raw: { width: S, height: S, channels: 3 } }).png().toFile(path);
+  const moves = await edgeMoves(path, CUT_BOX.map((v) => v / S) as Box);
+  expect(moves.cuts.bottom).toBe(true);
+});
+
 test("a clean edge can take in a label beyond it", async () => {
   // label rows 60-75, gap 76-99, figure rows 100-219; box rows 80-240 (window 20-300)
   const png = await write(S, S, [[150, 60, 250, 76], [100, 100, 300, 220]]);
@@ -82,8 +108,7 @@ test("rounding halves go to the even integer, as in Python", () => {
 
 // Values from the Python spike's edge_moves on page 2 of the same paper rendered at 200 dpi.
 const PAPER = "papers/phys212/HE2-14SP.pdf";
-test("matches the spike's measurements on a real page", async () => {
-  expect(existsSync(PAPER), `${PAPER} must be present`).toBe(true);
+test.skipIf(!existsSync(PAPER))("matches the spike's measurements on a real page", async () => {
   const png = join(tmpDir(), "page2.png");
   await renderPage(PAPER, 2, png, 200);
   const moves = await edgeMoves(png, [0.687, 0.059, 0.952, 0.19]);

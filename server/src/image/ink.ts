@@ -108,8 +108,8 @@ function axisMoves(blank: boolean[], lo: number, hi: number, lowEdge: number, hi
  */
 export async function edgeMoves(pagePng: string, box: Box, opts: EdgeOptions = {}): Promise<EdgeMoves> {
   const { pad = 0.15, minBand = 3, inset = 12, inkBelow = 245, speckle = 0.002 } = opts;
-  const { data, info } = await sharp(pagePng).greyscale().raw().toBuffer({ resolveWithObject: true });
-  const { width: w, height: h } = info;
+  const { data, info } = await sharp(pagePng).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h, channels } = info;
 
   const bx0 = roundHalfEven(box[0] * w);
   const by0 = roundHalfEven(box[1] * h);
@@ -122,7 +122,12 @@ export async function edgeMoves(pagePng: string, box: Box, opts: EdgeOptions = {
   const wx1 = Math.min(w, bx1 + padX);
   const wy1 = Math.min(h, by1 + padY);
 
-  const isInk = (x: number, y: number) => data[y * w + x]! < inkBelow;
+  // Ink is a pixel darker than inkBelow in any colour channel.
+  const isInk = (x: number, y: number) => {
+    const base = (y * w + x) * channels;
+    for (let c = 0; c < channels; c++) if (data[base + c]! < inkBelow) return true;
+    return false;
+  };
   let rowsBlank = new Array<boolean>(wy1 - wy0).fill(false);
   let colsBlank = new Array<boolean>(wx1 - wx0).fill(false);
   if (bx1 > bx0 && by1 > by0) {

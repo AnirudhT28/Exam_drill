@@ -29,16 +29,16 @@ export function makePdf(pages: string[]): Uint8Array {
   return new Uint8Array(Buffer.from(out, "latin1"));
 }
 
-/** A white greyscale PNG with black pixel rectangles [x0, y0, x1, y1], half-open (x1 and y1 excluded). */
+/** A white greyscale PNG with pixel rectangles [x0, y0, x1, y1, grey = 0], half-open (x1 and y1 excluded). */
 export async function makePng(
   width: number,
   height: number,
-  ink: Array<[x0: number, y0: number, x1: number, y1: number]>,
+  ink: Array<[x0: number, y0: number, x1: number, y1: number, grey?: number]>,
 ): Promise<Buffer> {
   const pixels = Buffer.alloc(width * height, 255);
-  for (const [x0, y0, x1, y1] of ink) {
+  for (const [x0, y0, x1, y1, grey = 0] of ink) {
     for (let y = Math.max(0, y0); y < Math.min(height, y1); y++) {
-      for (let x = Math.max(0, x0); x < Math.min(width, x1); x++) pixels[y * width + x] = 0;
+      for (let x = Math.max(0, x0); x < Math.min(width, x1); x++) pixels[y * width + x] = grey;
     }
   }
   return sharp(pixels, { raw: { width, height, channels: 1 } }).png().toBuffer();
