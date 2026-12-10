@@ -1,19 +1,34 @@
-import { StrictMode, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { httpApi, type Api, type Course } from "./api";
 import { Bar, Drill } from "./Drill";
-import { Figures } from "./Figures";
 import "./tokens.css";
 import "./app.css";
 
+const Figures = lazy(() => import("./Figures").then((m) => ({ default: m.Figures })));
+
 type View = "drill" | "figures";
-const viewOfHash = (): View => (location.hash === "#figures" ? "figures" : "drill");
+const viewOfHash = (): View => (location.hash.startsWith("#figures") ? "figures" : "drill");
+
+/** A whole-page view with one heading, which takes focus when the view appears. */
+function Page({ title, children }: { title: string; children?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    document.title = `${title}: exam drill`;
+    heading.current?.focus({ preventScroll: true });
+  }, [title]);
+  return (
+    <main className="picker">
+      <h1 ref={heading} tabIndex={-1}>{title}</h1>
+      {children}
+    </main>
+  );
+}
 
 function CoursePicker({ courses, onPick }: { courses: Course[]; onPick: (c: Course) => void }) {
   return (
-    <main className="picker">
-      <h1>Choose a course</h1>
-      <ul>
+    <Page title="Choose a course">
+      <ul role="list">
         {courses.map((c) => (
           <li key={c.id}>
             <button type="button" className="pick" onClick={() => onPick(c)}>
@@ -23,16 +38,7 @@ function CoursePicker({ courses, onPick }: { courses: Course[]; onPick: (c: Cour
           </li>
         ))}
       </ul>
-    </main>
-  );
-}
-
-function Message({ title, children }: { title: string; children: string }) {
-  return (
-    <main className="picker" role="alert">
-      <h1>{title}</h1>
-      <p>{children}</p>
-    </main>
+    </Page>
   );
 }
 
@@ -49,23 +55,37 @@ function App({ api }: { api: Api }) {
     return () => window.removeEventListener("hashchange", onHash);
   }, [api]);
 
-  if (failed) return <Message title="The drill server did not answer">Start it with npm start, then reload this page.</Message>;
-  if (courses === null) return <p className="loading">Loading.</p>;
-  if (courses.length === 0) return <Message title="No course yet">Add past papers with npm run ingest, then reload this page.</Message>;
+  if (failed) {
+    return (
+      <Page title="The drill server did not answer">
+        <p role="alert">Start it with <code translate="no">npm start</code>, then reload this page.</p>
+      </Page>
+    );
+  }
+  if (courses === null) return <Page title="Loading…" />;
+  if (courses.length === 0) {
+    return (
+      <Page title="No course yet">
+        <p>Add past papers with <code translate="no">npm run ingest</code>, then reload this page.</p>
+      </Page>
+    );
+  }
   const course = picked ?? (courses.length === 1 ? courses[0]! : null);
   if (course === null) return <CoursePicker courses={courses} onPick={setPicked} />;
 
   const nav = (
     <>
       {courses.length > 1 && <button type="button" className="quietlink" onClick={() => setPicked(null)}>Change course</button>}
-      {view === "drill" ? <a className="quietlink" href="#figures">Figures</a> : <a className="quietlink" href="#">Back to the drill</a>}
+      {view === "drill" ? <a className="quietlink" href="#figures">Figures</a> : <a className="quietlink" href="#drill">Back to the drill</a>}
     </>
   );
   if (view === "figures") {
     return (
       <section className="app" aria-label="Figures">
-        <Bar course={course}>{nav}</Bar>
-        <Figures api={api} course={course} />
+        <Bar course={course} skipTo="figures-list">{nav}</Bar>
+        <Suspense fallback={<main className="paper"><p className="quiet">Loading the figures…</p></main>}>
+          <Figures api={api} course={course} />
+        </Suspense>
       </section>
     );
   }

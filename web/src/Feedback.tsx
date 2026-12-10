@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Feedback as FeedbackData, FeedbackPart, StudentBlock, StudentPart } from "./api";
 import { asMath, MathText } from "./MathText";
 
@@ -15,9 +15,13 @@ export function letters(labels: string[]): string {
   return shown.length <= 1 ? (shown[0] ?? "") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
-const NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const counted = (n: number) => NUMBER_WORDS[n] ?? String(n);
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "2 parts to revisit: (b) and (d)." or "All 3 parts right." */
+export function tally(feedback: FeedbackData): string {
+  const wrong = feedback.parts.filter((p) => !p.right).map((p) => p.label);
+  const n = feedback.parts.length;
+  if (wrong.length === 0) return n === 1 ? "The part is right." : `All ${n} parts right.`;
+  return `${wrong.length} part${wrong.length === 1 ? "" : "s"} to revisit: ${letters(wrong)}.`;
+}
 
 /** The marker's tick or cross, drawn in the margin under the part letter. */
 function Mark({ right }: { right: boolean }) {
@@ -30,21 +34,24 @@ function Mark({ right }: { right: boolean }) {
   );
 }
 
+/** The worked steps, behind a button that stays in place and says whether they are shown. */
 function Working({ label, steps, open: startOpen }: { label: string; steps: string[]; open: boolean }) {
   const [open, setOpen] = useState(startOpen);
+  const id = useId();
   if (steps.length === 0) return null;
-  if (!open) {
-    return (
-      <button type="button" className="quietlink working-toggle" aria-label={`Show the working for ${letter(label)}`} onClick={() => setOpen(true)}>
-        Show the working
-      </button>
-    );
-  }
   return (
-    <section className="working" aria-label={`Working for ${letter(label)}`}>
-      <h3>Working</h3>
-      <ol>{steps.map((step, i) => <li key={i}><div><MathText text={step} /></div></li>)}</ol>
-    </section>
+    <div className="working">
+      <button
+        type="button" className="quietlink working-toggle" aria-expanded={open} aria-controls={id}
+        aria-label={`${open ? "Hide" : "Show"} the working for ${letter(label)}`} onClick={() => setOpen(!open)}
+      >
+        {open ? "Hide the working" : "Show the working"}
+      </button>
+      <section id={id} hidden={!open} aria-label={`Working for ${letter(label)}`}>
+        <h2>Working</h2>
+        <ol role="list">{steps.map((step, i) => <li key={i}><div><MathText text={step} /></div></li>)}</ol>
+      </section>
+    </div>
   );
 }
 
@@ -70,11 +77,11 @@ function Pair({ part, result }: { part: StudentPart; result: FeedbackPart }) {
 }
 
 /** Every choice in the order shown, tagged with the student's choice and the correct one. */
-function Choices({ part, result, chosen }: { part: StudentPart; result: FeedbackPart; chosen: number | undefined }) {
-  const correct = part.choices.indexOf(result.correctAnswer);
+function Choices({ part, result }: { part: StudentPart; result: FeedbackPart }) {
+  const { yourChoice: chosen, correctChoice: correct } = result;
   return (
     <>
-      <ul className="optlist" aria-label="Choices">
+      <ul className="optlist" role="list" aria-label="Choices">
         {part.choices.map((choice, i) => (
           <li key={i} className={[i === chosen ? "chosen" : "", i === correct ? "key" : ""].join(" ").trim() || undefined}>
             <MathText text={choice} />
@@ -83,7 +90,7 @@ function Choices({ part, result, chosen }: { part: StudentPart; result: Feedback
           </li>
         ))}
       </ul>
-      {chosen === undefined && <p className="none">No choice made.</p>}
+      {chosen === null && <p className="none">No choice made.</p>}
       {result.mistake && (
         <p className="because"><b>This answer can come from:</b> <MathText text={result.mistake} /></p>
       )}
@@ -123,8 +130,8 @@ function SelfMarked({ result, onSelfMark }: { result: FeedbackPart; onSelfMark: 
         <div className="selfmark">
           <p>Compare your answer with the model answer, then mark it. It counts as wrong until you do.</p>
           <div className="selfmark-buttons">
-            <button type="button" className="btn secondary" disabled={sending} onClick={() => mark(true)}>I had this right</button>
-            <button type="button" className="btn secondary" disabled={sending} onClick={() => mark(false)}>I had this wrong</button>
+            <button type="button" className="btn secondary" aria-disabled={sending} onClick={() => void mark(true)}>I had this right</button>
+            <button type="button" className="btn secondary" aria-disabled={sending} onClick={() => void mark(false)}>I had this wrong</button>
           </div>
           {failed && <p className="problem" role="alert">The mark was not saved. Try again.</p>}
         </div>
@@ -133,18 +140,19 @@ function SelfMarked({ result, onSelfMark }: { result: FeedbackPart; onSelfMark: 
   );
 }
 
-function Verdict({ part, result }: { part: StudentPart; result: FeedbackPart }) {
-  if (part.kind === "self_marked" && !result.selfMarked) return <p className="verdict open">Not marked yet.</p>;
-  const own = part.kind === "self_marked" ? <span className="own"> (your own mark)</span> : null;
-  return result.right
-    ? <p className="verdict right">Right.{own}</p>
-    : <p className="verdict wrong">Wrong.{own}</p>;
-}
-
-function PartResult({ part, result, chosen, onSelfMark }: {
-  part: StudentPart; result: FeedbackPart; chosen: number | undefined; onSelfMark: (label: string, right: boolean) => Promise<void>;
+function PartResult({ part, result, onSelfMark }: {
+  part: StudentPart; result: FeedbackPart; onSelfMark: (label: string, right: boolean) => Promise<void>;
 }) {
-  const marked = part.kind !== "self_marked" || result.selfMarked === true;
+  const selfMarked = part.kind === "self_marked";
+  const marked = !selfMarked || result.selfMarked === true;
+  const verdict = useRef<HTMLParagraphElement>(null);
+  const wasMarked = useRef(marked);
+  // The mark buttons go away once used; focus moves to the new verdict rather than falling to the page.
+  useEffect(() => {
+    if (marked && !wasMarked.current) verdict.current?.focus();
+    wasMarked.current = marked;
+  }, [marked]);
+  const own = selfMarked ? <span className="own"> (your own mark)</span> : null;
   return (
     <li className="part" aria-label={`Part ${letter(part.label)}`}>
       <span className="letter">
@@ -154,22 +162,18 @@ function PartResult({ part, result, chosen, onSelfMark }: {
       <div className="body">
         <p className="qtext"><MathText text={part.prompt} /></p>
         <div className={result.right ? "marked right" : "marked"}>
-          <Verdict part={part} result={result} />
-          {part.kind === "choice" && <Choices part={part} result={result} chosen={chosen} />}
+          <p ref={verdict} tabIndex={-1} className={!marked ? "verdict open" : result.right ? "verdict right" : "verdict wrong"}>
+            {!marked ? "Not marked yet." : result.right ? "Right." : "Wrong."}
+            {marked && own}
+          </p>
+          {part.kind === "choice" && <Choices part={part} result={result} />}
           {(part.kind === "value" || part.kind === "expression") && <Pair part={part} result={result} />}
-          {part.kind === "self_marked" && <SelfMarked result={result} onSelfMark={(right) => onSelfMark(part.label, right)} />}
-          <Working label={part.label} steps={result.steps} open={!result.right && part.kind !== "self_marked"} />
+          {selfMarked && <SelfMarked result={result} onSelfMark={(right) => onSelfMark(part.label, right)} />}
+          <Working label={part.label} steps={result.steps} open={!result.right && !selfMarked} />
         </div>
       </div>
     </li>
   );
-}
-
-function tally(feedback: FeedbackData): string {
-  const wrong = feedback.parts.filter((p) => !p.right).map((p) => p.label);
-  const n = feedback.parts.length;
-  if (wrong.length === 0) return n === 1 ? "The part is right." : `All ${counted(n)} parts right.`;
-  return `${capital(counted(wrong.length))} part${wrong.length === 1 ? "" : "s"} to revisit: ${letters(wrong)}.`;
 }
 
 function LevelLine({ level }: { level: FeedbackData["level"] }) {
@@ -184,8 +188,8 @@ function LevelLine({ level }: { level: FeedbackData["level"] }) {
 }
 
 /** The marked block: each part with its verdict, then the tally, the level line and what to do next. */
-export function Feedback({ block, answers, feedback, onSelfMark, onNext, onReport }: {
-  block: StudentBlock; answers: Entered; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
+export function Feedback({ block, feedback, onSelfMark, onNext, onReport }: {
+  block: StudentBlock; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
   onNext: () => void; onReport: () => void;
 }) {
   const report = () => {
@@ -193,12 +197,10 @@ export function Feedback({ block, answers, feedback, onSelfMark, onNext, onRepor
   };
   return (
     <>
-      <ol className="parts">
+      <ol className="parts" role="list">
         {block.parts.map((part) => {
           const result = feedback.parts.find((r) => r.label === part.label);
-          return result
-            ? <PartResult key={part.label} part={part} result={result} chosen={answers[part.label]?.choice} onSelfMark={onSelfMark} />
-            : null;
+          return result ? <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} /> : null;
         })}
       </ol>
       <div className="tally">

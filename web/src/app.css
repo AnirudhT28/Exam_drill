@@ -7,9 +7,19 @@ body {
   hyphens: manual;
 }
 h1, h2, h3 { font-weight: 600; }
+h1 { text-wrap: balance; }
+h1:focus, main:focus { outline: none; }
 button { font: inherit; }
+button, a, input, textarea, label, summary { touch-action: manipulation; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; }
+.skip { position: absolute; left: 16px; top: -100px; z-index: 2; padding: 8px 14px; background: var(--ink); color: var(--paper); font: 700 var(--t-s)/20px var(--sans); border-radius: 3px; }
+.skip:focus { top: 8px; }
 .katex { font-size: 1.08em; }
-.katex-display { margin: calc(var(--u) * 2) 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.katex-display { margin: calc(var(--u) * 2) 0; padding: 2px 0; }
+/* A formula wider than its line scrolls inside its own box, never the page. */
+.scroller { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.scroller.inline { display: inline-block; vertical-align: middle; }
+.scroller.math-display { display: block; }
 :focus-visible { outline: 2px solid var(--pen); outline-offset: 3px; border-radius: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .quiet { color: var(--quiet); }
@@ -34,7 +44,7 @@ button { font: inherit; }
 .paper { padding: calc(var(--u) * 7) calc(var(--u) * 6) calc(var(--u) * 8); min-width: 0; }
 .measure { max-width: 41rem; margin: 0 auto; }
 
-.runhead { margin: 0 0 calc(var(--u) * 5); padding-left: var(--hang); font-style: italic; font-size: var(--t-m); line-height: 24px; color: var(--quiet); }
+.runhead { margin: 0 0 calc(var(--u) * 5); padding-left: var(--hang); font-style: italic; font-weight: 400; font-size: var(--t-m); line-height: 24px; color: var(--quiet); text-wrap: pretty; }
 .setup { margin: 0 0 calc(var(--u) * 4); padding-left: var(--hang); }
 .setup p { margin: 0; }
 
@@ -90,11 +100,11 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--u) * 2) calc(var(--u) * 4); margin: calc(var(--u) * 8) 0 0 var(--hang); font-family: var(--sans); }
 .actions-note { margin: calc(var(--u) * 2) 0 0 var(--hang); }
 .btn { font: 700 var(--t-m)/20px var(--sans); color: var(--paper); background: var(--ink); border: 1.5px solid var(--ink); border-radius: 3px; padding: 12px 22px; cursor: pointer; }
-.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
-.btn:disabled { cursor: not-allowed; background: var(--rule); border-color: var(--rule); color: var(--quiet); }
+.btn:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
+.btn[aria-disabled="true"] { cursor: progress; background: var(--rule); border-color: var(--rule); color: var(--quiet); }
 .btn.secondary { background: transparent; color: var(--ink); }
-.btn.secondary:hover:not(:disabled) { background: var(--desk); }
-.btn.secondary:disabled { color: var(--quiet); border-color: var(--rule); }
+.btn.secondary:hover:not([aria-disabled="true"]) { background: var(--desk); }
+.btn.secondary[aria-disabled="true"] { background: transparent; color: var(--quiet); border-color: var(--rule); }
 .quietlink { font: 400 var(--t-s)/20px var(--sans); color: var(--quiet); background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .quietlink:hover { color: var(--ink); }
 
@@ -107,7 +117,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .pair { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--u) calc(var(--u) * 5); margin: 4px 0 0; }
 .pair.stacked { flex-direction: column; gap: calc(var(--u) * 2); }
 .pair dt { font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
-.pair dd { margin: 0; min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.pair dd { margin: 0; min-width: 0; max-width: 100%; }
 .yours dd { color: var(--pen); }
 .correct dd { color: var(--mark); }
 .marked.right .correct dd { color: var(--ink); }
@@ -120,19 +130,21 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .optlist li { display: inline-flex; align-items: baseline; gap: 8px; color: var(--quiet); }
 .optlist li.chosen { color: var(--pen); }
 .optlist li.key { color: var(--mark); }
+.marked.right .optlist li.key { color: var(--ink); }
 .tag { font: 700 var(--t-xs)/16px var(--sans); }
 .because { margin: calc(var(--u) * 2) 0 0; padding-left: calc(var(--u) * 2); border-left: 2px solid var(--mark); font-style: italic; }
 .because b { font-style: normal; font-weight: 600; }
 
 .working { margin: calc(var(--u) * 3) 0 0; }
-.working h3 { margin: 0 0 var(--u); font: 600 var(--t-m)/24px var(--serif); }
+.working section { margin-top: var(--u); }
+.working h2 { margin: 0 0 var(--u); font: 600 var(--t-m)/24px var(--serif); }
 .working ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
 .working li { counter-increment: s; display: grid; grid-template-columns: 2rem minmax(0, 1fr); margin-bottom: calc(var(--u) * 1.5); }
 .working li::before { content: counter(s) "."; color: var(--quiet); }
 .working li > div { min-width: 0; }
 .working .katex-display { margin: var(--u) 0 0; text-align: left; }
 .working .katex-display > .katex { text-align: left; }
-.working-toggle { margin-top: var(--u); }
+.working-toggle { margin-top: 0; }
 
 .selfmark { margin-top: calc(var(--u) * 2.5); }
 .selfmark p { margin: 0 0 calc(var(--u) * 1.5); font-style: italic; color: var(--quiet); font-size: var(--t-m); line-height: 24px; }
@@ -147,7 +159,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 
 /* ---------- waiting, failed, over the ceiling ---------- */
 .waiting { padding-left: var(--hang); min-height: 20rem; }
-.waiting .lead { font-size: var(--t-xl); line-height: 36px; margin: 0 0 calc(var(--u) * 2); max-width: 30ch; }
+.waiting .lead { font-size: var(--t-xl); font-weight: 400; line-height: 36px; margin: 0 0 calc(var(--u) * 2); max-width: 30ch; text-wrap: balance; }
 .waiting .explain { margin: 0 0 calc(var(--u) * 3); max-width: 36rem; }
 .waiting .actions { margin-left: 0; margin-top: calc(var(--u) * 4); }
 .track { height: 2px; background: var(--rule); margin: calc(var(--u) * 3) 0 var(--u); max-width: 30rem; overflow: hidden; }
@@ -155,7 +167,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 @media (prefers-reduced-motion: no-preference) {
   .track span { transition: width 1s linear; }
 }
-.timing { font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--quiet); margin: 0; }
+.timing { font-variant-numeric: tabular-nums; font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--quiet); margin: 0; }
 
 /* ---------- skill map: the examiner's table ---------- */
 .map { border-left: 1px solid var(--rule); padding: calc(var(--u) * 7) calc(var(--u) * 3) calc(var(--u) * 5); font-size: var(--t-s); line-height: 20px; align-self: start; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; }
@@ -165,6 +177,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .map table { width: 100%; border-collapse: collapse; }
 .map th { font: 400 var(--t-xs)/16px var(--sans); color: var(--quiet); text-align: left; padding: 0 0 6px; border-bottom: 1px solid var(--rule); }
 .map th.n, .map td.n { text-align: right; }
+.map td:first-child { overflow-wrap: anywhere; }
 .map td { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); vertical-align: baseline; }
 .map td.n { font-variant-numeric: lining-nums tabular-nums; color: var(--quiet); padding-left: 8px; white-space: nowrap; }
 .map td.lv { white-space: nowrap; padding-left: 8px; font-variant-numeric: lining-nums tabular-nums; }
@@ -191,13 +204,21 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .pick span { font-family: var(--sans); font-size: var(--t-s); color: var(--quiet); }
 .pick:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 
+/* ---------- touch: every control at least 44 px tall ---------- */
+@media (pointer: coarse) {
+  .quietlink, .bar a, .toggle, .choice, .btn, .pick { min-height: 44px; }
+  .quietlink, .bar a { display: inline-flex; align-items: center; }
+}
+
 /* ---------- phone ---------- */
 @media (max-width: 820px) {
   body { font-size: 1.0625rem; line-height: 26px; padding: 0; }
   .app { margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .bar { padding: 12px 16px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
-  .layout > .map, .layout > .paper { grid-column: 1; grid-row: auto; }
+  /* The question comes first in the page; on a phone the one-line map is shown above it. */
+  .layout > .map { grid-column: 1; grid-row: 1; }
+  .layout > .paper { grid-column: 1; grid-row: 2; }
   .paper { padding: calc(var(--u) * 4) 16px calc(var(--u) * 6); }
   .map { position: static; max-height: none; overflow: visible; border-left: 0; border-bottom: 1px solid var(--rule); padding: 0 16px; }
   .mapline { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; font-family: var(--sans); }

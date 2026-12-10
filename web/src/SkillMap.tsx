@@ -45,7 +45,7 @@ export function SkillMap({ map, current, currentNote }: { map: CourseMap | null;
         <h2>Skill map</h2>
         <p className="note">Your level in each topic, 0 to {MAX_LEVEL}, and its share of the exam.</p>
         {map === null ? (
-          <p className="note">Loading the topics.</p>
+          <p className="note">Loading the topics…</p>
         ) : (
           <table>
             <thead>

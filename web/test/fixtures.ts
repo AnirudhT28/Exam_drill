@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Api, Course, CourseMap, Feedback, NextResult, StudentBlock } from "../src/api";
+import type { Api, CommitResult, Course, CourseMap, Feedback, NextResult, SelfMarkResult, StudentBlock } from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
 
@@ -24,7 +24,7 @@ export const block: StudentBlock = {
 };
 
 const part = (over: Partial<Feedback["parts"][number]> & { label: string }): Feedback["parts"][number] => ({
-  right: true, reason: "", yourAnswer: "", correctAnswer: "", mistake: null, steps: [], decidingStep: "", ...over,
+  right: true, reason: "", yourAnswer: "", correctAnswer: "", mistake: null, steps: [], decidingStep: "", correctChoice: null, yourChoice: null, ...over,
 });
 
 export const feedback: Feedback = {
@@ -32,7 +32,7 @@ export const feedback: Feedback = {
   parts: [
     part({ label: "a", yourAnswer: "8pi", correctAnswer: "25.1327", steps: ["Volume step."] }),
     part({
-      label: "b", right: false, yourAnswer: "$0$", correctAnswer: "$12\\pi$", mistake: "taking the normal component to be zero on the disc",
+      label: "b", right: false, yourAnswer: "$0$", correctAnswer: "$12\\pi$", correctChoice: 2, yourChoice: 1, mistake: "taking the normal component to be zero on the disc",
       steps: ["On the disc the normal is $\\mathbf{k}$.", "So the flux is $3 \\cdot 4\\pi = 12\\pi$."],
     }),
     part({ label: "c", yourAnswer: "\\int_0^{2\\pi}\\int_0^2\\int_{r^2}^4 r\\,dz\\,dr\\,d\\theta", correctAnswer: "same" }),
@@ -49,16 +49,19 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
     map: vi.fn(async () => map),
     next: vi.fn(async () => results[Math.min(at++, results.length - 1)]!),
     skipTopic: vi.fn(async (): Promise<NextResult> => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 })),
-    commit: vi.fn(async () => ({ state: "marked" as const, feedback })),
-    selfMark: vi.fn(async (): Promise<Feedback> => ({
-      ...feedback, evidence: "neutral",
-      parts: feedback.parts.map((p) => (p.label === "d" ? { ...p, right: true, reason: "marked right by the student", selfMarked: true } : p)),
+    commit: vi.fn(async (): Promise<CommitResult> => ({ state: "marked", feedback })),
+    selfMark: vi.fn(async (): Promise<SelfMarkResult> => ({
+      state: "marked",
+      feedback: {
+        ...feedback,
+        parts: feedback.parts.map((p) => (p.label === "d" ? { ...p, right: true, reason: "marked right by the student", selfMarked: true } : p)),
+      },
     })),
     report: vi.fn(async () => ({ ok: true })),
     figures: vi.fn(async () => []),
     setExcluded: vi.fn(async () => {}),
     figureUrl: (id: number) => `/api/figures/${id}/image`,
-    ...over,
   } satisfies Api;
-  return api;
+  // An override replaces a mock; the type keeps the mocks so tests can set their next results.
+  return { ...api, ...over } as typeof api;
 }

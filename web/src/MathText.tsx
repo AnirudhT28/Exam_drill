@@ -1,6 +1,6 @@
-import katex from "katex";
+import katex, { type KatexOptions } from "katex";
 import "katex/dist/katex.min.css";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type Piece = { kind: "text"; text: string } | { kind: "math"; tex: string; display: boolean; raw: string };
 
@@ -46,18 +46,65 @@ export function splitMath(text: string): Piece[] {
   return pieces;
 }
 
+/** Limits on every render, so model text cannot draw a huge rule or expand macros without end. */
+const LIMITS: KatexOptions = { strict: "ignore", maxSize: 20, maxExpand: 200 };
+
+class Blocked extends Error {}
+
 /**
- * KaTeX's HTML for one TeX span, or null when KaTeX cannot render it. The first call only asks whether the TeX parses:
- * with throwOnError off, KaTeX would set an unknown command in red inside otherwise good output.
+ * KaTeX's HTML for one TeX span, or null when KaTeX cannot render it. The first call only asks whether the TeX parses and
+ * uses no command that needs trust: with throwOnError and trust off, KaTeX would instead set such a command in red inside
+ * otherwise good output. The HTML placed in the page is from the second call.
  */
 function render(tex: string, display: boolean): string | null {
   try {
-    katex.renderToString(tex, { displayMode: display, throwOnError: true, trust: false, strict: "ignore" });
-    const html = katex.renderToString(tex, { displayMode: display, throwOnError: false, trust: false, strict: "ignore" });
-    return html.includes("katex-error") ? null : html;
+    katex.renderToString(tex, {
+      ...LIMITS, displayMode: display, throwOnError: true,
+      trust: () => {
+        throw new Blocked();
+      },
+    });
+    return katex.renderToString(tex, { ...LIMITS, displayMode: display, throwOnError: false, trust: false });
   } catch {
     return null;
   }
+}
+
+/**
+ * A box that scrolls sideways when its content is wider than it; only then is it a named, keyboard-focusable region.
+ * `inline` keeps it in the line of text.
+ */
+export function Scroller({ label, className, inline, children, html }: {
+  label: string; className?: string; inline?: boolean; children?: ReactNode; html?: string;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setWide(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [html, children]);
+  const props = {
+    ref: (el: HTMLElement | null) => {
+      ref.current = el;
+    },
+    className: ["scroller", inline ? "inline" : "", className ?? ""].join(" ").trim(),
+    translate: html === undefined ? undefined : ("no" as const),
+    ...(wide ? { tabIndex: 0, role: "region", "aria-label": `${label}, scrolls sideways` } : {}),
+    // The only markup placed in the page: KaTeX's own output for one TeX span, rendered with trust off.
+    ...(html === undefined ? { children } : { dangerouslySetInnerHTML: { __html: html } }),
+  };
+  return inline ? <span {...props} /> : <div {...props} />;
+}
+
+/** A Scroller for one KaTeX span; always a span, since maths sits inside paragraphs. */
+function MathSpan({ html, display }: { html: string; display: boolean }) {
+  return <Scroller label="Formula" inline className={display ? "math-display" : "math"} html={html} />;
 }
 
 /** Model or student text with its `$` maths set by KaTeX. Everything else, and any span KaTeX cannot set, is plain text. */
@@ -70,8 +117,7 @@ export function MathText({ text }: { text: string }) {
     <>
       {pieces.map((p, i) => {
         if (p.kind === "text" || p.html === null) return <span key={i}>{p.kind === "text" ? p.text : p.raw}</span>;
-        // The only markup placed in the page: KaTeX's own output for one TeX span, rendered with trust off.
-        return <span key={i} className={p.display ? "math-display" : "math"} dangerouslySetInnerHTML={{ __html: p.html }} />;
+        return <MathSpan key={i} html={p.html} display={p.display} />;
       })}
     </>
   );

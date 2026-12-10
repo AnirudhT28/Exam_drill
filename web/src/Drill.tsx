@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Answer, Api, Course, CourseMap, Feedback as FeedbackData, NextResult, StudentBlock, StudentPart } from "./api";
-import { Feedback, letter, letters, type Entered, type EnteredPart } from "./Feedback";
-import { FigurePlate } from "./Figures";
-import { asMath, MathText } from "./MathText";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type StudentBlock, type StudentPart } from "./api";
+import { Feedback, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
+import { asMath, MathText, Scroller } from "./MathText";
 import { SkillMap } from "./SkillMap";
 
 /** About how long a question takes to prepare when none is ready, in seconds. */
 const USUAL_SECONDS = 30;
 const POLL_MS = 1000;
+const NBSP = " ";
 
 type Screen =
   | { kind: "loading" }
@@ -16,25 +16,53 @@ type Screen =
   | { kind: "preparing"; topic: string; sinceSeconds: number }
   | { kind: "failed"; reason: string; topic: string | null }
   | { kind: "over ceiling" }
-  | { kind: "offline" };
+  | { kind: "offline" }
+  | { kind: "server error" };
 
 const money = (n: number) => `$${n.toFixed(2)}`;
+const SERVER_ERROR = "Something went wrong on the server.";
 
-/** The running head of the page: the course, where the student is, and the other view. */
-export function Bar({ course, status, children }: { course: Course; status?: string; children?: ReactNode }) {
+/** The running head of the page: a skip link, the course, where the student is, and the other view. */
+export function Bar({ course, status, skipTo, children }: { course: Course; status?: string; skipTo: string; children?: ReactNode }) {
   return (
-    <header className="bar">
-      <span><strong>{course.name}</strong> <span className="course">exam drill</span></span>
-      <span className="barright">
-        {status && <span>{status}</span>}
-        {children}
-      </span>
-    </header>
+    <>
+      <a className="skip" href={`#${skipTo}`}>Skip to the {skipTo === "question" ? "question" : "figures"}</a>
+      <header className="bar">
+        <span><strong>{course.name}</strong> <span className="course">exam drill</span></span>
+        <nav className="barright" aria-label="Views">
+          {status && <span>{status}</span>}
+          {children}
+        </nav>
+      </header>
+    </>
+  );
+}
+
+/** Wider than this (width over height), a figure is a grid of small pictures: it keeps its size and scrolls in its plate. */
+const WIDE = 1.6;
+
+/** A figure on its white plate. A wide figure scrolls inside the plate, never the page. */
+export function FigurePlate({ src, alt, lazy }: { src: string; alt: string; lazy?: boolean }) {
+  const [wide, setWide] = useState(false);
+  return (
+    <div className="mat">
+      <Scroller label={alt} className={wide ? "plate wide" : "plate"}>
+        <img
+          src={src} alt={alt} width={400} height={300} loading={lazy ? "lazy" : undefined}
+          onLoad={(e) => setWide(e.currentTarget.naturalWidth > WIDE * e.currentTarget.naturalHeight)}
+        />
+      </Scroller>
+    </div>
   );
 }
 
 /** The line above the block: topic, question type and difficulty, separated by commas. */
 const quietLine = (block: StudentBlock) => [block.topic, block.type, `${block.difficulty} level`].filter((s) => s.trim() !== "").join(", ");
+
+/** The attributes every answer field shares: no capitals, corrections or suggestions from the browser. */
+const fieldProps = (label: string) => ({
+  id: `answer-${label}`, name: `answer-${label}`, autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false,
+});
 
 function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered: EnteredPart | undefined; onChange: (e: EnteredPart) => void }) {
   const id = `answer-${part.label}`;
@@ -49,7 +77,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
         <div className="answer choicerow" role="radiogroup" aria-labelledby={`prompt-${part.label}`}>
           {part.choices.map((choice, i) => (
             <label key={i} className="choice">
-              <input type="radio" name={id} checked={entered?.choice === i} onChange={() => onChange({ choice: i })} />
+              <input type="radio" id={`${id}-${i}`} name={id} checked={entered?.choice === i} onChange={() => onChange({ choice: i })} />
               <MathText text={choice} />
             </label>
           ))}
@@ -61,7 +89,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
           <div className="aline">
             {name}
             <input
-              className="write" id={id} type="text" autoComplete="off" spellCheck={false} aria-describedby={`${id}-hint`}
+              {...fieldProps(part.label)} className="write" type="text" aria-describedby={`${id}-hint`}
               value={entered?.text ?? ""} onChange={(e) => onChange({ text: e.currentTarget.value })}
             />
             {part.unit.trim() !== "" && <span className="unit"><MathText text={part.unit} /></span>}
@@ -76,7 +104,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
           <div className="aline">
             {name}
             <textarea
-              className="write wide" id={id} rows={1} spellCheck={false} autoComplete="off" value={text}
+              {...fieldProps(part.label)} className="write wide" rows={1} value={text}
               onChange={(e) => {
                 grow(e.currentTarget);
                 onChange({ text: e.currentTarget.value });
@@ -84,7 +112,9 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
             />
           </div>
           {text.trim() !== "" && (
-            <div className="preview"><span className="lab">Reads as</span><MathText text={asMath(text)} /></div>
+            <Scroller label="Preview of your formula" className="preview">
+              <span className="lab">Reads as</span><MathText text={asMath(text)} />
+            </Scroller>
           )}
         </div>
       );
@@ -94,7 +124,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
         <div className="answer">
           {name}
           <textarea
-            className="writebox" id={id} rows={4} value={entered?.text ?? ""} aria-describedby={`${id}-hint`}
+            {...fieldProps(part.label)} className="writebox" rows={4} value={entered?.text ?? ""} aria-describedby={`${id}-hint`}
             onChange={(e) => {
               grow(e.currentTarget);
               onChange({ text: e.currentTarget.value });
@@ -107,6 +137,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
 }
 
 const filled = (part: StudentPart, e: EnteredPart | undefined) => (part.kind === "choice" ? e?.choice !== undefined : (e?.text ?? "").trim() !== "");
+const needed = (part: StudentPart) => part.kind === "choice" || part.kind === "value";
 
 function answersFor(block: StudentBlock, entered: Entered): Answer[] {
   return block.parts.map((part): Answer => {
@@ -117,29 +148,47 @@ function answersFor(block: StudentBlock, entered: Entered): Answer[] {
   });
 }
 
-/** The setup and figure of a block, set like the top of a printed question. */
-function BlockHead({ api, block }: { api: Api; block: StudentBlock }) {
+type Heading = RefObject<HTMLHeadingElement | null>;
+
+/** The heading, setup and figure of a block, set like the top of a printed question. */
+function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; heading: Heading }) {
+  const alt = block.figure?.description.trim() || "Figure for this question";
   return (
     <>
-      <p className="runhead">{quietLine(block)}</p>
+      <h1 className="runhead" ref={heading} tabIndex={-1}>{quietLine(block)}</h1>
       <div className="setup"><p><MathText text={block.setup} /></p></div>
       {block.figure && (
         <figure className="fig">
-          <FigurePlate src={api.figureUrl(block.figure.id)} alt="The figure for this question" />
+          <FigurePlate src={api.figureUrl(block.figure.id)} alt={alt} />
         </figure>
       )}
     </>
   );
 }
 
-function Answering({ api, block, entered, setEntered, onCommit, sending, problem }: {
-  api: Api; block: StudentBlock; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void; sending: boolean; problem: string | null;
+function Answering({ api, block, heading, entered, setEntered, onCommit, sending, problem }: {
+  api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
+  sending: boolean; problem: string | null;
 }) {
-  const ready = block.parts.every((p) => (p.kind === "choice" || p.kind === "value" ? filled(p, entered[p.label]) : true));
+  const [askedEarly, setAskedEarly] = useState(false);
+  const missing = block.parts.filter((p) => needed(p) && !filled(p, entered[p.label]));
+  const note = askedEarly && missing.length > 0
+    ? `Answer ${missing.length === 1 ? "part" : "parts"} ${letters(missing.map((p) => p.label))} before checking.`
+    : null;
+  const check = () => {
+    if (sending) return;
+    if (missing.length > 0) {
+      setAskedEarly(true);
+      const first = missing[0]!;
+      document.getElementById(first.kind === "choice" ? `answer-${first.label}-0` : `answer-${first.label}`)?.focus();
+      return;
+    }
+    onCommit();
+  };
   return (
     <>
-      <BlockHead api={api} block={block} />
-      <ol className="parts">
+      <BlockHead api={api} block={block} heading={heading} />
+      <ol className="parts" role="list">
         {block.parts.map((part) => (
           <li className="part" key={part.label} aria-label={`Part ${letter(part.label)}`}>
             <span className="letter">{letter(part.label)}</span>
@@ -151,55 +200,41 @@ function Answering({ api, block, entered, setEntered, onCommit, sending, problem
         ))}
       </ol>
       <div className="actions">
-        <button type="button" className="btn" disabled={!ready || sending} onClick={onCommit}>Check answers</button>
-        {sending && <span className="quiet" role="status">Checking your answers.</span>}
-        {!ready && !sending && <span className="quiet small">Answer every choice and number part to check.</span>}
+        <button type="button" className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
+          Check answers
+        </button>
+        {sending && <span className="quiet small">Checking your answers…</span>}
+        {note && <span className="problem" id="check-note">{note}</span>}
       </div>
       {problem && <p className="problem actions-note" role="alert">{problem}</p>}
     </>
   );
 }
 
-function Preparing({ topic, sinceSeconds }: { topic: string; sinceSeconds: number }) {
+function Preparing({ topic, sinceSeconds, heading }: { topic: string; sinceSeconds: number; heading: Heading }) {
   const filledShare = Math.min(1, sinceSeconds / USUAL_SECONDS);
   return (
-    <div className="waiting">
-      <div aria-live="polite">
+    <>
+      <h1 className="runhead" ref={heading} tabIndex={-1}>Next: {topic}</h1>
+      <div className="waiting">
         <p className="lead">Writing a question on {topic}, then solving it a second time to check the answer.</p>
+        <p className="explain">A question is shown only when both solutions agree. If they do not, it is thrown away.</p>
+        <div className="track" aria-hidden="true"><span style={{ width: `${filledShare * 100}%` }} /></div>
+        <p className="timing">
+          {sinceSeconds === 1 ? `1${NBSP}second` : `${sinceSeconds}${NBSP}seconds`} so far. This usually takes about {USUAL_SECONDS}.
+        </p>
       </div>
-      <p className="explain">A question is shown only when both solutions agree. If they do not, it is thrown away.</p>
-      <div className="track" aria-hidden="true"><span style={{ width: `${filledShare * 100}%` }} /></div>
-      <p className="timing">
-        {sinceSeconds === 1 ? "1 second" : `${sinceSeconds} seconds`} so far. This usually takes about {USUAL_SECONDS}.
-      </p>
-    </div>
+    </>
   );
 }
 
-function Failed({ reason, topic, onRetry, onSkip }: { reason: string; topic: string | null; onRetry: () => void; onSkip: () => void }) {
+/** A state with no question: a headline, what it means, and what to do. */
+function Stop({ title, heading, children, actions }: { title: string; heading: Heading; children: ReactNode; actions: ReactNode }) {
   return (
-    <div className="waiting" role="alert">
-      <p className="lead">{topic ? `No question on ${topic} this time.` : "No question this time."}</p>
-      <p className="explain">{reason}</p>
-      <div className="actions">
-        <button type="button" className="btn secondary" onClick={onRetry}>Try again</button>
-        <button type="button" className="btn" onClick={onSkip}>Another topic</button>
-      </div>
-    </div>
-  );
-}
-
-function OverCeiling({ map, onRetry }: { map: CourseMap | null; onRetry: () => void }) {
-  return (
-    <div className="waiting" role="alert">
-      <p className="lead">This month's spending limit is reached, so no new question can be prepared.</p>
-      <p className="explain">
-        {map ? `${money(map.spentThisMonth)} of ${money(map.ceiling)} spent this month. ` : ""}
-        New questions can be prepared again next month, or once the limit is raised.
-      </p>
-      <div className="actions">
-        <button type="button" className="btn secondary" onClick={onRetry}>Try again</button>
-      </div>
+    <div className="waiting">
+      <h1 className="lead" ref={heading} tabIndex={-1}>{title}</h1>
+      <p className="explain">{children}</p>
+      <div className="actions">{actions}</div>
     </div>
   );
 }
@@ -211,10 +246,16 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
   const [shownIds, setShownIds] = useState<number[]>([]);
   const lastTopic = useRef<string | null>(null);
   const shownId = useRef<number | null>(null);
+  const preparing = useRef<string | null>(null);
   const alive = useRef(true);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  /** Writes into the page's one live region; the same words twice are still read out. */
+  const say = useCallback((words: string) => setSaid((old) => (old === words ? `${words}${NBSP}` : words)), []);
 
   const loadMap = useCallback(async () => {
     try {
@@ -229,36 +270,48 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   const show = useCallback((result: NextResult) => {
     if (!alive.current) return;
     setProblem(null);
+    if (result.state !== "preparing") preparing.current = null;
     switch (result.state) {
       case "block":
         lastTopic.current = result.block.topic;
         setShownIds((ids) => (ids.includes(result.block.questionId) ? ids : [...ids, result.block.questionId]));
         // Typed answers stay while the same block is shown again, for instance after a failed commit.
-        if (shownId.current !== result.block.questionId) setEntered({});
+        if (shownId.current !== result.block.questionId) {
+          setEntered({});
+          say(`New question: ${result.block.topic}.`);
+        }
         shownId.current = result.block.questionId;
         setScreen({ kind: "answering", block: result.block });
         break;
       case "preparing":
+        // Announced once per wait, not on every poll.
+        if (preparing.current !== result.topic) say(`Writing a question on ${result.topic}…`);
+        preparing.current = result.topic;
         lastTopic.current = result.topic;
         setScreen({ kind: "preparing", topic: result.topic, sinceSeconds: result.sinceSeconds });
         break;
       case "failed":
+        say(`No question this time. ${result.reason}`);
         setScreen({ kind: "failed", reason: result.reason, topic: lastTopic.current });
+        lastTopic.current = null;
         break;
       case "over ceiling":
         void loadMap();
+        say("This month’s spending limit is reached.");
         setScreen({ kind: "over ceiling" });
         break;
     }
-  }, [loadMap]);
+  }, [loadMap, say]);
 
   const request = useCallback(async (call: () => Promise<NextResult>) => {
     try {
       show(await call());
-    } catch {
-      if (alive.current) setScreen({ kind: "offline" });
+    } catch (error) {
+      if (!alive.current) return;
+      say(error instanceof ApiError ? SERVER_ERROR : "The drill server did not answer.");
+      setScreen({ kind: error instanceof ApiError ? "server error" : "offline" });
     }
-  }, [show]);
+  }, [show, say]);
 
   const next = useCallback(() => request(() => api.next(course.id)), [request, api, course.id]);
 
@@ -274,44 +327,66 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   // While a question is being prepared, ask again once a second; not while the tab is hidden.
   useEffect(() => {
     if (screen.kind !== "preparing") return;
-    let timer: number | undefined;
     const poll = () => {
       if (document.hidden) document.addEventListener("visibilitychange", poll, { once: true });
       else void next();
     };
-    timer = window.setTimeout(poll, POLL_MS);
+    const timer = window.setTimeout(poll, POLL_MS);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", poll);
     };
   }, [screen, next]);
 
+  // A new view takes the place of the one that held focus: focus goes to its heading, at the top of the page.
+  const view = screen.kind === "answering" || screen.kind === "feedback" ? `${screen.kind}:${screen.block.questionId}` : screen.kind;
+  useEffect(() => {
+    if (!heading.current) return;
+    heading.current.focus({ preventScroll: true });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [view]);
+
+  const current = screen.kind === "answering" || screen.kind === "feedback" ? screen.block.topic
+    : screen.kind === "preparing" ? screen.topic
+    : null;
+  useEffect(() => {
+    document.title = current && screen.kind !== "preparing" ? `${current}: exam drill` : screen.kind === "preparing" ? "Preparing a question: exam drill" : "Exam drill";
+  }, [current, screen.kind]);
+
   const commit = async () => {
     if (screen.kind !== "answering" || sending) return;
     const { block } = screen;
-    const empty = block.parts.filter((p) => (p.kind === "expression" || p.kind === "self_marked") && !filled(p, entered[p.label]));
+    const empty = block.parts.filter((p) => !needed(p) && !filled(p, entered[p.label]));
     if (empty.length > 0) {
       const which = empty.length === 1 ? `Part ${letters(empty.map((p) => p.label))} has` : `Parts ${letters(empty.map((p) => p.label))} have`;
       if (!window.confirm(`${which} no answer and will be marked wrong. Check your answers anyway?`)) return;
     }
     setSending(true);
     setProblem(null);
+    say("Checking your answers…");
     try {
       const result = await api.commit(course.id, block.questionId, answersFor(block, entered));
       if (!alive.current) return;
       if (result.state === "marked") {
+        say(`Marked. ${tally(result.feedback)}`);
         setScreen({ kind: "feedback", block, feedback: result.feedback });
         void loadMap();
       } else if (result.state === "over ceiling") {
         const m = await loadMap();
         setProblem(
-          `This month's spending limit is reached${m ? ` (${money(m.spentThisMonth)} of ${money(m.ceiling)})` : ""}, so a typed formula cannot be checked. Your answers are kept here.`,
+          `This month’s spending limit is reached${m ? ` (${money(m.spentThisMonth)} of ${money(m.ceiling)})` : ""}, so a typed formula cannot be checked. Your answers are kept here.`,
         );
       } else {
         await next();
+        setProblem("This question was closed in another tab. Here is the next one.");
       }
-    } catch {
-      if (alive.current) setProblem("Your answers could not be sent. They are kept here; check them again in a moment.");
+    } catch (error) {
+      if (alive.current) {
+        setProblem(error instanceof ApiError
+          ? `${SERVER_ERROR} Your answers are kept here; try again.`
+          : "Your answers could not be sent. They are kept here; check them again in a moment.");
+      }
     } finally {
       if (alive.current) setSending(false);
     }
@@ -319,8 +394,20 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
 
   const selfMark = async (label: string, right: boolean) => {
     if (screen.kind !== "feedback") return;
-    const feedback = await api.selfMark(course.id, screen.block.questionId, label, right);
+    const { block } = screen;
+    const result = await api.selfMark(course.id, block.questionId, label, right);
     if (!alive.current) return;
+    let feedback: FeedbackData;
+    if (result.state === "marked") {
+      feedback = result.feedback;
+      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(feedback)}`);
+    } else {
+      // Already marked, perhaps in another tab: the stored feedback comes back from a repeated commit.
+      const stored = await api.commit(course.id, block.questionId, answersFor(block, entered));
+      if (stored.state !== "marked") return;
+      feedback = stored.feedback;
+      setProblem(`Part ${letter(label)} was already marked.`);
+    }
     setScreen((s) => (s.kind === "feedback" && s.block.questionId === feedback.questionId ? { ...s, feedback } : s));
     void loadMap();
   };
@@ -328,68 +415,85 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
   const report = async () => {
     if (screen.kind !== "feedback") return;
     try {
-      await api.report(course.id, screen.block.questionId);
-    } catch {
-      setProblem("The report could not be sent. Try again.");
+      const { ok } = await api.report(course.id, screen.block.questionId);
+      if (!ok) {
+        setProblem("This question could not be reported. It may have been reported already.");
+        return;
+      }
+    } catch (error) {
+      setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
       return;
     }
     void loadMap();
     await next();
   };
 
-  const current = screen.kind === "answering" || screen.kind === "feedback" ? screen.block.topic
-    : screen.kind === "preparing" ? screen.topic
-    : null;
-  const status = shownIds.length > 0 ? `Question ${shownIds.length} this session` : undefined;
-
+  const tryAgain = <button type="button" className="btn" onClick={() => void next()}>Try again</button>;
   let body: ReactNode;
   switch (screen.kind) {
     case "loading":
-      body = <p className="quiet">Loading.</p>;
+      body = <h1 className="runhead" ref={heading} tabIndex={-1}>Loading…</h1>;
       break;
     case "answering":
-      body = <Answering api={api} block={screen.block} entered={entered} setEntered={setEntered} onCommit={commit} sending={sending} problem={problem} />;
+      body = (
+        <Answering
+          api={api} block={screen.block} heading={heading} entered={entered} setEntered={setEntered} onCommit={() => void commit()}
+          sending={sending} problem={problem}
+        />
+      );
       break;
     case "feedback":
       body = (
         <>
-          <BlockHead api={api} block={screen.block} />
-          <Feedback block={screen.block} answers={entered} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => void next()} onReport={() => void report()} />
+          <BlockHead api={api} block={screen.block} heading={heading} />
+          <Feedback block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => void next()} onReport={() => void report()} />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
         </>
       );
       break;
     case "preparing":
-      body = (
-        <>
-          <p className="runhead">Next: {screen.topic}</p>
-          <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} />
-        </>
-      );
+      body = <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} heading={heading} />;
       break;
     case "failed":
-      body = <Failed reason={screen.reason} topic={screen.topic} onRetry={() => void next()} onSkip={() => void request(() => api.skipTopic(course.id))} />;
+      body = (
+        <Stop
+          title={screen.topic ? `No question on ${screen.topic} this time.` : "No question this time."} heading={heading}
+          actions={<>
+            <button type="button" className="btn secondary" onClick={() => void next()}>Try again</button>
+            <button type="button" className="btn" onClick={() => void request(() => api.skipTopic(course.id))}>Another topic</button>
+          </>}
+        >
+          {screen.reason}
+        </Stop>
+      );
       break;
     case "over ceiling":
-      body = <OverCeiling map={map} onRetry={() => void next()} />;
+      body = (
+        <Stop title="This month’s spending limit is reached, so no new question can be prepared." heading={heading} actions={tryAgain}>
+          {map ? `${money(map.spentThisMonth)} of ${money(map.ceiling)} spent this month. ` : ""}
+          New questions can be prepared again next month, or once the limit is raised.
+        </Stop>
+      );
       break;
     case "offline":
       body = (
-        <div className="waiting" role="alert">
-          <p className="lead">The drill server did not answer.</p>
-          <p className="explain">Check that it is still running (npm start), then try again.</p>
-          <div className="actions"><button type="button" className="btn" onClick={() => void next()}>Try again</button></div>
-        </div>
+        <Stop title="The drill server did not answer." heading={heading} actions={tryAgain}>
+          Check that it is still running (<code translate="no">npm start</code>), then try again.
+        </Stop>
       );
+      break;
+    case "server error":
+      body = <Stop title={SERVER_ERROR} heading={heading} actions={tryAgain}>The question could not be loaded. Try again in a moment.</Stop>;
       break;
   }
 
   return (
     <section className="app" aria-label="Exam drill">
-      <Bar course={course} status={status}>{nav}</Bar>
+      <Bar course={course} status={shownIds.length > 0 ? `Question ${shownIds.length} this session` : undefined} skipTo="question">{nav}</Bar>
+      <p className="sr" aria-live="polite">{said}</p>
       <div className="layout">
+        <main className="paper" id="question" tabIndex={-1}><div className="measure">{body}</div></main>
         <SkillMap map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"} />
-        <main className="paper"><div className="measure">{body}</div></main>
       </div>
     </section>
   );

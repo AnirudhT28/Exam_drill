@@ -27,8 +27,7 @@ function apiServer(): Plugin {
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [react(), apiServer()],
-  // KaTeX and React together are about 500 kB; this is a local page, so one chunk is fine.
-  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 700 },
+  build: { outDir: "dist", emptyOutDir: true },
   server: {
     proxy: {
       "/api": {

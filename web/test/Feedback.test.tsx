@@ -7,11 +7,9 @@ import { block, feedback } from "./fixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const chosen = { a: { text: "8pi" }, b: { choice: 1 }, c: { text: "\\int r" }, d: { text: "The field points inward." } };
-
 function show(data: FeedbackData = feedback, over: Partial<Parameters<typeof Feedback>[0]> = {}) {
   const props = {
-    block, answers: chosen, feedback: data, onSelfMark: vi.fn(async () => {}), onNext: vi.fn(), onReport: vi.fn(), ...over,
+    block, feedback: data, onSelfMark: vi.fn(async () => {}), onNext: vi.fn(), onReport: vi.fn(), ...over,
   };
   render(<Feedback {...props} />);
   return props;
@@ -44,12 +42,37 @@ describe("feedback", () => {
     expect(within(b).getAllByRole("listitem").length).toBeGreaterThanOrEqual(6);
   });
 
-  it("a right part keeps its working behind a button", async () => {
+  it("a right part keeps its working behind a button that stays in place and says whether it is open", async () => {
     const user = userEvent.setup();
     show();
-    expect(within(partOf("a")).queryByText("Volume step.")).toBeNull();
-    await user.click(within(partOf("a")).getByRole("button", { name: "Show the working for (a)" }));
-    expect(within(partOf("a")).getByText("Volume step.")).toBeTruthy();
+    const toggle = within(partOf("a")).getByRole("button", { name: "Show the working for (a)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(partOf("a")).getByText("Volume step.").closest("[hidden]")).not.toBeNull();
+    await user.click(toggle);
+    expect(toggle.isConnected).toBe(true);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(toggle.getAttribute("aria-controls")!)?.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-label")).toBe("Hide the working for (a)");
+  });
+
+  it("a wrong part's working is open, under a heading one level below the page's", () => {
+    show();
+    const b = partOf("b");
+    expect(within(b).getByRole("button", { name: "Hide the working for (b)" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(b).getByRole("heading", { level: 2, name: "Working" })).toBeTruthy();
+  });
+
+  it("the correct choice is found by its index, and is in ink on a right part", () => {
+    const same = { ...block, parts: block.parts.map((p) => (p.label === "b" ? { ...p, choices: ["$1$", "$1$", "$2$", "$1$"] } : p)) };
+    const right = {
+      ...feedback,
+      parts: feedback.parts.map((p) => (p.label === "b" ? { ...p, right: true, correctChoice: 3, yourChoice: 3, correctAnswer: "$1$", mistake: null } : p)),
+    };
+    render(<Feedback block={same} feedback={right} onSelfMark={vi.fn(async () => {})} onNext={vi.fn()} onReport={vi.fn()} />);
+    const rows = within(within(partOf("b")).getByRole("list", { name: "Choices" })).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent?.includes("correct"))).toEqual([false, false, false, true]);
+    expect(rows[3]!.closest(".marked.right")).not.toBeNull();
   });
 
   it("a self-marked part shows the model answer and the two marks, and the mark is given once", async () => {
@@ -61,11 +84,20 @@ describe("feedback", () => {
     expect(within(d).getByText(/MODEL ANSWER/)).toBeTruthy();
     expect(within(d).getByText("The field points inward.")).toBeTruthy();
     await user.click(within(d).getByRole("button", { name: "I had this right" }));
-    expect(within(d).getByRole("button", { name: "I had this wrong" })).toHaveProperty("disabled", true);
+    expect(within(d).getByRole("button", { name: "I had this wrong" }).getAttribute("aria-disabled")).toBe("true");
     await user.click(within(d).getByRole("button", { name: "I had this right" }));
     expect(onSelfMark).toHaveBeenCalledTimes(1);
     expect(onSelfMark).toHaveBeenCalledWith("d", true);
     finish();
+  });
+
+  it("after the self-mark, focus moves to the part's new verdict", () => {
+    const props = { block, feedback, onSelfMark: vi.fn(async () => {}), onNext: vi.fn(), onReport: vi.fn() };
+    const { rerender } = render(<Feedback {...props} />);
+    const marked = { ...feedback, parts: feedback.parts.map((p) => (p.label === "d" ? { ...p, right: true, selfMarked: true } : p)) };
+    rerender(<Feedback {...props} feedback={marked} />);
+    expect(document.activeElement?.textContent).toBe("Right. (your own mark)");
+    expect(partOf("d").contains(document.activeElement)).toBe(true);
   });
 
   it("after the self-mark the part shows the student's mark", () => {
@@ -78,14 +110,14 @@ describe("feedback", () => {
 
   it("ends with a tally of the parts to revisit and the level line", () => {
     show();
-    expect(screen.getByText(/Two parts to revisit:/).textContent).toBe("Two parts to revisit: (b) and (d).");
+    expect(screen.getByText(/parts to revisit:/).textContent).toBe("2 parts to revisit: (b) and (d).");
     expect(screen.getByText(/Your level in/).textContent).toBe("Your level in Flux, Stokes and Divergence stays at 2.");
   });
 
   it("says when the level changes, and when every part is right", () => {
     const allRight = { ...feedback, parts: feedback.parts.map((p) => ({ ...p, right: true, selfMarked: true })), level: { ...feedback.level, after: 3 } };
     show(allRight);
-    expect(screen.getByText("All four parts right.")).toBeTruthy();
+    expect(screen.getByText("All 4 parts right.")).toBeTruthy();
     expect(screen.getByText(/Your level in/).textContent).toBe("Your level in Flux, Stokes and Divergence goes up from 2 to 3.");
   });
 

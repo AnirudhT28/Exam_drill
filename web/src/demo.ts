@@ -22,7 +22,7 @@ const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURICom
 const topics: Array<[string, number, number]> = [
   ["Vectors and planes", 3, 6], ["Limits and continuity", 2, 5], ["Partial derivatives and the chain rule", 2, 8], ["Optimization", 1, 6],
   ["Multiple integrals", 2, 14], ["Change of variables", 2, 7], ["Parametric curves and line integrals", 3, 8],
-  ["Conservative fields and Green's theorem", 2, 10], ["Parametric surfaces", 1, 9], ["Flux, Stokes and Divergence", 2, 15],
+  ["Conservative fields and Green’s theorem", 2, 10], ["Parametric surfaces", 1, 9], ["Flux, Stokes and Divergence", 2, 15],
   ["Vector field plots", 4, 5], ["Graphs and level sets", 3, 4], ["Contour maps", 2, 3],
 ];
 
@@ -30,7 +30,8 @@ export function demoApi(state: string): Api {
   const params = new URLSearchParams(location.search);
   const written = params.has("written");
   const block: StudentBlock = {
-    questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam", figure: { id: 1 },
+    questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam",
+    figure: { id: 1, description: "A paraboloid bowl with its vertex at the origin, closed at the top by a flat disc at z = 4." },
     setup: "Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\\mathbf{F} = \\langle x z,\\; y z,\\; 3 \\rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.",
     parts: [
       { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "" },
@@ -39,13 +40,13 @@ export function demoApi(state: string): Api {
       ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "" }] : []),
     ],
   };
-  const common = { reason: "", mistake: null, decidingStep: "" };
+  const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
     questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 },
     parts: [
       { ...common, label: "a", right: true, yourAnswer: "128pi/3", correctAnswer: "134.041", steps: ["$\\operatorname{div}\\mathbf{F} = 2z$.", "$\\displaystyle\\int_0^{2\\pi}\\!\\int_0^2\\!\\int_{r^2}^4 2z\\,r\\,dz\\,dr\\,d\\theta = \\frac{128\\pi}{3}$."] },
       {
-        ...common, label: "b", right: false, yourAnswer: "$0$", correctAnswer: "$12\\pi$", mistake: "taking $\\mathbf{F}\\cdot\\mathbf{k}$ to be zero on the disc",
+        ...common, label: "b", right: false, yourAnswer: "$0$", correctAnswer: "$12\\pi$", correctChoice: 2, yourChoice: 1, mistake: "taking $\\mathbf{F}\\cdot\\mathbf{k}$ to be zero on the disc",
         steps: [
           "On the top disc $z = 4$ and the upward normal is $\\mathbf{k}$, so only the third component of $\\mathbf{F}$ counts: $$\\mathbf{F}\\cdot\\mathbf{k} = 3.$$",
           "The disc is where the plane meets the paraboloid: $x^2 + y^2 \\le 4$, a disc $D$ of radius $2$.",
@@ -76,7 +77,7 @@ export function demoApi(state: string): Api {
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
     commit: async () => ({ state: "marked", feedback }),
     selfMark: async (_c, _q, label, right) => ({
-      ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)),
+      state: "marked", feedback: { ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)) },
     }),
     report: async () => ({ ok: true }),
     figures: async () => [
@@ -96,10 +97,11 @@ function answerSoon(): void {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   };
+  let tries = 0;
   const step = () => {
-    if (!document.getElementById("answer-a")) return void setTimeout(step, 50);
+    if (!document.getElementById("answer-a")) return void (++tries < 100 && setTimeout(step, 50));
     type("answer-a", "128pi/3");
-    (document.querySelectorAll<HTMLInputElement>("input[type=radio]")[1])?.click();
+    document.getElementById("answer-b-1")?.click();
     type("answer-c", "\\int_0^{2\\pi}\\int_0^2\\int_{r^2}^4 r\\,dz\\,dr\\,d\\theta");
     type("answer-d", "The divergence theorem gives the flux out of the closed surface, so take away the top disc.");
     setTimeout(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Check answers")?.click(), 50);

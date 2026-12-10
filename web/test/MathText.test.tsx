@@ -54,8 +54,23 @@ describe("MathText", () => {
     expect(el.querySelector(".katex-display")).not.toBeNull();
   });
 
-  it("\\href and other trusted commands are not rendered as links", () => {
+  it("\\href and other commands that need trust are shown as raw text", () => {
     const el = html("$\\href{javascript:alert(1)}{x}$");
-    expect(el.querySelector("a")).toBeNull();
+    expect(el.querySelector("a, .katex")).toBeNull();
+    expect(el.textContent).toBe("$\\href{javascript:alert(1)}{x}$");
+  });
+
+  it("sizes and macro expansion are limited", () => {
+    const big = html("$\\rule{1000em}{1em}$");
+    expect(big.querySelector(".katex")).not.toBeNull();
+    expect(big.querySelector("[style*=\"1000em\"]")).toBeNull();
+    const bomb = html("$\\def\\a{\\a\\a}\\a$");
+    expect(bomb.querySelector(".katex")).toBeNull();
+  });
+
+  it("maths is marked not to be translated, and never placed in a div inside the paragraph", () => {
+    const el = html("So $$x$$ and $y$.");
+    expect(el.querySelectorAll("[translate=no]")).toHaveLength(2);
+    expect(el.querySelector("p div")).toBeNull();
   });
 });
