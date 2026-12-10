@@ -283,3 +283,18 @@ export function spentThisMonth(db: Db, now: Date): number {
     .get(start, end) as { total: number };
   return row.total;
 }
+
+/** Each topic's share of the exam: paper-weighted question counts, skipping excluded and failed papers. Empty when nothing counts. */
+export function topicShares(db: Db, courseId: number): Array<{ topicId: number; name: string; share: number }> {
+  const rows = db.prepare(
+    `SELECT o.id AS topic_id, o.name AS name, COALESCE(SUM(p.weight), 0) AS weight
+     FROM topic o
+     LEFT JOIN question_type t ON t.topic_id = o.id
+     LEFT JOIN source_question q ON q.type_id = t.id
+     LEFT JOIN paper p ON p.id = q.paper_id AND p.excluded = 0 AND p.error IS NULL
+     WHERE o.course_id = ? GROUP BY o.id ORDER BY o.id`,
+  ).all(courseId) as Array<{ topic_id: number; name: string; weight: number }>;
+  const total = rows.reduce((sum, r) => sum + r.weight, 0);
+  if (total === 0) return [];
+  return rows.map((r) => ({ topicId: r.topic_id, name: r.name, share: r.weight / total }));
+}
