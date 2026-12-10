@@ -1,4 +1,4 @@
-star"""Stage 0 test script (throwaway).
+"""Stage 0 test script (throwaway).
 
 Generates PHYS 212 displacement-current blocks, verifies each with an
 independent request, and measures speed, cost and key agreement.

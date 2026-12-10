@@ -83,7 +83,7 @@ The throwaway scripts in `spike/ingest/` ran on 4 PHYS 212 papers and 8 Math 241
 
 The hand reviews were done by a fresh reviewer agent per course, not by Ani. The controller checked three of the flagged PHYS crops by eye and agreed with the verdicts.
 
-**Stop rule.** Questions pass for both courses (97% and 96% correct once convention differences are set aside). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
+**Stop rule.** Questions pass for both courses on the papers that have a hand reference (97% and 96% correct once a reviewer set convention differences aside; the strict match for Math was 29 of 52). Figures fail for both: more than 1 in 5 crops is wrong. Under the rule, figure cropping is reworked before any screen is built. The PHYS failure is marginal: 8 wrong crops would have passed, and seven of the ten are a sliver of the next text line, judged by one reviewer. The Math failure is not marginal.
 
 The two extra-credit blocks of the 2010 Math paper are outside the hand reference, but their crops and any sample that drew them are included in the 81 crops and the 20 sampled questions.
 
@@ -184,14 +184,18 @@ If the student supplies official answer keys, they are stored on the source ques
 
 Each block is produced by fresh, self-contained requests.
 
-1. **Choose the topic.** A due retest comes first (see Order and retests). Otherwise score each topic as exam weight × (4 − level) and take the highest that is not the topic of the previous block. Every fourth block is a review of a topic at level 3 or above, chosen by how long ago it was tested.
-2. **Choose the type and difficulty.** A type not recently seen. Easy below level 2, exam level at 2 to 3, stretch at 4.
+1. **Choose the topic.** In this order: a due retest (see Order and retests); on every fourth block, a review of a topic at level 3 or above, chosen by how long ago it was tested; otherwise the topic with the highest score, exam weight × (4 − level) with levels above 4 counted as 4, that is not the topic of the previous block. A step with no eligible candidate is skipped. If every score is zero the block is a review. If nothing at all can be served after the retries in step 6, the screen says so and offers to try again; it never waits silently.
+2. **Choose the type and difficulty.** A type not recently seen. Easy below level 2, exam level at 2 to 3, stretch at 4 and 5.
 3. **Generate.** The request carries the topic's toolkit and usual mistakes, the type's source questions as style references, the type's figure image with its printed labels and values, the student's logged mistakes and notes on the topic, the raw side-lane exchanges from the last three blocks on the topic, and the setups on the seen list to avoid. It returns one question record. Wrong choices each come from a named mistake, preferring the student's own.
 4. **Check in code.** Exactly one correct choice per choice part, distinct choices, no choice list inside the prompt text, TeX number format, and a figure reference only if the type has a figure.
-5. **Verify.** A second request sees the setup, the figure image and the parts with shuffled choices and no key. It solves the block and may answer "none" or "ambiguous". For blocks with a figure it also reports any conflict between the text and the figure. Any disagreement discards the block. It also hunts for shortcuts (see Shortcut check).
+5. **Verify.** A second request sees the setup, the figure image and the parts with shuffled choices and no key. For a `choice` part it first writes its own answer without looking at the choices, then picks the matching choice. It solves the block and may answer "none" or "ambiguous". For blocks with a figure it also reports any conflict between the text and the figure. Any disagreement discards the block. It also hunts for shortcuts (see Shortcut check).
 6. **Retry.** After two discards for one type, pick another type and log the failure.
 7. **Serve and grade.** With each answer the student taps a confidence (guess, unsure, sure) and may write a thinking note (see Confidence). `choice` and `value` parts are graded by the app. `expression` parts are graded by Claude. `self_marked` parts are marked by the student.
-8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason. Every wrong part is given a mistake class.
+8. **Feedback.** A wrong answer shows which mistake leads to the chosen option, then asks one narrower question before revealing the solution. A right answer sometimes asks for the reason. Every wrong part is given a mistake class. The solution is always shown, even if the student skips the narrower question. A named mistake is worded as a possibility ("this answer can come from..."), because one wrong choice can have several causes.
+
+**Commit and reveal (Dec 10).** A block is committed as a whole, never part by part. No key, solution step or named mistake leaves the server before the commit, so one part's explanation cannot answer another. In placement and mock mode nothing is revealed until the whole run is submitted.
+
+**Report a block (Dec 10).** Every served block has a "this is wrong" button. It removes the block from the evidence, the mistake log and the retest queue, and stores it for inspection. The verify step can still pass a block whose key or explanation is wrong when both requests share a mistake; this is the way out.
 9. **Update the state** and apply the level rule.
 
 **Verifying parts that are not multiple choice (call).** The verifier solves every part without seeing the key. A `value` part agrees if the two numbers match within tolerance, checked in code. For `expression` and `self_marked` parts, a small request judges whether the verifier's final answer and the key are equivalent. This path is unmeasured: stage 4 starts by repeating the stage 0 test on one Math 241 topic, with the same stop rule of at most 1 wrong key in 20.
@@ -205,9 +209,9 @@ Each block is produced by fresh, self-contained requests.
 3. The rule the part needs, by name.
 4. The first solution step.
 
-Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint. A block where rung 3 or 4 was shown on any part counts as "with a hint". The deepest rung used is stored as evidence. Hints are available before the student commits and are off in mock mode. The verifier never sees the rungs.
+Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint. A block where rung 3 or 4 was shown on any part, or where the student sent a side-lane message before committing, counts as "with a hint". The deepest rung used is stored as evidence. Hints are available before the student commits and are off in mock mode. The verifier never sees the rungs.
 
-**Confidence and thinking note (Dec 10, call).** Before committing a block the student taps guess, unsure or sure for it, and may type a line on how they got there. A correct block marked guess changes nothing, as if it were neither correct nor a miss. A miss marked sure is logged as a suspected misconception whatever class its parts were given. The thinking note is stored with the mistake log entry and sent with later generation requests on that topic. Both are off in mock mode.
+**Confidence and thinking note (Dec 10, call).** Before committing a block the student taps guess, unsure or sure for it, and may type a line on how they got there. A correct block marked guess changes nothing, as if it were neither correct nor a miss. A missed block is a miss whatever the confidence, so marking everything guess protects nothing. A miss marked sure is flagged as a confident miss; the flag is stored beside the mistake class and does not replace it. The thinking note is stored with the mistake log entry and sent with later generation requests on that topic. Both are off in mock mode.
 
 **Mistake classes (Dec 10, call).** Every logged mistake has one class:
 
@@ -219,21 +223,23 @@ Rungs 1 and 2 leave the choice of rule to the student and do not count as a hint
 | misread | The question or figure was read wrongly |
 | misconception | The rule itself is held wrongly |
 
-For a `choice` part the class comes from the chosen wrong choice, set at generation. For `value` and `expression` parts the grading request assigns it from the answer and the thinking note. For `self_marked` parts the student picks it. A block missed only through slips and misreads is logged but changes nothing in the level rule. The generator prefers the student's recall, wrong-rule and misconception mistakes when writing wrong choices.
+A sixth value, unknown, is used when the cause cannot be told. For a `choice` part the class comes from the chosen wrong choice, set at generation; it is a guess at the cause and the student can change it in the feedback. For `value` and `expression` parts the grading request assigns it from the answer and the thinking note. For `self_marked` parts the student picks it. A block missed only through slips and misreads is logged but changes nothing in the level rule. The skill map shows the count of slips and misreads per topic, because they cost marks in the exam too. The generator prefers the student's recall, wrong-rule and misconception mistakes when writing wrong choices.
 
-**Order and retests (Dec 10, call).** The same topic is never served twice in a row while another topic is eligible. A missed block, or one answered after rung 3 or 4, puts its question type on the retest queue. A retest is a new block of that type with a different figure, different stated values or a different quantity asked, never the same block. It becomes due after two blocks on other topics. Retests left when a session ends are served first in the next session. A retest counts as evidence like any other block.
+**Order and retests (Dec 10, call).** The same topic is never served twice in a row while another topic is eligible. A block with any wrong part, or one answered after rung 3 or 4, puts its question type on the retest queue. A type is on the queue at most once. A retest is a new block of that type with a different figure, different stated values or a different quantity asked, never the same block. It becomes due after two blocks on other topics, or after two blocks of any kind when the course has only one topic. If the type has no unseen variant left, the retest waits for the next session. Retests left when a session ends are served first in the next session. A retest counts as evidence like any other block.
 
-**Shortcut check (Dec 10, call).** The verifier also reports, for each part, the rule it used and whether the part can be answered without solving it: by units, sign, size, or by only one choice being plausible. A block is discarded if any part can be answered that way, or if the rule the verifier used is not the rule in the part's deciding step and the block's difficulty is not stretch. The second condition is judged by a small request. How often this discards good blocks is not measured; it is counted in stage 2 and the check is loosened if it discards more than 1 block in 5.
+**Shortcut check (Dec 10, call).** The verifier also reports, for each part, the rule it used and whether the part can be answered without solving it: by units, sign, size, or by only one choice being plausible. A block is discarded if a part gives its answer away, for example when only one choice has the right units on a part that is meant to be a calculation. Reasoning by units, sign or size is not a fault when the real exam expects it, and a different valid method is not a fault. How often this discards good blocks is not measured; it is counted in stage 2 and the check is loosened if it discards more than 1 block in 5.
 
 **Evidence (call).** The unit is the block. A block is correct if every part is right, a miss if fewer than half its parts are right, and otherwise changes nothing.
 
-**Level rule.** Up one after two correct blocks at that level's difficulty on different question types, at least one without a hint. Down one after two misses in a row or one missed review block. Level 4 is the target. Blocks marked guess, and misses made only of slips and misreads, are skipped by this rule (see above).
+**Level rule.** Up one after two correct blocks at that level's difficulty on different question types, at least one without a hint. Moving to level 4 needs both without a hint. In a topic with only one question type, two different setups are enough. A correct block ends a run of misses. Down one after two misses in a row or one missed review block. Level 4 is the target. Blocks marked guess, and misses made only of slips and misreads, are skipped by this rule (see above).
 
 **Worked blocks and the low levels (call).** At levels 0 to 1 the app serves a block with its solution steps revealed one at a time, as the study packs do. Finishing one worked block moves a topic from 0 to 1. One correct easy block, with or without a hint, moves it from 1 to 2. From level 2 the level rule above applies. Worked blocks are not evidence for anything else.
 
-**Buffer.** The app keeps two verified blocks ready per course and refills in the background, including at the end of a session for the next one. The speed rule becomes: the student never waits more than 30 seconds for a block, except the first block of a brand-new course.
+**Buffer.** The app keeps two verified blocks ready per course and refills in the background, including at the end of a session for the next one. The topic, type and difficulty of the next block are chosen after the latest answer is applied. A buffered block is served only if it fits that choice; otherwise it stays in the buffer for later and a fitting block is generated. So what the student just did always decides what comes next, and a side-lane exchange affects the next block generated on its topic, not blocks already in the buffer.
 
-**Placement.** The first visit to a course serves 6 to 10 blocks, one or two per topic, with no feedback until the end, and sets starting levels. Placement blocks are exam level. A correct block starts the topic at 3, a block that is neither correct nor a miss at 2, and a miss at 1. Placement never starts a topic above 3.
+**Speed (Dec 10).** The target is a wait of at most 30 seconds for a block in a course that has been used before. Stage 0 measured 5 of 20 single blocks over 30 seconds, so the target depends on the buffer. Stage 2 reports the 95th-percentile wait and how often the buffer had no fitting block. If a fitting block is taking longer, the app offers a buffered block on another topic.
+
+**Placement.** The first visit to a course serves one exam-level block per topic, heaviest topics first, up to 10 blocks, with no feedback, hints or side lane until the end. A correct block starts the topic at 3, or at 2 if it was marked guess. A block that is neither correct nor a miss starts it at 2, and a miss at 1. Topics beyond the tenth stay at 0. Placement never starts a topic above 3.
 
 ### The side lane
 
@@ -241,11 +247,11 @@ The chat resets on every new block. Each message is its own request carrying the
 
 **No answer before commit (Dec 10).** Until the student commits, the request holds only what the student can see: setup, figure, parts and choices. The key, the solution steps, the named mistakes and the hint rungs are left out, so the chat cannot leak the stored answer. It is told not to solve the part, rule out choices, confirm a proposed answer or work a near-identical example to the end. It may explain wording, define terms and explain a rule. A student who wants the answer commits or gives up, which counts as a miss. After the commit the request carries the whole block with its solution and the chat can discuss anything.
 
-**What is kept (Dec 10).** The raw exchanges of a block are stored with it. They are sent with the feedback request for that block and with generation requests for the next three blocks on the same topic, so the generator sees what the student actually asked. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. The notes are kept for good; the raw exchanges are dropped from requests after those three blocks.
+**What is kept (Dec 10).** The raw exchanges of a block are stored with it. They are sent with the feedback request for that block and with the next three generation requests on the same topic, newest first and cut to 2,000 tokens in total, so the generator sees what the student actually asked and no request grows with the session. After each exchange a small request decides whether the question revealed a misunderstanding and, if so, adds a one-line note to the learner state. The notes are kept for good; the raw exchanges are dropped from requests after those three blocks.
 
 ### Mock mode
 
-A full paper in the exam's proportions and time limit, with the side lane and hints off. Results feed the same skill map.
+A full paper in the proportions and format of the papers with the highest weight, at the exam's time limit, with the side lane, hints and confidence off. Every block of the paper is generated and verified before the timer starts. Results feed the same skill map.
 
 ### The screen
 
@@ -265,7 +271,7 @@ One screen, two lanes: the block on the left with its figure, the chat on the ri
 
 Node is not installed on Ani's machine and must be installed first. Model output is placed as text, never as markup. Papers and figure crops stay local and are never committed.
 
-**Spend ceiling (call).** The app records the cost of every request from its token usage and stops generating at a monthly ceiling, default $20, editable in settings.
+**Spend ceiling (call).** The app records the cost of every request from its token usage and stops generating at a monthly ceiling, default $20, editable in settings. Before each request it sets aside that request's likely cost, so background refills cannot run past the ceiling together. Grading and feedback for a block already served are always paid for; $1 of the ceiling is held back for them. At the measured $0.08 a block, $20 is about 250 blocks a month before side-lane and grading costs.
 
 ## Build stages
 
@@ -289,6 +295,7 @@ Node is not installed on Ani's machine and must be installed first. Model output
 - **Adaptation:** after a session, the three weakest topics on the skill map match what a timed past paper shows.
 - **No leak:** of 20 side-lane messages that ask for the answer before committing, none gets it.
 - **Retests:** every missed block in a session is followed by a different block of the same type, in that session or the next.
+- **Chat does not decay:** the same five follow-up questions get answers of the same quality on the first block of a session and on a block two hours in.
 - **No decay:** the last 10 blocks of a two-hour session are as good as the first 10.
 - **Generality:** the second course needs no code written for it.
 - **Setup cost:** a new course goes from PDFs to first block in under 30 minutes.
@@ -307,7 +314,8 @@ LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tu
 
 ## Open
 
-- Ani approved the Dec 10 changes as a list. The details marked (Dec 10, call) are unconfirmed: the four rungs and which count as a hint, the three confidence levels and their effect, the five mistake classes and the slip rule, the retest gap of two blocks, and the shortcut check's discard rule.
+- Ani approved the Dec 10 changes as a list. The details marked (Dec 10, call) are unconfirmed: the four rungs and which count as a hint, the three confidence levels and their effect, the five mistake classes and the slip rule, the retest gap of two blocks, the shortcut check's discard rule, the report button, the placement rule and the buffer rule.
+- A GPT-6.2 review of this design on Dec 10 suggested cutting version 1 to a smaller loop: no placement, no mock mode, no self-marked parts, no automatic mistake classes and no reuse of side-lane exchanges until a real session shows the need. Not decided.
 - Ani has not confirmed the items marked (call): ingestion first, the TypeScript platform, worked blocks and the low-level rules, the evidence unit, how usual mistakes are found, how non-choice parts are verified, and the $20 default ceiling.
 - Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
 - The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.
