@@ -166,3 +166,35 @@ def test_no_lines_still_ends(tmp_path):
     assert ok["verdict"] == "ok" and ok["boxes"] == [box]
     same, _ = run(tmp_path, [reply("adjust")], pdf=pdf, box=box)
     assert same["verdict"] == "unsettled" and same["boxes"] == [box] and same["rounds"] == 1
+
+
+def test_unfixable_crop_is_unsettled_with_the_model_reason(tmp_path):
+    result, fake = run(tmp_path, [reply("adjust", reason="tick labels cut off on the left")])
+    assert result["verdict"] == "unsettled" and result["boxes"] == [START]
+    assert len(fake.contents) == 1 and result["rounds"] == 1
+    assert "tick labels cut off on the left" in result["reason"]
+
+
+def test_instructions_give_a_route_for_an_unfixable_crop():
+    from spike.ingest.refine import INSTRUCTIONS
+    assert "no numbered line would fix it" in INSTRUCTIONS and "every edge null" in INSTRUCTIONS
+
+
+def test_rounds_below_one_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        refine_figure(make_structured_pdf(tmp_path), 1, START, CONTEXT, str(tmp_path), "q1",
+                      ask=FakeAskSeq([]), rounds=0)
+
+
+def test_stopped_early_on_a_split_child_is_unsettled(tmp_path):
+    split = reply("split", children=[edges(right=2), edges(left=2)])
+    replies = iter([split, reply("ok")])
+
+    def ask(content, schema, ledger, effort="medium", max_tokens=llm.MAX_TOKENS):
+        try:
+            return next(replies)
+        except StopIteration:
+            raise llm.StoppedEarly("max_tokens")
+
+    result = refine_figure(make_structured_pdf(tmp_path), 1, START, CONTEXT, str(tmp_path), "q1", ask=ask)
+    assert result["verdict"] == "unsettled" and result["boxes"] == [START] and result["rounds"] == 3

@@ -18,11 +18,11 @@ A correct crop holds the whole figure and nothing else.
 - Nothing else: no question text, no answer choices, no part of a neighbouring line of text. Even a sliver of a text line along an edge makes the crop wrong.
 - When the figure is itself one of a set of pictured answer options, each option's picture with its own label is one figure; the other options are not part of it.
 
-The first image also has numbered lines drawn through blank space: blue horizontal lines H1, H2, ... counted from the top, and green vertical lines V1, V2, ... counted from the left. You can only move an edge by naming one of these lines: the top or bottom edge takes an H line, the left or right edge takes a V line. Give null for an edge you keep. If no line fits better than the current edge, keep it.
+The first image also has numbered lines drawn through blank space: blue horizontal lines H1, H2, ... counted from the top, and green vertical lines V1, V2, ... counted from the left. The labels sit in a column or row near the edge of the image, each joined to its own line by a short leader; follow the leader to see which line a label names. You can only move an edge by naming one of these lines: the top or bottom edge takes an H line, the left or right edge takes a V line. Give null for an edge you keep. If no line fits better than the current edge, keep that edge.
 
 Give one verdict:
 - ok: the crop is correct as it is.
-- adjust: the crop is wrong and moving one or more edges to numbered lines fixes it. Give those edges in edges.
+- adjust: the crop is wrong. Name the lines that fix it in edges. If the crop is wrong but no numbered line would fix it, still answer adjust, with every edge null, and say in reason what is wrong. Never answer ok for a crop you can see is wrong.
 - split: the outline holds two or more separate figures. Give one entry in children per figure, each with its four edges named as lines (null keeps the current crop's edge). Leave edges all null.
 - not_a_figure: the outline holds a table of numbers or a block of text rather than a figure.
 
@@ -85,6 +85,8 @@ def _text(context, lines):
 
 def refine_figure(pdf_path, page, box, context, work_dir, key,
                   ask=llm.ask, ledger=None, effort="low", rounds=3):
+    if rounds < 1:
+        raise ValueError("rounds must be at least 1, got %r" % (rounds,))
     ledger = ledger if ledger is not None else llm.Ledger()
     start = list(box)
     stem = os.path.splitext(os.path.basename(pdf_path))[0]
