@@ -193,7 +193,7 @@ Total spend was $8.89 of a $12 cap, including $2.85 to repeat the solving pass t
 | Figures, Math 241 | at most 1 in 5 wrong | **Fail by one crop:** 6 of 29. Five wrong would have passed |
 | Generality | Math 241 runs with no code change | Pass |
 
-The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of its passes as borderline. It is about at the line, as it was in stage 0c (15 of 81). No fix was made after the review; the plan says a failed mark is reported first.
+The Math result rests on 29 crops and one reviewer, and the reviewer marked 3 of its passes as borderline. It is about at the line, as it was in stage 0c (15 of 81). No fix was made after the review; the plan says a failed mark is reported first. Ani decided on Dec 10 to leave Math figure cropping as it is and rely on the review screen to fix crops.
 
 **What goes wrong with figures now.**
 
