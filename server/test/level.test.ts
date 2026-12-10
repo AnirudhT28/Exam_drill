@@ -44,6 +44,11 @@ describe("applyEvidence", () => {
     expect(s.streak).toHaveLength(6);
     expect(s.streak[5]?.typeId).toBe(9);
   });
+  it("a miss, six neutrals, then a miss does not go down: the first miss has left the streak", () => {
+    const s = run(2, [e("miss"), ...Array.from({ length: 6 }, () => e("neutral")), e("miss")]);
+    expect(s.level).toBe(2);
+    expect(s.streak).toHaveLength(6);
+  });
   it("stays within 0 to 5", () => {
     expect(run(5, [e("correct", 1, "stretch"), e("correct", 2, "stretch")]).level).toBe(5);
     expect(run(0, [e("miss", 1, "easy"), e("miss", 1, "easy")]).level).toBe(0);

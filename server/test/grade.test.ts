@@ -11,7 +11,9 @@ describe("parseNumber", () => {
     ["1.2 × 10^3", 1200], ["1.2 \\times 10^3", 1200], ["12 m", 12], ["3/0", null], ["", null], ["abc", null], ["1/2/3", null],
     ["128pi/3", 134.0412866], ["2*pi", 6.283185307], ["pi/2", 1.570796327], ["-3pi", -9.424777961], ["π", 3.141592654],
     ["(128/3)pi", 134.0412866], ["128*pi/3", 134.0412866], ["2 pi m", 6.283185307], ["pi pi", null], ["2/pi", 0.636619772],
-    ["1/(pi*0)", null],
+    ["1/(pi*0)", null], ["1,000", null], ["12,345", null], ["999,999", null], ["0,125", 0.125], ["1,5", 1.5], ["12,5", 12.5],
+    ["1,2,3", null], ["1.000,5", null], ["1/0^-1", null], ["1/10^400", null], ["1e999", null], ["1/2pi", null], ["1/2 pi", null],
+    ["1/(2pi)", 0.159154943], ["(1/2)pi", 1.570796327], ["128 pi / 3", 134.0412866],
   ] as Array<[string, number | null]>)("%s", (text, want) => {
     const got = parseNumber(text);
     if (want === null) expect(got).toBeNull();
@@ -63,6 +65,24 @@ describe("gradeBlock", () => {
     const only: Block = { setup: "s", parts: [block.parts[1]!] };
     expect((await gradeBlock({ block: only, courseId: 1, ask: fake.ask, answers: [{ label: "b", text: "0,505 m" }] })).parts[0]!.right).toBe(true);
     expect((await gradeBlock({ block: only, courseId: 1, ask: fake.ask, answers: [{ label: "b", text: "half" }] })).parts[0]!.right).toBe(false);
+  });
+  it("marks an out-of-range or non-integer choice wrong, and an unset selfMark wrong", async () => {
+    const fake = new FakeAskSeq([]);
+    const ask = fake.ask;
+    const one = (i: number): Block => ({ setup: "s", parts: [block.parts[i]!] });
+    for (const choice of [3, -1, 1.5, Number.NaN]) {
+      expect((await gradeBlock({ block: one(0), courseId: 1, ask, answers: [{ label: "a", choice }] })).parts[0]!.right).toBe(false);
+    }
+    expect((await gradeBlock({ block: one(3), courseId: 1, ask, answers: [{ label: "d" }] })).parts[0]!.right).toBe(false);
+    expect((await gradeBlock({ block: one(3), courseId: 1, ask, answers: [{ label: "d", selfMark: undefined }] })).parts[0]!.right).toBe(false);
+  });
+  it("a value part with key 0 accepts 0 and -0 and rejects 0.001", async () => {
+    const zero: Block = { setup: "s", parts: [{ ...(block.parts[1] as object), answer: 0 } as Block["parts"][number]] };
+    const ask = new FakeAskSeq([]).ask;
+    const right = async (text: string) => (await gradeBlock({ block: zero, courseId: 1, ask, answers: [{ label: "b", text }] })).parts[0]!.right;
+    expect(await right("0")).toBe(true);
+    expect(await right("-0")).toBe(true);
+    expect(await right("0.001")).toBe(false);
   });
   it("a judge failure marks the part could not be graded and the block neutral", async () => {
     const ask: Ask = async () => { throw new Error("boom"); };
