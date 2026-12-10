@@ -5,7 +5,7 @@ import { courseByName } from "./db/records.js";
 import { exportSpikeShape } from "./ingest/export.js";
 import { ingestCourse } from "./ingest/pipeline.js";
 import { makeAsk } from "./llm/ask.js";
-import { runGentest } from "./measure/gentest.js";
+import { folderNameOf, runGentest } from "./measure/gentest.js";
 
 const USAGE = `\
 usage:
@@ -99,7 +99,7 @@ async function main(argv: string[]): Promise<number> {
       console.error(`no course named "${args.course}" in ${dataDir}`);
       return 1;
     }
-    const outDir = resolve(args.out ?? join(dataDir, "gentest", args.course.replace(/\s+/g, "-")));
+    const outDir = resolve(args.out ?? join(dataDir, "gentest", folderNameOf(args.course)));
     const report = await runGentest(
       db,
       { courseName: course.name, typeIds: args.typeIds, types: args.types, perType: args.perType, plant: args.plant, outDir },

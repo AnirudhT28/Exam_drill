@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
-import { addSpend, createCourse } from "../src/db/records.js";
+import { createCourse } from "../src/db/records.js";
 import { produceBlock } from "../src/drill/produce.js";
-import { OverCeiling, StoppedEarly, type Ask, type AskRequest } from "../src/llm/ask.js";
+import { OverCeiling, StoppedEarly, type Ask } from "../src/llm/ask.js";
 import type { GenerationSource } from "../src/types.js";
 import { FakeAskSeq } from "./fixtures.js";
 
@@ -34,16 +34,12 @@ describe("produceBlock", () => {
   it("a block that passes is served on the first attempt", async () => {
     const { db, courseId } = setup();
     const fake = new FakeAskSeq([good, answer(2)]);
-    // Each request adds a spend row, as the real ask does.
-    const ask: Ask = async (request: AskRequest) => {
-      addSpend(db, { at: new Date(), courseId, step: request.step, tokensIn: 0, tokensOut: 0, dollars: 0.25 });
-      return fake.ask(request);
-    };
-    const produced = await produce(db, courseId, ask);
+    const produced = await produce(db, courseId, fake.ask);
     expect(produced.served).toEqual({ setup: good.setup, parts: [expect.objectContaining({ label: "a", kind: "value", answer: 2 })] });
     expect(produced.figureId).toBeNull();
     expect(produced.attempts).toHaveLength(1);
-    expect(produced.attempts[0]).toMatchObject({ outcome: "served", reasons: [], dollars: 0.5 });
+    expect(produced.attempts[0]).toMatchObject({ outcome: "served", reasons: [] });
+    expect(produced.attempts[0]).not.toHaveProperty("dollars");
     expect(produced.attempts[0]!.verification).not.toBeNull();
     expect(produced.attempts[0]!.seconds).toBeGreaterThanOrEqual(0);
     expect(fake.requests.map((r) => r.step)).toEqual(["generate", "verify"]);
@@ -108,10 +104,17 @@ describe("produceBlock", () => {
     expect(produced.attempts[0]!.block).not.toBeNull();
   });
 
-  it("OverCeiling is not caught", async () => {
+  it("OverCeiling is not caught, and the attempts finished before it reach onAttempt", async () => {
     const { db, courseId } = setup();
-    const ask: Ask = async () => { throw new OverCeiling("no money"); };
-    await expect(produce(db, courseId, ask)).rejects.toBeInstanceOf(OverCeiling);
+    const fake = new FakeAskSeq([good, answer(3)]);
+    const ask: Ask = async (request) => {
+      if (fake.requests.length === 2) throw new OverCeiling("no money");
+      return fake.ask(request);
+    };
+    const seen: string[] = [];
+    const run = produceBlock({ db, source, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask, onAttempt: (a) => seen.push(a.outcome) });
+    await expect(run).rejects.toBeInstanceOf(OverCeiling);
+    expect(seen).toEqual(["disagreed"]);
   });
 
   it("a reply naming a part that does not exist discards the block without throwing", async () => {

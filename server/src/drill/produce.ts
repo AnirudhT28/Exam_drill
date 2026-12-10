@@ -1,5 +1,4 @@
 import type { Db } from "../db/open.js";
-import { lastSpendId, spendSince } from "../db/records.js";
 import { StoppedEarly, type Ask } from "../llm/ask.js";
 import type { GenerationSource, StoredFigure } from "../types.js";
 import { parseBlock, type Block, type Difficulty } from "./block.js";
@@ -11,31 +10,31 @@ import { compareBlock, verifyBlock, type Judged, type Verification } from "./ver
 export const MAX_ATTEMPTS = 2;
 
 export type Outcome = "served" | "unparsable" | "failed checks" | "disagreed" | "stopped early";
-/**
- * One try at a block. `judged` lists the parts the judge was asked about. `seconds` is wall-clock time. `dollars` is
- * the course's spend rows added while the attempt ran, so it includes other requests of the course running at the
- * same time.
- */
+/** One try at a block. `judged` lists the parts the judge was asked about. `seconds` is wall-clock time. */
 export type Attempt = {
-  outcome: Outcome; reasons: string[]; block: Block | null; verification: Verification | null; judged: Judged[];
-  seconds: number; dollars: number;
+  outcome: Outcome; reasons: string[]; block: Block | null; verification: Verification | null; judged: Judged[]; seconds: number;
 };
 /** `figureId` is the figure every attempt was given, or null when there was none. */
 export type Produced = { served: Block | null; figureId: number | null; attempts: Attempt[] };
 
-type Args = { db: Db; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; seed: number; courseId: number; ask: Ask };
+/**
+ * `onAttempt` is told of each attempt as it finishes, so a caller keeps the finished attempts even when an error
+ * such as OverCeiling ends `produceBlock` part way.
+ */
+type Args = {
+  db: Db; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; seed: number; courseId: number; ask: Ask;
+  onAttempt?: (attempt: Attempt) => void;
+};
 
 /** Generate, parse, check, verify and compare, stopping at the first failure. Only errors other than StoppedEarly propagate. */
 async function attempt(args: Args): Promise<Attempt> {
-  const { db, source, figure, difficulty, avoid, seed, courseId, ask } = args;
+  const { source, figure, difficulty, avoid, seed, courseId, ask } = args;
   const started = Date.now();
-  const spendBefore = lastSpendId(db);
-  const result: Attempt = { outcome: "served", reasons: [], block: null, verification: null, judged: [], seconds: 0, dollars: 0 };
+  const result: Attempt = { outcome: "served", reasons: [], block: null, verification: null, judged: [], seconds: 0 };
   const end = (outcome: Outcome, reasons: string[]): Attempt => {
     result.outcome = outcome;
     result.reasons = reasons;
     result.seconds = (Date.now() - started) / 1000;
-    result.dollars = spendSince(db, courseId, spendBefore).dollars;
     return result;
   };
   try {
@@ -62,6 +61,7 @@ export async function produceBlock(args: Args): Promise<Produced> {
   while (attempts.length < MAX_ATTEMPTS) {
     const tried = await attempt(args);
     attempts.push(tried);
+    args.onAttempt?.(tried);
     if (tried.outcome === "served") return { served: tried.block, figureId: args.figure?.id ?? null, attempts };
   }
   return { served: null, figureId: args.figure?.id ?? null, attempts };

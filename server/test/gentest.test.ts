@@ -6,7 +6,7 @@ import {
   addPaper, createCourse, mapOf, questionsOf, replaceMap, replaceQuestions, setSetting, setTypeExcluded, updateFigure,
 } from "../src/db/records.js";
 import { makeAsk, StoppedEarly, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
-import { runGentest } from "../src/measure/gentest.js";
+import { folderNameOf, runGentest, type GentestReport } from "../src/measure/gentest.js";
 import type { ExtractedQuestion, Verdict } from "../src/types.js";
 import { tmpDir } from "./fixtures.js";
 
@@ -94,6 +94,14 @@ function fakeAsk(delayMs = 0) {
     return respond(request.step, textOf(request));
   };
   return { ask, requests };
+}
+
+function expectTotalsAddUp(report: GentestReport): void {
+  const sum = (f: (t: GentestReport["types"][number]) => number) => report.types.reduce((n, t) => n + f(t), 0);
+  expect(report.blocks).toBe(sum((t) => t.produced));
+  expect(report.served).toBe(sum((t) => t.served));
+  const d = report.discards;
+  expect(report.attempts).toBe(report.served + d.unparsable + d.failedChecks + d.disagreed + d.stoppedEarly);
 }
 
 const noRequest: Ask = async () => { throw new Error("no request expected"); };
@@ -229,18 +237,82 @@ describe("runGentest", () => {
     };
     const out = tmpDir();
     const lines: string[] = [];
-    const report = await runGentest(db, args(out, { typeIds, perType: 3 }), makeAsk(db, send), (l) => lines.push(l));
+    const report = await runGentest(db, args(out, { typeIds, perType: 3, plant: true }), makeAsk(db, send), (l) => lines.push(l));
     expect(steps).toEqual(["generate", "verify", "generate"]);
     expect(report.stopped).toBe("over ceiling");
     expect(report.served).toBe(1);
-    expect(report.blocks).toBe(1);
+    // Block 2 was cut off inside its first attempt: listed as stopped, with no finished attempt.
+    expect(report.blocks).toBe(2);
+    expect(report.attempts).toBe(1);
+    expect(report.plant).toBeNull();
     expect(report.dollars).toBeCloseTo(0.15);
     expect(report.dollarsPerServedBlock).toBeCloseTo(0.15);
     expect(lines.some((l) => l.includes("stopping"))).toBe(true);
     const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
     expect(run.report.stopped).toBe("over ceiling");
-    expect(run.blocks).toHaveLength(1);
+    expect(run.blocks.map((b: { served: boolean; stopped: boolean; attempts: unknown[] }) => [b.served, b.stopped, b.attempts.length])).toEqual([[true, false, 1], [false, true, 0]]);
+    expect(run.notes.join(" ")).toContain("plant run was skipped");
     expect(readFileSync(join(out, "blocks.md"), "utf8")).toContain("## Block 1");
+  });
+
+  it("a discarded attempt finished before the ceiling is counted and kept in run.json", async () => {
+    const { db, typeIds } = seedCourse([{ name: "plain", refs: 1 }]);
+    // Each request costs $0.07: generate and verify run, the next generate is refused.
+    setSetting(db, "spend_ceiling", "1.2");
+    let made = 0;
+    const send: Send = async (body) => {
+      const text = body.messages[0]!.content.flatMap((c) => (c.type === "text" ? [c.text as string] : [])).join("\n");
+      const reply = text.startsWith("Write one new exam question block")
+        ? blockReply(`Setup number ${++made}.`)
+        : { parts: [solvedPart({ choice: 1, status: "none" }), solvedPart({ label: "b", value: 2 })], figure_conflict: "" };
+      return { text: JSON.stringify(reply), stopReason: "end_turn", tokensIn: Math.round(0.07 / 4e-6), tokensOut: 0 };
+    };
+    const out = tmpDir();
+    const report = await runGentest(db, args(out, { typeIds, perType: 2 }), makeAsk(db, send));
+    expect(report.stopped).toBe("over ceiling");
+    expect(report).toMatchObject({ blocks: 1, served: 0, attempts: 1, discards: { disagreed: 1 } });
+    expectTotalsAddUp(report);
+    const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+    expect(run.blocks).toHaveLength(1);
+    expect(run.blocks[0]).toMatchObject({ served: false, stopped: true });
+    expect(run.blocks[0].attempts.map((a: { outcome: string }) => a.outcome)).toEqual(["disagreed"]);
+  });
+
+  it("totals add up across three concurrent types with served blocks and discards", async () => {
+    const { db, typeIds } = seedCourse([{ name: "good", refs: 1 }, { name: "wrong", refs: 1 }, { name: "garbled", refs: 1 }]);
+    const respond = responder();
+    const firstTry = new Set<string>();
+    const ask: Ask = async (request) => {
+      await new Promise((r) => setTimeout(r, 2));
+      const text = textOf(request);
+      if (request.step === "generate") {
+        const type = /Question type: (\w+)/.exec(text)![1]!;
+        const reply = respond("generate", text) as ReturnType<typeof blockReply>;
+        const avoid = text.slice(text.indexOf("Questions already asked"));
+        // "garbled" sends an unparsable reply on the first try of each block.
+        if (type === "garbled" && !firstTry.has(avoid)) {
+          firstTry.add(avoid);
+          return { setup: "x", parts: [] };
+        }
+        return { ...reply, setup: `${reply.setup} [${type}]` };
+      }
+      // "wrong" blocks are always answered with a value the key does not have.
+      const answered = respond("verify", text) as { parts: Array<Record<string, unknown>> };
+      if (text.includes("[wrong]")) answered.parts[1]!.value = 99;
+      return answered;
+    };
+    const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
+    expect(report.types.map((t) => [t.name, t.produced, t.served])).toEqual([["good", 2, 2], ["wrong", 2, 0], ["garbled", 2, 2]]);
+    expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 10, discards: { unparsable: 2, failedChecks: 0, disagreed: 4, stoppedEarly: 0 } });
+    expectTotalsAddUp(report);
+  });
+
+  it("the default folder name keeps only safe characters", () => {
+    expect(folderNameOf("Math 241")).toBe("Math-241");
+    expect(folderNameOf("a/b\\c:d")).toBe("a-b-c-d");
+    expect(folderNameOf("x.y_z-1")).toBe("x.y_z-1");
+    expect(folderNameOf(".")).toBe("course");
+    expect(folderNameOf("..")).toBe("course");
   });
 
   it("blocks.md shows the question before the key and never inside the question", async () => {

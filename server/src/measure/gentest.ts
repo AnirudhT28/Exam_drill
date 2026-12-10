@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Db } from "../db/open.js";
 import { courseByName, lastSpendId, questionTypesOf, spendSince, typeForGeneration } from "../db/records.js";
 import type { Block, ChoicePart, Difficulty, Part } from "../drill/block.js";
-import { produceBlock, type Attempt } from "../drill/produce.js";
+import { produceBlock, type Attempt, type Produced } from "../drill/produce.js";
 import { findPart, verifyBlock, type Verification } from "../drill/verify.js";
 import { limiter } from "../ingest/pipeline.js";
 import { OverCeiling, StoppedEarly, type Ask } from "../llm/ask.js";
@@ -19,10 +19,13 @@ export type GentestReport = {
   dollars: number; dollarsPerServedBlock: number; stopped: "over ceiling" | null;
 };
 
-/** One block asked for, with every attempt; `number` counts from 1 within its type. */
+/**
+ * One block asked for, with every attempt that finished; `number` counts from 1 within its type. `stopped` is true
+ * when the run stopped while the block was being produced.
+ */
 type BlockRecord = {
   typeId: number; typeName: string; number: number; seed: number; difficulty: Difficulty;
-  figureId: number | null; figurePath: string | null; served: boolean; attempts: Attempt[];
+  figureId: number | null; figurePath: string | null; served: boolean; stopped: boolean; attempts: Attempt[];
 };
 /** One served block's choice part verified with its correct choice removed. */
 type PlantRecord = {
@@ -37,11 +40,16 @@ const PLANT_MIN_CHOICES = 3;
 
 const NOTES = [
   "dollars is the spend of the whole run, the plant run included; dollarsPerServedBlock is the spend before the plant run divided by the served blocks.",
-  "An attempt's dollars are the course's spend rows added while it ran; with types running 3 at a time they include other types' requests.",
   "secondsPerServedBlock adds up the wall-clock seconds of every attempt of each served block.",
-  "A block still being produced when the run stopped is not listed.",
+  "A block still being produced when the run stopped is listed with stopped true and the attempts it finished; an attempt cut off part way is not listed, though its spend is in dollars.",
   "A plant part is caught when the verifier's status for it is none or ambiguous; a plant request that stopped early, or a reply without exactly one answer for the part, is not caught and has a note.",
 ];
+
+/** The default output folder name for a course: characters outside [A-Za-z0-9._-] become "-"; "." and ".." become "course". */
+export function folderNameOf(courseName: string): string {
+  const name = courseName.replace(/[^A-Za-z0-9._-]/g, "-");
+  return name === "." || name === ".." ? "course" : name;
+}
 
 /** Thrown in place of a model request once the run is stopping. */
 class Halted extends Error {}
@@ -183,13 +191,25 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
     for (let number = 1; number <= args.perType && !halting(); number++) {
       const figure: StoredFigure | null = source.figures.length > 0 ? source.figures[(number - 1) % source.figures.length]! : null;
       const seed = seedFor(report.typeId, number);
-      const produced = await produceBlock({ db, source, figure, difficulty: DIFFICULTY, avoid: [...avoid], seed, courseId: course.id, ask: guarded });
       const record: BlockRecord = {
         typeId: report.typeId, typeName: report.name, number, seed, difficulty: DIFFICULTY,
-        figureId: figure?.id ?? null, figurePath: figure?.imagePath ?? null, served: produced.served !== null, attempts: produced.attempts,
+        figureId: figure?.id ?? null, figurePath: figure?.imagePath ?? null, served: false, stopped: false, attempts: [],
       };
+      // Recorded before it starts, so the attempts it finishes are kept even when a stop ends it part way.
       records.push(record);
       report.produced++;
+      let produced: Produced;
+      try {
+        produced = await produceBlock({
+          db, source, figure, difficulty: DIFFICULTY, avoid: [...avoid], seed, courseId: course.id, ask: guarded,
+          onAttempt: (a) => record.attempts.push(a),
+        });
+      } catch (error) {
+        record.stopped = true;
+        log(`${tag} block ${number}: stopped after ${record.attempts.length} finished attempt${record.attempts.length === 1 ? "" : "s"}`);
+        throw error;
+      }
+      record.served = produced.served !== null;
       if (produced.served) {
         report.served++;
         avoid.push(produced.served.setup);
@@ -207,7 +227,10 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
   served.sort((a, b) => inOrder(a.record, b.record));
 
   const plants: PlantRecord[] = [];
-  if (args.plant && !halting()) {
+  const notes = [...NOTES];
+  const plantRuns = args.plant && !halting();
+  if (args.plant && !plantRuns) notes.push("The plant run was skipped because the run stopped before it; plant is null.");
+  if (plantRuns) {
     await Promise.all(served.map(({ record, block }) => slot(() => watch(async () => {
       for (const [at, part] of block.parts.entries()) {
         if (part.kind !== "choice" || part.choices.length < PLANT_MIN_CHOICES || halting()) continue;
@@ -242,7 +265,7 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
     served: served.length,
     attempts: attempts.length,
     discards: { unparsable: count("unparsable"), failedChecks: count("failed checks"), disagreed: count("disagreed"), stoppedEarly: count("stopped early") },
-    plant: args.plant ? { parts: plants.length, caught: plants.filter((p) => p.caught).length } : null,
+    plant: plantRuns ? { parts: plants.length, caught: plants.filter((p) => p.caught).length } : null,
     secondsPerServedBlock: { median: median(servedSeconds), max: servedSeconds.length === 0 ? 0 : Math.max(...servedSeconds) },
     dollars: spendSince(db, course.id, spendBefore).dollars,
     dollarsPerServedBlock: served.length === 0 ? 0 : productionDollars / served.length,
@@ -250,7 +273,7 @@ export async function runGentest(db: Db, args: GentestArgs, ask: Ask, log: (line
   };
 
   mkdirSync(args.outDir, { recursive: true });
-  const run = { course: args.courseName, args: { typeIds: args.typeIds, types: args.types, perType: args.perType, plant: args.plant }, notes: NOTES, report, blocks: records, plant: plants };
+  const run = { course: args.courseName, args: { typeIds: args.typeIds, types: args.types, perType: args.perType, plant: args.plant }, notes, report, blocks: records, plant: plants };
   writeFileSync(join(args.outDir, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
   writeFileSync(join(args.outDir, "blocks.md"), blocksMarkdown(args.courseName, served));
   return report;
