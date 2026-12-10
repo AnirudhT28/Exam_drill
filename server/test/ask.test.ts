@@ -110,4 +110,21 @@ describe("ask", () => {
     const { ask } = setup({ text: "" });
     await expect(ask({ step: "pair", ...rest })).rejects.toThrow(/pair step was not JSON/);
   });
+
+  it("generate, verify and judge set aside 0.08, 0.08 and 0.01", async () => {
+    // ceiling 5 less 1 held back leaves 4; each case sits just either side of the limit
+    const cases: Array<["generate" | "verify" | "judge", number, number]> = [
+      ["generate", 3.93, 3.91], ["verify", 3.93, 3.91], ["judge", 3.995, 3.985],
+    ];
+    for (const [step, refused, allowed] of cases) {
+      for (const [spent, ok] of [[refused, false], [allowed, true]] as const) {
+        const { db, ask } = setup();
+        setSetting(db, "spend_ceiling", "5");
+        addSpend(db, { at: now, courseId: null, step: "solve", tokensIn: 0, tokensOut: 0, dollars: spent });
+        const result = ask({ step, ...rest });
+        if (ok) await expect(result).resolves.toEqual({});
+        else await expect(result).rejects.toThrow(OverCeiling);
+      }
+    }
+  });
 });

@@ -1,6 +1,6 @@
 import type { Db } from "./open.js";
 import type {
-  Box, ExamMap, ExtractedFigure, ExtractedQuestion, Kind, PaperFacts, StoredFigure, StoredPart,
+  Box, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -323,4 +323,30 @@ export function topicShares(db: Db, courseId: number): Array<{ topicId: number; 
   const total = rows.reduce((sum, r) => sum + r.weight, 0);
   if (total === 0) return [];
   return rows.map((r) => ({ topicId: r.topic_id, name: r.name, share: r.weight / total }));
+}
+
+// ---- generation ----
+
+/** Everything needed to write a new block of one question type, or null when the type does not exist. */
+export function typeForGeneration(db: Db, typeId: number): GenerationSource | null {
+  const type = db.prepare(
+    `SELECT t.id AS id, t.name AS name, o.name AS topic, o.toolkit_json AS toolkit, o.usual_mistakes_json AS mistakes
+     FROM question_type t JOIN topic o ON o.id = t.topic_id WHERE t.id = ?`,
+  ).get(typeId) as Row | undefined;
+  if (!type) return null;
+  // Stems end in a year or term, so the later paper sorts last in stem order; position breaks ties within a paper.
+  const papers = db.prepare(
+    `SELECT DISTINCT p.id AS id, p.stem AS stem FROM source_question q JOIN paper p ON p.id = q.paper_id
+     WHERE q.type_id = ? AND p.excluded = 0 AND p.error IS NULL ORDER BY p.stem DESC, p.id DESC`,
+  ).all(typeId) as Row[];
+  const references = papers.flatMap((p) => questionsOf(db, p.id).filter((q) => q.typeId === typeId));
+  const all = references.flatMap((q) => [...q.figures, ...q.parts.flatMap((part) => part.figures)]);
+  const kinds = [...new Set(references.flatMap((q) => q.parts.map((part) => part.kind)))];
+  return {
+    typeId: type.id, typeName: type.name, topicName: type.topic,
+    toolkit: JSON.parse(type.toolkit) as string[], usualMistakes: JSON.parse(type.mistakes) as string[],
+    kinds, references,
+    figures: all.filter((f) => f.imagePath !== null && !f.marked && f.verdict !== "not_a_figure"),
+    needsFigure: all.length > 0,
+  };
 }

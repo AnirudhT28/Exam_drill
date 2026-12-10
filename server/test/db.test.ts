@@ -5,7 +5,7 @@ import { openDb } from "../src/db/open.js";
 import {
   addPaper, addSpend, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
-  setSetting, spentThisMonth, stepDone, updateFigure,
+  setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
 } from "../src/db/records.js";
 import type { ExtractedQuestion } from "../src/types.js";
 import { tmpDir } from "./fixtures.js";
@@ -201,5 +201,67 @@ describe("records", () => {
     row("2027-02-01T00:00:00Z", 9);
     expect(spentThisMonth(db, new Date("2027-01-15"))).toBeCloseTo(3.5);
     expect(spentThisMonth(db, new Date("2027-03-15"))).toBe(0);
+  });
+});
+
+describe("typeForGeneration", () => {
+  const q = (ref: string, figures = 0): ExtractedQuestion => ({
+    ref, firstNumber: Number(ref), setup: `setup ${ref}`,
+    figures: Array.from({ length: figures }, (_, i) => ({ page: 1, box: [0, 0, 1, 1] as [number, number, number, number], source: "region" as const, slots: [`s${i}`] })),
+    parts: [{ label: "a", prompt: "p", kind: ref === "2" ? "value" : "choice", choices: [], points: null, figures: [] }],
+  });
+  function typed(papers: Array<{ stem: string; questions: ExtractedQuestion[] }>) {
+    const db = openDb(":memory:");
+    const course = createCourse(db, "c1");
+    const ids = papers.map((p, i) => {
+      const paper = addPaper(db, { courseId: course.id, stem: p.stem, kind: "blank", blankId: null, sha256: `h${i}`, pdfPath: `${p.stem}.pdf` });
+      replaceQuestions(db, paper.id, p.questions);
+      return paper.id;
+    });
+    replaceMap(db, course.id, {
+      topics: [{ name: "topic", toolkit: ["rule"], usualMistakes: ["slip"], types: [
+        { name: "type", questionKeys: papers.flatMap((p) => p.questions.map((x) => `${p.stem}:${x.ref}`)) },
+      ] }],
+    });
+    return { db, ids, typeId: mapOf(db, course.id).topics[0]!.types[0]!.id };
+  }
+
+  it("returns usable figures only and says whether the type needs one", () => {
+    const { db, ids, typeId } = typed([{ stem: "fall2024", questions: [q("1", 3)] }]);
+    const figs = questionsOf(db, ids[0]!)[0]!.figures;
+    updateFigure(db, figs[0]!.id, { verdict: "ok", imagePath: "a.png" });
+    updateFigure(db, figs[1]!.id, { verdict: "ok", imagePath: "b.png", marked: true });
+    updateFigure(db, figs[2]!.id, { verdict: "not_a_figure", imagePath: "c.png" });
+    const source = typeForGeneration(db, typeId)!;
+    expect(source.figures.map((f) => f.imagePath)).toEqual(["a.png"]);
+    expect(source.needsFigure).toBe(true);
+    expect(source).toMatchObject({ typeId, typeName: "type", topicName: "topic", toolkit: ["rule"], usualMistakes: ["slip"] });
+  });
+
+  it("a figure with no image is not usable, and a type without figure rows needs none", () => {
+    const withFig = typed([{ stem: "p", questions: [q("1", 1)] }]);
+    updateFigure(withFig.db, questionsOf(withFig.db, withFig.ids[0]!)[0]!.figures[0]!.id, { verdict: "ok" });
+    expect(typeForGeneration(withFig.db, withFig.typeId)).toMatchObject({ figures: [], needsFigure: true });
+    const plain = typed([{ stem: "p", questions: [q("1")] }]);
+    expect(typeForGeneration(plain.db, plain.typeId)).toMatchObject({ figures: [], needsFigure: false });
+  });
+
+  it("leaves out questions on excluded or failed papers, newest paper first, and lists the kinds", () => {
+    const { db, ids, typeId } = typed([
+      { stem: "fall2022", questions: [q("1")] },
+      { stem: "fall2024", questions: [q("1"), q("2")] },
+      { stem: "fall2023", questions: [q("1")] },
+      { stem: "fall2025", questions: [q("1")] },
+      { stem: "fall2026", questions: [q("1")] },
+    ]);
+    db.prepare("UPDATE paper SET excluded = 1 WHERE id = ?").run(ids[3]);
+    setPaperError(db, ids[4]!, "broken");
+    const source = typeForGeneration(db, typeId)!;
+    expect(source.references.map((r) => [r.paperId, r.ref])).toEqual([[ids[1], "1"], [ids[1], "2"], [ids[2], "1"], [ids[0], "1"]]);
+    expect([...source.kinds].sort()).toEqual(["choice", "value"]);
+  });
+
+  it("returns null for an unknown type", () => {
+    expect(typeForGeneration(openDb(":memory:"), 99)).toBeNull();
   });
 });
