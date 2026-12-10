@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
@@ -297,6 +297,20 @@ describe("migrations", () => {
     again.close();
   });
 
+  it("a migration that fails part way leaves the version and schema unchanged", () => {
+    const dir = tmpDir();
+    const migrations = join(dir, "migrations");
+    mkdirSync(migrations);
+    writeFileSync(join(migrations, "001-bad.sql"), "CREATE TABLE half_done (id INTEGER);\nALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    const path = join(dir, "bad.db");
+    expect(() => openDb(path, migrations)).toThrow();
+    const raw = new Database(path);
+    expect(raw.pragma("user_version", { simple: true })).toBe(0);
+    expect(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'half_done'").get()).toEqual({ n: 0 });
+    expect(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'course'").get()).toEqual({ n: 1 });
+    raw.close();
+  });
+
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
     expect(db.pragma("user_version", { simple: true })).toBe(1);
@@ -498,6 +512,30 @@ describe("figure exclusion", () => {
     expect(source?.needsFigure).toBe(true);
     setFigureExcluded(db, ids[0], false);
     expect(typeForGeneration(db, typeId)?.figures.map((f) => f.id)).toEqual(ids);
+  });
+
+  it("re-extracting a paper keeps exclusions by place and drops those whose place is gone", () => {
+    const { db, paper } = seed();
+    const fig = (page: number) => ({ page, box: [0, 0, 1, 1] as [number, number, number, number], source: "region" as const, slots: [] });
+    const build = (parts: ExtractedQuestion["parts"]): ExtractedQuestion[] => [{
+      ref: "1", firstNumber: 1, setup: "", figures: [fig(1), fig(1)], parts,
+    }];
+    const part = (label: string, figures = [fig(2)]) => ({ label, prompt: "p", kind: "value" as const, choices: [], points: null, figures });
+    replaceQuestions(db, paper.id, build([part("a"), part("b")]));
+    const before = questionsOf(db, paper.id)[0]!;
+    setFigureExcluded(db, before.figures[1]!.id, true);
+    setFigureExcluded(db, before.parts[1]!.figures[0]!.id, true);
+
+    replaceQuestions(db, paper.id, build([part("a"), part("b")]));
+    const same = questionsOf(db, paper.id)[0]!;
+    expect(same.figures.map((f) => f.excluded)).toEqual([false, true]);
+    expect(same.parts.map((p) => p.figures[0]!.excluded)).toEqual([false, true]);
+
+    replaceQuestions(db, paper.id, build([part("a")]));
+    const dropped = questionsOf(db, paper.id)[0]!;
+    expect(dropped.figures.map((f) => f.excluded)).toEqual([false, true]);
+    expect(dropped.parts.map((p) => p.figures[0]!.excluded)).toEqual([false]);
+    expect(db.prepare("SELECT count(*) AS n FROM figure WHERE excluded = 1").get()).toEqual({ n: 1 });
   });
 
   it("figuresForReview lists flagged verdicts first, then by id, with paper, question and exclusion", () => {

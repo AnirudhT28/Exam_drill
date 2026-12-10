@@ -517,7 +517,9 @@ describe("ingestCourse", () => {
       block: { setup: "s", parts: [] }, secondsToProduce: 1, createdAt: new Date(),
     });
     setLevel(db, first.courseId, topic.id, 3, []);
-    const report = await ingestCourse(db, input, model(db).ask);
+    const later = model(db);
+    const report = await ingestCourse(db, input, later.ask);
+    expect(later.asked).not.toContain("map");
     expect(report.mapError).toBe("map: this course has drill progress; building a new topic map would delete it");
     expect(report.stopped).toBeNull();
     expect(mapOf(db, first.courseId).topics[0]!.types[0]!.questionKeys).toEqual(["a:1", "a:2"]);

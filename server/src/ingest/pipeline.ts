@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Db } from "../db/open.js";
 import {
-  addPaper, clearStep, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap, DrillProgressExists,
+  addPaper, clearStep, clearSteps, courseByName, createCourse, lastSpendId, markStep, papersOf, questionsOf, replaceMap, DrillProgressExists, hasDrillProgress,
   replaceQuestions, setPages, setPaperError, setPaperFacts, setPartAnswers, spendSince, stepDone, updateFigure,
   type PaperRow,
 } from "../db/records.js";
@@ -376,6 +376,8 @@ async function mapStep(run: Run): Promise<{ moved: number; error: string | null 
       run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, { topics: [] }));
       return { moved: 0, error: null };
     }
+    // The write below would refuse, so do not pay for a map that would be thrown away.
+    if (hasDrillProgress(run.db, run.courseId)) throw new DrillProgressExists();
     const { map, moved } = await buildMap({ questions, courseId: run.courseId, ask: run.ask });
     run.commit("course", "map", signature, () => replaceMap(run.db, run.courseId, map));
     return { moved: moved.length, error: null };

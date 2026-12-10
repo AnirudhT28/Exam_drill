@@ -90,6 +90,15 @@ export function pagesOf(db: Db, paperId: number): PageRow[] {
 
 export function replaceQuestions(db: Db, paperId: number, questions: ExtractedQuestion[]): void {
   db.transaction(() => {
+    // Figure rows are rebuilt, so an exclusion is carried over by where the figure sits; one whose place is gone is dropped.
+    const excludedKeys = new Set(
+      (db.prepare(
+        `SELECT q.ref AS ref, s.label AS label, f.page AS page, f.position AS position
+         FROM figure f JOIN source_question q ON q.id = f.question_id LEFT JOIN source_part s ON s.id = f.part_id
+         WHERE q.paper_id = ? AND f.excluded = 1`,
+      ).all(paperId) as Row[]).map((r) => json([r.ref, r.label, r.page, r.position])),
+    );
+    const keep = db.prepare("UPDATE figure SET excluded = 1 WHERE id = ?");
     db.prepare("DELETE FROM source_question WHERE paper_id = ?").run(paperId);
     const insQuestion = db.prepare(
       "INSERT INTO source_question (paper_id, position, ref, first_number, setup) VALUES (?, ?, ?, ?, ?)",
@@ -100,18 +109,19 @@ export function replaceQuestions(db: Db, paperId: number, questions: ExtractedQu
     const insFigure = db.prepare(
       "INSERT INTO figure (question_id, part_id, position, page, box_json, start_box_json, source, slots_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
-    const figures = (questionId: number, partId: number | null, list: ExtractedFigure[]) =>
-      list.forEach((f, i) =>
-        insFigure.run(questionId, partId, i, f.page, json(f.box), json(f.box), f.source, json(f.slots)),
-      );
+    const figures = (questionId: number, partId: number | null, ref: string, label: string | null, list: ExtractedFigure[]) =>
+      list.forEach((f, i) => {
+        const figureId = Number(insFigure.run(questionId, partId, i, f.page, json(f.box), json(f.box), f.source, json(f.slots)).lastInsertRowid);
+        if (excludedKeys.has(json([ref, label, f.page, i]))) keep.run(figureId);
+      });
     questions.forEach((q, qi) => {
       const questionId = Number(insQuestion.run(paperId, qi, q.ref, q.firstNumber, q.setup).lastInsertRowid);
-      figures(questionId, null, q.figures);
+      figures(questionId, null, q.ref, null, q.figures);
       q.parts.forEach((part, pi) => {
         const partId = Number(
           insPart.run(questionId, pi, part.label, part.prompt, part.kind, json(part.choices), part.points).lastInsertRowid,
         );
-        figures(questionId, partId, part.figures);
+        figures(questionId, partId, q.ref, part.label, part.figures);
       });
     });
   })();
@@ -215,15 +225,18 @@ export class DrillProgressExists extends Error {
   }
 }
 
+/** True when the course has generated questions or topic levels. */
+export function hasDrillProgress(db: Db, courseId: number): boolean {
+  const row = db.prepare(
+    "SELECT (SELECT count(*) FROM question WHERE course_id = ?) + (SELECT count(*) FROM topic_level WHERE course_id = ?) AS n",
+  ).get(courseId, courseId) as { n: number };
+  return row.n > 0;
+}
+
 /** Replaces the course's topic map. Refuses (before changing anything) when drill progress exists, unless `discardProgress`. */
 export function replaceMap(db: Db, courseId: number, map: ExamMap, opts: { discardProgress?: boolean } = {}): void {
   db.transaction(() => {
-    if (opts.discardProgress !== true) {
-      const progress = db.prepare(
-        "SELECT (SELECT count(*) FROM question WHERE course_id = ?) + (SELECT count(*) FROM topic_level WHERE course_id = ?) AS n",
-      ).get(courseId, courseId) as { n: number };
-      if (progress.n > 0) throw new DrillProgressExists();
-    }
+    if (opts.discardProgress !== true && hasDrillProgress(db, courseId)) throw new DrillProgressExists();
     db.prepare("DELETE FROM topic WHERE course_id = ?").run(courseId);
     const insTopic = db.prepare("INSERT INTO topic (course_id, name, toolkit_json, usual_mistakes_json) VALUES (?, ?, ?, ?)");
     const insType = db.prepare("INSERT INTO question_type (topic_id, name) VALUES (?, ?)");
