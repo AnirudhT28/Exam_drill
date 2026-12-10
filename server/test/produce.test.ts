@@ -83,7 +83,7 @@ describe("produceBlock", () => {
 
   it("a repeat ends the attempt before any verify request, and the next attempt is made", async () => {
     const { db, courseId } = setup();
-    const integral = (n: number) => ({ setup: `Compute $\\int_0^${n} x^2 \\, dx$ over the region.`, parts: [valuePart({ prompt: `Evaluate $\\int_0^${n} x^2 \\, dx$.` })] });
+    const integral = (n: number) => ({ setup: `Compute $\\int_0^${n} x^2 \\, dx$ over $0 \\le x \\le ${n}$.`, parts: [valuePart({ prompt: `Evaluate $\\int_0^${n} x^2 \\, dx$.` })] });
     const earlier = [blockOf(integral(1))];
     const fake = new FakeAskSeq([integral(1), integral(2), answer(2)]);
     const produced = await produce(db, courseId, fake.ask, earlier);
@@ -96,7 +96,7 @@ describe("produceBlock", () => {
   it("three discarded attempts give no block", async () => {
     expect(MAX_ATTEMPTS).toBe(3);
     const { db, courseId } = setup();
-    const withMaths = { setup: "A rod of length $L = 2 \\text{ m}$.", parts: [valuePart()] };
+    const withMaths = { setup: "A rod of length $L = 2 \\text{ m}$ and mass $M = 5 \\text{ kg}$.", parts: [valuePart()] };
     const seen = [blockOf(withMaths)];
     const fake = new FakeAskSeq([withMaths, withMaths, withMaths]);
     const produced = await produce(db, courseId, fake.ask, seen);

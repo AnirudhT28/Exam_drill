@@ -1,11 +1,13 @@
 import type { Block, Part } from "./block.js";
 
-/** A block at least this similar to an earlier one is a repeat. */
+/** A block at least this similar to an earlier one is a repeat (when it has at least MIN_SPANS spans). */
 export const REPEAT_AT = 0.6;
-/** With the same answers, a block at least this similar is already a repeat. */
-const SAME_ANSWERS_AT = 0.3;
-const MIN_SPAN = 4;
+const MIN_SPANS = 2;
 const SAME_NUMBER = 1e-9;
+/** Value answers this common are not evidence of a copy. */
+const COMMON_VALUES = [0, 0.5, 1, 2];
+/** An expression answer this long (after normalising) is distinctive. */
+const LONG_EXPRESSION = 12;
 
 const SPAN = /\$[^$]+\$/g;
 
@@ -17,13 +19,27 @@ function textsOf(part: Part): string[] {
 }
 
 /**
- * The block's maths: every `$…$` span in the setup, prompts, choices and answers, whitespace removed and lower-cased,
- * without duplicates. Spans shorter than 4 characters (the `$`s included) are dropped.
+ * Notation that does not change the maths is removed: whitespace, \left \right and the spacing commands, braces around
+ * a single character; \dfrac and \tfrac become \frac. Case is kept.
+ */
+function normalise(text: string): string {
+  return text
+    .replace(/\\ /g, "")
+    .replace(/\\(?:left|right|qquad|quad)(?![a-zA-Z])/g, "")
+    .replace(/\\[,;:!]/g, "")
+    .replace(/\\[dt]frac(?![a-zA-Z])/g, "\\frac")
+    .replace(/\s+/g, "")
+    .replace(/\{([^{}\\])\}/g, "$1");
+}
+
+/**
+ * The block's maths: every `$…$` span in the setup, prompts, choices and answers, normalised, without duplicates.
+ * A span with no digit is notation, not content, and is dropped.
  */
 export function fingerprint(block: Block): string[] {
   const texts = [block.setup, ...block.parts.flatMap(textsOf)];
-  const spans = texts.flatMap((t) => (t.match(SPAN) ?? []).map((s) => s.replace(/\s+/g, "").toLowerCase()));
-  return [...new Set(spans.filter((s) => s.length >= MIN_SPAN))];
+  const spans = texts.flatMap((t) => (t.match(SPAN) ?? []).map(normalise));
+  return [...new Set(spans.filter((s) => /\d/.test(s)))];
 }
 
 /** The Jaccard index of two sets of spans; 0 when both are empty. */
@@ -35,10 +51,10 @@ export function similarity(a: string[], b: string[]): number {
   return total === 0 ? 0 : shared / total;
 }
 
-/** Value answers as numbers and expression answers as text without whitespace, in part order. */
+/** Value answers as numbers and expression answers as normalised text, in part order. */
 function answersOf(block: Block): Array<number | string> {
   return block.parts.flatMap((p): Array<number | string> =>
-    p.kind === "value" ? [p.answer] : p.kind === "expression" ? [p.answer.replace(/\s+/g, "")] : []);
+    p.kind === "value" ? [p.answer] : p.kind === "expression" ? [normalise(p.answer)] : []);
 }
 
 const sameAnswer = (a: number | string, b: number | string): boolean =>
@@ -46,9 +62,13 @@ const sameAnswer = (a: number | string, b: number | string): boolean =>
     ? Math.abs(a - b) <= SAME_NUMBER * Math.max(Math.abs(a), Math.abs(b))
     : a === b;
 
+const distinctive = (a: number | string): boolean =>
+  typeof a === "number" ? !COMMON_VALUES.includes(Math.abs(a)) : a.length >= LONG_EXPRESSION;
+
 /**
- * Whether `block` is a near-copy of one of `earlier`: similar at REPEAT_AT, or similar at 0.3 with the same ordered
- * value and expression answers. `of` is the index in `earlier` of the closest repeat, `score` the highest similarity.
+ * Whether `block` is a near-copy of one of `earlier`: similarity at REPEAT_AT with at least two spans, or the same
+ * ordered value and expression answers with at least one of them distinctive. `of` is the index in `earlier` of the
+ * closest match, `score` the highest similarity.
  */
 export function isRepeat(block: Block, earlier: Block[]): { repeat: boolean; of: number | null; score: number } {
   const mine = fingerprint(block);
@@ -60,8 +80,9 @@ export function isRepeat(block: Block, earlier: Block[]): { repeat: boolean; of:
     const s = similarity(mine, fingerprint(other));
     score = Math.max(score, s);
     const theirs = answersOf(other);
-    const sameAnswers = answers.length > 0 && answers.length === theirs.length && answers.every((a, k) => sameAnswer(a, theirs[k]!));
-    if ((s >= REPEAT_AT || (sameAnswers && s >= SAME_ANSWERS_AT)) && s > best) {
+    const sameAnswers = answers.length > 0 && answers.length === theirs.length
+      && answers.every((a, k) => sameAnswer(a, theirs[k]!)) && answers.some(distinctive);
+    if (((s >= REPEAT_AT && mine.length >= MIN_SPANS) || sameAnswers) && s > best) {
       best = s;
       of = i;
     }

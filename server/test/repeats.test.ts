@@ -8,17 +8,19 @@ const expression = (answer: string, prompt = "Write it."): Part => ({ ...base, l
 const block = (setup: string, ...parts: Part[]): Block => ({ setup, parts });
 
 describe("fingerprint and similarity", () => {
-  it("spans shorter than 4 characters are ignored, so sharing $x$ and $y$ is not similarity", () => {
-    const a = block("Let $x$ and $y$ be real.", value(1, "Find $x$."));
-    const b = block("Take $x$ and $y$ again.", value(2, "Find $y$."));
-    expect(fingerprint(a)).toEqual([]);
-    expect(similarity(fingerprint(a), fingerprint(b))).toBe(0);
+  it("spans with no digit are notation and are dropped; short spans with a digit are kept", () => {
+    const a = block("Let $x$ and $\\mathbf{F}$ be real, with $x_1$.", value(3, "Find $\\iint_S \\mathbf{F}\\cdot\\mathbf{n}\\,dS$."));
+    expect(fingerprint(a)).toEqual(["$x_1$"]);
   });
 
-  it("whitespace is removed, case folded and duplicates dropped, across setup, prompts, choices and answers", () => {
-    const part: Part = { ...base, label: "a", prompt: "Evaluate $\\int_0^1 X dx$.", kind: "choice", choices: ["$a + b + c$", "$A+B+C$"], correct: 0, mistakes: [null, "m"] };
-    const b = block("Region $x ^ 2 + y ^ 2 = 1$.", part, expression("$\\sin 2x$"));
-    expect(fingerprint(b).sort()).toEqual(["$\\int_0^1xdx$", "$\\sin2x$", "$a+b+c$", "$x^2+y^2=1$"].sort());
+  it("whitespace, \\left \\right, spacing commands and single-character braces are removed; \\dfrac and \\tfrac become \\frac; case is kept; duplicates dropped", () => {
+    const part: Part = { ...base, label: "a", prompt: "Evaluate $\\int_{0}^{2} \\dfrac{x}{3} \\, dx$.", kind: "choice", choices: ["$\\left( a + 1 \\right)$", "$X2$", "$x2$"], correct: 0, mistakes: [null, "m", "n"] };
+    const b = block("Region $x ^ {2} + y ^ 2 = 1$ and $\\int_0^2 \\tfrac x3 \\; dx$.", part, expression("$\\sin\\ 2x$"));
+    expect(fingerprint(b).sort()).toEqual(["$(a+1)$", "$X2$", "$\\int_0^2\\fracx3dx$", "$\\sin2x$", "$x2$", "$x^2+y^2=1$"].sort());
+  });
+
+  it("$X$ and $x$ are different spans", () => {
+    expect(fingerprint(block("Take $X1$.", value(3)))).not.toEqual(fingerprint(block("Take $x1$.", value(3))));
   });
 
   it("similarity is the Jaccard index, and 0 for two empty sets", () => {
@@ -28,46 +30,81 @@ describe("fingerprint and similarity", () => {
 });
 
 describe("isRepeat", () => {
-  const integral = (limit: number, wording: string) =>
-    block(`${wording} $\\iint_R x y \\, dA$ where $R$ is $0 \\le x \\le ${limit}$.`, value(4, `Evaluate $\\iint_R x y \\, dA$ with $0 \\le x \\le ${limit}$.`));
+  const original = block(
+    "Compute $\\int_0^2 \\frac{x^2}{3} \\, dx$ over the region $0 \\le x \\le 2$.",
+    value(4, "Evaluate $\\int_0^2 \\frac{x^2}{3} \\, dx$."),
+  );
 
   it("two blocks with the same integrals and different wording are a repeat", () => {
-    const result = isRepeat(integral(2, "Compute"), [block("unrelated $z^3 + 1 = 0$", value(9)), integral(2, "Find the value of")]);
+    const reworded = block("Find the value of $\\int_0^2 \\frac{x^2}{3} \\, dx$ given $0 \\le x \\le 2$.", value(4));
+    const result = isRepeat(reworded, [block("unrelated $z^3 + 1 = 0$ and $q = 5$", value(9)), original]);
     expect(result.repeat).toBe(true);
     expect(result.of).toBe(1);
     expect(result.score).toBeGreaterThanOrEqual(REPEAT_AT);
   });
 
+  it("\\dfrac, \\left( \\right) and brace differences do not hide a repeat", () => {
+    const rewritten = block(
+      "Compute $\\int_{0}^{2} \\dfrac{x^{2}}{3} \\, dx$ over the region $0 \\le x \\le {2}$.",
+      value(4, "Evaluate $\\int_{0}^{2} \\dfrac{x^{2}}{3} \\, dx$."),
+    );
+    expect(isRepeat(rewritten, [original])).toMatchObject({ repeat: true, of: 0 });
+    const left = block("Take $\\left(x+1\\right)^2 = 9$ and $y = 12$.", value(3));
+    const plain = block("Take $(x+1)^2 = 9$ and $y = 12$.", value(3));
+    expect(isRepeat(left, [plain]).repeat).toBe(true);
+  });
+
+  it("blocks sharing only digit-free notation are not repeats, even with every such span equal", () => {
+    const a = block("Let $\\mathbf{F}$ be a field; find $\\iint_S \\mathbf{F}\\cdot\\mathbf{n}\\,dS$ for $x^2 + y^2 = 4$.", value(7));
+    const b = block("Let $\\mathbf{F}$ be a field; find $\\iint_S \\mathbf{F}\\cdot\\mathbf{n}\\,dS$ for $x^2 + y^2 = 9$.", value(8));
+    expect(isRepeat(a, [b]).repeat).toBe(false);
+  });
+
   it("the same shape with a different integrand and limits is not a repeat", () => {
-    const other = block("Compute $\\iint_R (x+y)^2 \\, dA$ where $R$ is $1 \\le x \\le 5$.", value(70, "Evaluate $\\iint_R (x+y)^2 \\, dA$ with $1 \\le x \\le 5$."));
-    const result = isRepeat(integral(2, "Compute"), [other]);
+    const other = block("Compute $\\int_1^5 (x+y)^2 \\, dx$ over $1 \\le x \\le 5$.", value(70, "Evaluate $\\int_1^5 (x+y)^2 \\, dx$."));
+    const result = isRepeat(original, [other]);
     expect(result).toEqual({ repeat: false, of: null, score: expect.any(Number) });
     expect(result.score).toBeLessThan(REPEAT_AT);
   });
 
-  it("equal value answers with similarity 0.3 or more are a repeat; equal answers on unrelated maths are not", () => {
-    // Shares 1 of 3 spans: similarity 1/3, below 0.6.
-    const a = block("Take $f(x)=x^3+2x$ and $g(x)=e^{2x}$.", value(6.5), expression("ab c"));
-    const b = block("Take $f(x)=x^3+2x$ and $h(x)=\\ln(x+1)$.", value(6.5 * (1 + 1e-12)), expression("a bc"));
-    const r = isRepeat(a, [b]);
-    expect(r.score).toBeCloseTo(1 / 3);
-    expect(r.repeat).toBe(true);
-    // Different answer: same similarity, not a repeat.
-    expect(isRepeat(a, [block(b.setup, value(7), expression("abc"))]).repeat).toBe(false);
-    // Different number of answers: not a repeat.
-    expect(isRepeat(a, [block(b.setup, value(6.5))]).repeat).toBe(false);
-    // Same answers but unrelated maths.
-    expect(isRepeat(a, [block("Take $q(t)=\\cos^2 t$.", value(6.5), expression("abc"))])).toMatchObject({ repeat: false, score: 0 });
+  it("the same distinctive value answer with completely renamed variables is a repeat", () => {
+    const a = block("A body with $a = 3$ and $b = 7$.", value(5 / 4));
+    const b = block("A beam with $p = 11$ and $q = 13$.", value(1.25));
+    expect(isRepeat(a, [b])).toMatchObject({ repeat: true, of: 0, score: 0 });
+    // Different answer: not a repeat.
+    expect(isRepeat(a, [block(b.setup, value(1.5))]).repeat).toBe(false);
+    // The answers must match element by element and in length.
+    expect(isRepeat(a, [block(b.setup, value(1.25), value(3))]).repeat).toBe(false);
+    expect(isRepeat(block(a.setup, value(3), value(1.25)), [block(b.setup, value(1.25), value(3))]).repeat).toBe(false);
   });
 
-  it("choice and self-marked parts do not count as answers, and a block with none uses similarity alone", () => {
-    const self: Part = { ...base, label: "c", prompt: "Explain.", kind: "self_marked", answer: "anything" };
-    const a = block("Take $f(x)=x^3+2x$ and $g(x)=e^{2x}$.", self);
-    const b = block("Take $f(x)=x^3+2x$ and $h(x)=\\ln(x+1)$.", self);
+  it("equal answers that are all 0, 0.5, 1 or 2 are not a repeat by the answers rule", () => {
+    const a = block("Take $a = 3$ and $b = 7$.", value(0), value(1), value(-2), value(0.5));
+    const b = block("Take $p = 11$ and $q = 13$.", value(0), value(1), value(2), value(0.5));
+    expect(isRepeat(a, [b]).repeat).toBe(false);
+    expect(isRepeat(block(a.setup, value(0), value(1)), [block(b.setup, value(0), value(1))]).repeat).toBe(false);
+  });
+
+  it("equal long expression answers are a repeat, short ones are not", () => {
+    const a = block("Take $a = 3$.", expression("\\frac{x^3}{3} + 2x"));
+    const b = block("Take $p = 11$.", expression("\\frac{x^{3}}{3}+2 x"));
+    expect(isRepeat(a, [b]).repeat).toBe(true);
+    expect(isRepeat(block(a.setup, expression("x^2 + 1")), [block(b.setup, expression("x^2+1"))]).repeat).toBe(false);
+  });
+
+  it("choice and self-marked parts do not count as answers", () => {
+    const self: Part = { ...base, label: "c", prompt: "Explain.", kind: "self_marked", answer: "a long enough answer text" };
+    expect(isRepeat(block("Take $a = 3$.", self), [block("Take $p = 11$.", self)]).repeat).toBe(false);
+  });
+
+  it("a block with a single digit-bearing span equal to an earlier block's is not a repeat by similarity alone", () => {
+    const a = block("Take $f(x) = x^3 + 2x$ and $\\mathbf{F}$.", value(7));
+    const b = block("Take $f(x) = x^3 + 2x$ and $\\mathbf{G}$.", value(8));
+    expect(similarity(fingerprint(a), fingerprint(b))).toBe(1);
     expect(isRepeat(a, [b]).repeat).toBe(false);
   });
 
   it("an empty earlier list is never a repeat", () => {
-    expect(isRepeat(integral(2, "Compute"), [])).toEqual({ repeat: false, of: null, score: 0 });
+    expect(isRepeat(original, [])).toEqual({ repeat: false, of: null, score: 0 });
   });
 });
