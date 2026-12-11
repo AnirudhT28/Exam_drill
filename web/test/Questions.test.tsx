@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextResult, QuestionList } from "../src/api";
 import { App } from "../src/App";
-import { block, fakeApi, feedback, questionList } from "./fixtures";
+import { Questions } from "../src/Questions";
+import { block, course, fakeApi, feedback, questionList } from "./fixtures";
 
 beforeEach(() => {
   location.hash = "#questions";
@@ -80,12 +81,15 @@ describe("questions view", () => {
     expect(screen.queryByRole("button", { name: "Check answers" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Skip this question" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Next question" })).toBeNull();
+    expect(document.querySelector(".reviewline span")!.textContent).toMatch(/^Answered on .+\. Read back only\.$/);
+    expect(live()[0]!.textContent).toBe(document.querySelector(".reviewline span")!.textContent);
+    expect(screen.getAllByRole("button", { name: "Back to questions" })).toHaveLength(2);
     // The self-marked part not yet marked can still be marked here.
     await user.click(screen.getByRole("button", { name: "I had this right" }));
     expect(api.selfMark).toHaveBeenCalledWith(1, 7, "d", true);
     await waitFor(() => expect(screen.queryByRole("button", { name: "I had this right" })).toBeNull());
 
-    await user.click(screen.getByRole("button", { name: "Back to questions" }));
+    await user.click(screen.getAllByRole("button", { name: "Back to questions" })[1]!);
     await screen.findByText("A new question on a volume.");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Questions" })));
   });
@@ -141,8 +145,66 @@ describe("questions view", () => {
     await user.click(screen.getByRole("link", { name: "Questions" }));
     await screen.findByText("A new question on a volume.");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Questions" })));
+    await user.click(screen.getByRole("link", { name: "Figures" }));
+    await screen.findByText("This course has no figures.");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Figures" })));
     await user.click(screen.getByRole("link", { name: "Back to the drill" }));
     await screen.findByRole("button", { name: "Check answers" });
     await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it("typed answers survive a visit to Questions and back to the same question", async () => {
+    location.hash = "#drill";
+    const user = userEvent.setup();
+    render(<App api={fakeApi()} />);
+    await user.type(await screen.findByLabelText("Answer to (a)"), "128pi/3");
+    await user.click(screen.getByRole("link", { name: "Questions" }));
+    await screen.findByText("A new question on a volume.");
+    await user.click(screen.getByRole("link", { name: "Back to the drill" }));
+    expect(await screen.findByLabelText("Answer to (a)")).toHaveProperty("value", "128pi/3");
+  });
+
+  it("while a question is being prepared, the list is fetched again every 3 seconds, not while the tab is hidden, and stops after", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const preparing: QuestionList = { ...questionList, preparing: { typeId: 11, topicId: 1 } };
+      const arrived: QuestionList = {
+        preparing: null,
+        topics: questionList.topics.map((t) => (t.topicId !== 1 ? t : {
+          ...t,
+          types: t.types.map((ty) => ({
+            ...ty, questions: [{ ...ty.questions[0]!, questionId: 10, preview: "The question just prepared." }, ...ty.questions],
+          })),
+        })),
+      };
+      const api = fakeApi();
+      api.questions.mockResolvedValueOnce(preparing).mockResolvedValueOnce(preparing).mockResolvedValue(arrived);
+      let hidden = false;
+      vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+      render(<Questions api={api} course={course} onDrill={vi.fn()} />);
+      await act(async () => {});
+      expect(screen.getByText("A question of this type is being prepared.")).toBeTruthy();
+      expect(api.questions).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2900)));
+      expect(api.questions).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+      expect(api.questions).toHaveBeenCalledTimes(2);
+
+      hidden = true;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(9000)));
+      expect(api.questions).toHaveBeenCalledTimes(2);
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(api.questions).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("The question just prepared.")).toBeTruthy();
+      expect(screen.queryByText("A question of this type is being prepared.")).toBeNull();
+
+      await act(async () => void (await vi.advanceTimersByTimeAsync(10000)));
+      expect(api.questions).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

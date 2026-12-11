@@ -98,7 +98,7 @@ export function demoApi(state: string): Api {
     ],
   };
   const questions = (): QuestionList => ({
-    preparing: state === "waiting" ? { typeId: 141, topicId: 6 } : null,
+    preparing: state === "waiting" ? { typeId: 161, topicId: 6 } : null,
     topics: topics
       .map(([name, level, share], i) => ({
         topicId: i + 1, name, level, share: share / 100, focused: focus.includes(i + 1),

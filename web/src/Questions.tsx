@@ -10,11 +10,14 @@ import { drilling, FocusBox, FocusLine, percent } from "./SkillMap";
 
 const MAX_LEVEL = 5;
 const NBSP = " ";
+/** How often the list is fetched again while a question is being prepared. */
+const POLL_MS = 3000;
 
 const WHY: Record<NonNullable<ListedType["why"]>, string> = {
   excluded: "This type is excluded.",
   "no reference questions": "No past-paper questions of this type.",
   "no usable figure": "No usable figure for this type.",
+  "could not produce a question just now": "No question of this type could be prepared just now. It can be tried again after the drill server restarts.",
 };
 
 const DONE: Record<NonNullable<ListedQuestion["evidence"]>, string> = { correct: "right", neutral: "partly", miss: "missed" };
@@ -30,6 +33,7 @@ function statusWord(q: ListedQuestion): string {
 }
 
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const answeredLine = (iso: string | null) => (iso ? `Answered on ${dateOf(iso)}.` : "Answered earlier.");
 
 /** One question as a row: what state it is in, its level and date, and the start of its text. */
 function Row({ q, onOpen, busy }: { q: ListedQuestion; onOpen: (q: ListedQuestion) => void; busy: boolean }) {
@@ -113,10 +117,13 @@ function TopicBlock({ topic, focus, onFocus, ...rest }: {
 export function Questions({ api, course, onDrill }: { api: Api; course: Course; onDrill: (notice: string | null) => void }) {
   const [list, setList] = useState<QuestionList | null>(null);
   const [failed, setFailed] = useState(false);
-  const [review, setReview] = useState<{ block: StudentBlock; feedback: FeedbackData } | null>(null);
+  /** A done question read back, with when it was answered. */
+  const [review, setReview] = useState<{ block: StudentBlock; feedback: FeedbackData; answered?: string | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Counts finished loads, so polling goes on even when a load returns the same list. */
+  const [loads, setLoads] = useState(0);
   const [said, setSaid] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const alive = useRef(true);
@@ -126,7 +133,9 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
   const load = useCallback(async () => {
     try {
       const fresh = await api.questions(course.id);
-      if (alive.current) setList(fresh);
+      if (!alive.current) return;
+      setList(fresh);
+      setLoads((n) => n + 1);
     } catch {
       if (alive.current) setFailed(true);
     }
@@ -139,6 +148,22 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
       alive.current = false;
     };
   }, [load]);
+
+  // While a question is being prepared, the list is fetched again every few seconds so it shows up; not while the tab is
+  // hidden, and not while a done question is read back.
+  const preparing = list?.preparing ?? null;
+  useEffect(() => {
+    if (preparing === null || review) return;
+    const poll = () => {
+      if (document.hidden) document.addEventListener("visibilitychange", poll, { once: true });
+      else void load();
+    };
+    const timer = window.setTimeout(poll, POLL_MS);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [loads, preparing, review, load]);
 
   // The list and a question read back are two views: focus goes to the heading of the one that appears.
   const view = review ? `review:${review.block.questionId}` : "list";
@@ -158,7 +183,11 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
       const result = await api.open(course.id, q.questionId);
       if (!alive.current) return;
       if (result.state === "block") return onDrill(null);
-      if (result.state === "done") return setReview({ block: result.block, feedback: result.feedback });
+      if (result.state === "done") {
+        setReview({ block: result.block, feedback: result.feedback, answered: q.committedAt });
+        say(`${answeredLine(q.committedAt)} Read back only.`);
+        return;
+      }
       setProblem(result.state === "not found"
         ? "This question can no longer be opened. The list is up to date again."
         : "Your answers to the question in progress are being checked. Open this one when they are marked.");
@@ -208,14 +237,14 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
     const result = await api.selfMark(course.id, block.questionId, label, right);
     if (!alive.current) return;
     if (result.state === "marked") {
-      setReview({ block, feedback: result.feedback });
+      setReview({ ...review, block, feedback: result.feedback });
       say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(result.feedback)}`);
       return;
     }
     // Already marked, perhaps in another tab: the stored marking is read again.
     const stored = await api.open(course.id, block.questionId);
     if (!alive.current) return;
-    if (stored.state === "done") setReview({ block: stored.block, feedback: stored.feedback });
+    if (stored.state === "done") setReview({ ...review, block: stored.block, feedback: stored.feedback });
     setProblem(`Part ${letter(label)} was already marked.`);
   };
 
@@ -229,6 +258,10 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
   if (review) {
     body = (
       <>
+        <p className="reviewline">
+          <span>{answeredLine(review.answered ?? null)} Read back only.</span>
+          <button type="button" className="quietlink" onClick={back}>Back to questions</button>
+        </p>
         <BlockHead api={api} block={review.block} heading={heading} />
         <Feedback
           block={review.block} feedback={review.feedback} onSelfMark={selfMark}

@@ -190,10 +190,13 @@ export function BlockHead({ api, block, heading }: { api: Api; block: StudentBlo
   );
 }
 
-function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, sending, problem, checkButton, limit }: {
+function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, sending, skipping, problem, checkButton, limit }: {
   api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
-  onSkip: () => void; sending: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>; limit: ReactNode;
+  onSkip: () => void; sending: boolean; skipping: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>;
+  limit: ReactNode;
 }) {
+  /** A commit or a skip is on its way: neither control acts until it is answered. */
+  const busy = sending || skipping;
   const [askedEarly, setAskedEarly] = useState(false);
   const missing = block.parts.filter((p) => needed(p) && !filled(p, entered[p.label]));
   const unread = block.parts.filter((p) => unreadable(p, entered[p.label]));
@@ -205,7 +208,7 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip,
     ].filter((s) => s !== "").join(" ")
     : null;
   const check = () => {
-    if (sending) return;
+    if (busy) return;
     const stopped = block.parts.filter((p) => missing.includes(p) || unread.includes(p));
     if (stopped.length > 0) {
       setAskedEarly(true);
@@ -230,10 +233,10 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip,
         ))}
       </ol>
       <div className="actions">
-        <button type="button" ref={checkButton} className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
+        <button type="button" ref={checkButton} className="btn" aria-disabled={busy} aria-describedby={note ? "check-note" : undefined} onClick={check}>
           Check answers
         </button>
-        <button type="button" className="quietlink" aria-disabled={sending} onClick={() => !sending && onSkip()}>Skip this question</button>
+        <button type="button" className="quietlink" aria-disabled={busy} onClick={() => !busy && onSkip()}>Skip this question</button>
         {sending && <span className="quiet small">Checking your answers…</span>}
         {note && <span className="problem" id="check-note">{note}</span>}
       </div>
@@ -278,13 +281,22 @@ function Stop({ title, heading, children, form, actions }: {
  * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
  * shown with the first block, and said in its place, when the student asked for a question while answering this one.
  */
-export function Drill({ api, course, nav, notice }: { api: Api; course: Course; nav?: ReactNode; notice?: string | null }) {
+export function Drill({ api, course, nav, notice, drafts }: {
+  api: Api; course: Course; nav?: ReactNode; notice?: string | null;
+  /** Typed answers by question id, kept by the caller so they survive a visit to another view. */
+  drafts?: Map<number, Entered>;
+}) {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [note, setNote] = useState<string | null>(notice ?? null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [map, setMap] = useState<CourseMap | null>(null);
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  /** Set the moment a commit or a skip starts, before the page re-renders, so a second click is ignored at once. */
+  const busy = useRef(false);
+  const ownDrafts = useRef(new Map<number, Entered>());
+  const kept = drafts ?? ownDrafts.current;
   const [problem, setProblem] = useState<string | null>(null);
   /** The spend limit stopped a commit: the limit field shows under the note. */
   const [limitStopped, setLimitStopped] = useState(false);
@@ -319,7 +331,7 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
         setShownIds((ids) => (ids.includes(result.block.questionId) ? ids : [...ids, result.block.questionId]));
         // Typed answers stay while the same block is shown again, for instance after a failed commit.
         if (shownId.current !== result.block.questionId) {
-          setEntered({});
+          setEntered(kept.get(result.block.questionId) ?? {});
           setProblem(null);
           setLimitStopped(false);
           // The notice belongs to the block shown first; it goes with the next one.
@@ -348,7 +360,7 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
         setScreen({ kind: "over ceiling" });
         break;
     }
-  }, [loadMap, say, notice]);
+  }, [loadMap, say, notice, kept]);
 
   /** Shows what the server answered; the result, or null when it could not be had. */
   const request = useCallback(async (call: () => Promise<NextResult>): Promise<NextResult | null> => {
@@ -373,11 +385,17 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
     void request(call);
   };
 
-  /** The question was reported or replaced elsewhere: say so, and show what comes next. */
-  const closedElsewhere = async () => {
+  /** Typed answers, kept for the question being answered so they are there on coming back to it. */
+  const enter = (e: Entered) => {
+    setEntered(e);
+    if (shownId.current !== null) kept.set(shownId.current, e);
+  };
+
+  /** The question was closed elsewhere: say so (`lead`), and show what comes next. */
+  const closedElsewhere = async (lead = "This question was closed in another tab.") => {
     const result = await next();
     if (!alive.current) return;
-    setProblem(`This question was closed in another tab. ${result?.state === "preparing" ? "The next one is being prepared." : "Here is the next one."}`);
+    setProblem(`${lead} ${result?.state === "preparing" ? "The next one is being prepared." : "Here is the next one."}`);
   };
 
   useEffect(() => {
@@ -420,19 +438,21 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
   }, [current, screen.kind]);
 
   const commit = async () => {
-    if (screen.kind !== "answering" || sending) return;
+    if (screen.kind !== "answering" || busy.current) return;
     const { block } = screen;
     const empty = block.parts.filter((p) => !needed(p) && !filled(p, entered[p.label]));
     if (empty.length > 0) {
       const which = empty.length === 1 ? `Part ${letters(empty.map((p) => p.label))} has` : `Parts ${letters(empty.map((p) => p.label))} have`;
       if (!window.confirm(`${which} no answer and will be marked wrong. Check your answers anyway?`)) return;
     }
+    busy.current = true;
     setSending(true);
     setProblem(null);
     say("Checking your answers…");
     try {
       const result = await api.commit(course.id, block.questionId, answersFor(block, entered));
       if (!alive.current) return;
+      if (result.state !== "over ceiling") kept.delete(block.questionId);
       if (result.state === "marked") {
         say(`Marked. ${tally(result.feedback)}`);
         setScreen({ kind: "feedback", block, feedback: result.feedback });
@@ -453,6 +473,7 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
           : "Your answers could not be sent. They are kept here; check them again in a moment.");
       }
     } finally {
+      busy.current = false;
       if (alive.current) setSending(false);
     }
   };
@@ -493,23 +514,32 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
       setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
       return;
     }
+    kept.delete(screen.block.questionId);
     void loadMap();
     moveOn();
   };
 
   /** Puts the question aside, unanswered, and shows what comes next. */
   const skip = async () => {
-    if (screen.kind !== "answering" || sending) return;
+    if (screen.kind !== "answering" || busy.current) return;
+    busy.current = true;
+    setSkipping(true);
+    const { questionId } = screen.block;
     setProblem(null);
     setLimitStopped(false);
     try {
-      const result = await api.skip(course.id, screen.block.questionId);
+      const result = await api.skip(course.id, questionId);
       if (!alive.current) return;
-      if (result.state === "not current") return void (await closedElsewhere());
+      kept.delete(questionId);
+      // Not current: it was checked, reported or replaced somewhere else, which this page cannot tell apart.
+      if (result.state === "not current") return void (await closedElsewhere("This question is no longer open, so it was not skipped."));
       show(result);
       say("Skipped. It is saved under Questions.");
     } catch (error) {
       if (alive.current) setProblem(error instanceof ApiError ? `${SERVER_ERROR} The question was not skipped; try again.` : "The skip could not be sent. Try again.");
+    } finally {
+      busy.current = false;
+      if (alive.current) setSkipping(false);
     }
   };
 
@@ -551,8 +581,8 @@ export function Drill({ api, course, nav, notice }: { api: Api; course: Course; 
     case "answering":
       body = (
         <Answering
-          api={api} block={screen.block} heading={heading} entered={entered} setEntered={setEntered} onCommit={() => void commit()}
-          onSkip={() => void skip()} sending={sending} problem={problem} checkButton={checkButton}
+          api={api} block={screen.block} heading={heading} entered={entered} setEntered={enter} onCommit={() => void commit()}
+          onSkip={() => void skip()} sending={sending} skipping={skipping} problem={problem} checkButton={checkButton}
           limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
         />
       );

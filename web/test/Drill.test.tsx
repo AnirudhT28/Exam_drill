@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type NextResult } from "../src/api";
 import { Drill } from "../src/Drill";
+import type { Entered } from "../src/Feedback";
 import { block, course, fakeApi, feedback } from "./fixtures";
 
 afterEach(() => vi.restoreAllMocks());
@@ -385,12 +386,12 @@ describe("drill view", () => {
     expect(api.commit).not.toHaveBeenCalled();
   });
 
-  it("a skip refused because the question was closed elsewhere says so and shows the next one", async () => {
+  it("a skip refused because the question is no longer open says so, without blaming another tab, and shows the next one", async () => {
     const api = fakeApi([{ state: "block", block }, { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }]);
     api.skip.mockResolvedValueOnce({ state: "not current" });
     const { user } = await shown(api);
     await user.click(screen.getByRole("button", { name: "Skip this question" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("This question was closed in another tab. Here is the next one.");
+    expect((await screen.findByRole("alert")).textContent).toBe("This question is no longer open, so it was not skipped. Here is the next one.");
   });
 
   it("the skill map's checkboxes set the focus, the line above counts it, and Clear empties it; the question stays", async () => {
@@ -431,5 +432,69 @@ describe("drill view", () => {
     await user.click(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" }));
     expect((await screen.findByText("The focus was not saved. Try again."))).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" })).toHaveProperty("checked", false);
+  });
+  it("a double click on Skip sends one skip and shows no alert; Check answers waits for the skip too", async () => {
+    let finish: () => void = () => {};
+    const api = fakeApi();
+    api.skip.mockImplementationOnce(() => new Promise((go) => (finish = () => go({ state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }))));
+    const { user } = await shown(api);
+    await answerAll(user);
+    const skip = screen.getByRole("button", { name: "Skip this question" });
+    await user.dblClick(skip);
+    expect(skip.getAttribute("aria-disabled")).toBe("true");
+    expect(check().getAttribute("aria-disabled")).toBe("true");
+    await user.click(check());
+    expect(api.commit).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    expect(api.skip).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("while answers are being checked, Skip does nothing", async () => {
+    let finish: () => void = () => {};
+    const api = fakeApi();
+    api.commit.mockImplementationOnce(() => new Promise((go) => (finish = () => go({ state: "marked", feedback }))));
+    const { user } = await shown(api);
+    await answerAll(user);
+    await user.click(check());
+    const skip = screen.getByRole("button", { name: "Skip this question" });
+    expect(skip.getAttribute("aria-disabled")).toBe("true");
+    await user.click(skip);
+    expect(api.skip).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await screen.findByText(/This answer can come from:/);
+  });
+
+  it("typed answers are kept by question for the caller, and dropped once the question is skipped", async () => {
+    const drafts = new Map<number, Entered>();
+    const api = fakeApi();
+    const user = userEvent.setup();
+    const { unmount } = render(<Drill api={api} course={course} drafts={drafts} />);
+    await screen.findByText(/Compute the volume/);
+    await user.type(screen.getByLabelText("Answer to (a)"), "8pi");
+    await user.click(screen.getAllByRole("radio")[2]!);
+    expect(drafts.get(7)).toEqual({ a: { text: "8pi" }, b: { choice: 2 } });
+    unmount();
+    // Back on the same question: the answers are there.
+    render(<Drill api={api} course={course} drafts={drafts} />);
+    await screen.findByText(/Compute the volume/);
+    expect(screen.getByLabelText("Answer to (a)")).toHaveProperty("value", "8pi");
+    expect(screen.getAllByRole("radio")[2]).toHaveProperty("checked", true);
+    await user.click(screen.getByRole("button", { name: "Skip this question" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    expect(drafts.has(7)).toBe(false);
+  });
+
+  it("typed answers are dropped once the question is committed", async () => {
+    const drafts = new Map<number, Entered>();
+    const user = userEvent.setup();
+    render(<Drill api={fakeApi()} course={course} drafts={drafts} />);
+    await screen.findByText(/Compute the volume/);
+    await answerAll(user);
+    expect(drafts.has(7)).toBe(true);
+    await user.click(check());
+    await screen.findByText(/This answer can come from:/);
+    expect(drafts.has(7)).toBe(false);
   });
 });

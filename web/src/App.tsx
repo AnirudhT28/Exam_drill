@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Api, Course } from "./api";
 import { Bar, Drill } from "./Drill";
+import type { Entered } from "./Feedback";
 
 const Figures = lazy(() => import("./Figures").then((m) => ({ default: m.Figures })));
 const Questions = lazy(() => import("./Questions").then((m) => ({ default: m.Questions })));
@@ -47,6 +48,8 @@ export function App({ api }: { api: Api }) {
   const [view, setView] = useState<View>(viewOfHash);
   /** Said on the drill screen once, after the student asked for a question while answering another. */
   const [notice, setNotice] = useState<string | null>(null);
+  /** Typed answers by question id, in memory only: they survive a visit to Questions or Figures and back. */
+  const drafts = useRef(new Map<number, Entered>());
 
   useEffect(() => {
     api.courses().then(setCourses, () => setFailed(true));
@@ -101,5 +104,5 @@ export function App({ api }: { api: Api }) {
       </section>
     );
   }
-  return <Drill key={course.id} api={api} course={course} nav={nav} notice={notice} />;
+  return <Drill key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} />;
 }

@@ -55,7 +55,8 @@ export type ListedQuestion = {
   evidence: Evidence | null;
 };
 export type ListedType = {
-  typeId: number; name: string; canGenerate: boolean; why: "excluded" | "no reference questions" | "no usable figure" | null;
+  typeId: number; name: string; canGenerate: boolean;
+  why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
   questions: ListedQuestion[];
 };
 export type ListedTopic = { topicId: number; name: string; level: number; share: number; focused: boolean; types: ListedType[] };
