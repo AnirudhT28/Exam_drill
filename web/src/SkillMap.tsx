@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { CourseMap } from "./api";
 import { money } from "./SpendLimit";
 
@@ -23,11 +23,48 @@ function remember(open: boolean): void {
 
 export const percent = (share: number) => `${Math.round(share * 100)}%`;
 
+/** "Drilling all topics", "Drilling 1 topic", "Drilling 3 topics". */
+export const drilling = (count: number) => (count === 0 ? "Drilling all topics" : `Drilling ${count} topic${count === 1 ? "" : "s"}`);
+
+/** The topic's id added to or taken from the focus, in topic id order. */
+export const toggled = (focus: number[], topicId: number, on: boolean) =>
+  (on ? [...new Set([...focus, topicId])] : focus.filter((id) => id !== topicId)).sort((a, b) => a - b);
+
+/** How many topics are being drilled, with Clear when the student chose some, and a note when a change was not saved. */
+export function FocusLine({ focus, onFocus, problem }: { focus: number[]; onFocus: (topicIds: number[]) => void; problem: string | null }) {
+  return (
+    <>
+      <p className="focusline">
+        <span>{drilling(focus.length)}</span>
+        {focus.length > 0 && <button type="button" className="quietlink" onClick={() => onFocus([])}>Clear</button>}
+      </p>
+      {problem && <p className="problem" role="alert">{problem}</p>}
+    </>
+  );
+}
+
+/** A topic's focus checkbox; its name says which topic it is for. */
+export function FocusBox({ topic, focus, onFocus, children }: {
+  topic: { topicId: number; name: string }; focus: number[]; onFocus: (topicIds: number[]) => void; children: ReactNode;
+}) {
+  return (
+    <label className="focusbox">
+      <input
+        type="checkbox" aria-label={`Focus on ${topic.name}`} checked={focus.includes(topic.topicId)}
+        onChange={(e) => onFocus(toggled(focus, topic.topicId, e.currentTarget.checked))}
+      />
+      {children}
+    </label>
+  );
+}
+
 /**
- * Every topic with its level and exam share. Beside the question on a laptop; on a phone one line for the current topic
- * with a button that shows the whole table.
+ * Every topic with its level and exam share, and a checkbox to drill only the ticked topics. Beside the question on a
+ * laptop; on a phone one line for the current topic and the focus, with a button that shows the whole table.
  */
-export function SkillMap({ map, current, currentNote }: { map: CourseMap | null; current: string | null; currentNote: string }) {
+export function SkillMap({ map, current, currentNote, onFocus, focusProblem }: {
+  map: CourseMap | null; current: string | null; currentNote: string; onFocus: (topicIds: number[]) => void; focusProblem: string | null;
+}) {
   const [open, setOpen] = useState(remembered);
   const here = map?.topics.find((t) => t.name === current) ?? null;
   const toggle = () => {
@@ -37,14 +74,18 @@ export function SkillMap({ map, current, currentNote }: { map: CourseMap | null;
   return (
     <aside className="map" aria-label="Skill map">
       <div className="mapline">
-        <span>{here ? `${here.name}: level ${here.level} of ${MAX_LEVEL}` : "Skill map"}</span>
+        <span>
+          {here ? `${here.name}: level ${here.level} of ${MAX_LEVEL}` : "Skill map"}
+          {map && map.focus.length > 0 && <span className="quiet">. {drilling(map.focus.length)}</span>}
+        </span>
         <button type="button" className="quietlink" aria-expanded={open} aria-controls="skill-table" onClick={toggle}>
           {open ? "Hide" : "Show all"}
         </button>
       </div>
       <div id="skill-table" className={open ? "maptable open" : "maptable"}>
         <h2>Skill map</h2>
-        <p className="note">Your level in each topic, 0 to {MAX_LEVEL}, and its share of the exam.</p>
+        <p className="note">Your level in each topic, 0 to {MAX_LEVEL}, and its share of the exam. Tick topics to drill only those.</p>
+        {map && <FocusLine focus={map.focus} onFocus={onFocus} problem={focusProblem} />}
         {map === null ? (
           <p className="note">Loading the topics…</p>
         ) : (
@@ -55,7 +96,11 @@ export function SkillMap({ map, current, currentNote }: { map: CourseMap | null;
             <tbody>
               {map.topics.map((t) => (
                 <tr key={t.topicId} className={t.name === current ? "here" : undefined}>
-                  <td>{t.name}{t.name === current && <span className="sr"> ({currentNote})</span>}</td>
+                  <td>
+                    <FocusBox topic={t} focus={map.focus} onFocus={onFocus}>
+                      <span>{t.name}{t.name === current && <span className="sr"> ({currentNote})</span>}</span>
+                    </FocusBox>
+                  </td>
                   <td className="lv">
                     <span className="bars" aria-hidden="true">
                       {Array.from({ length: MAX_LEVEL }, (_, i) => <i key={i} className={i < t.level ? "on" : undefined} />)}

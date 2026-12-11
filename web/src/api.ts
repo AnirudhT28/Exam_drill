@@ -5,7 +5,8 @@ export type Difficulty = "easy" | "exam" | "stretch";
 
 export type Course = { id: number; name: string; topics: number; questions: number };
 export type MapTopic = { topicId: number; name: string; share: number; level: number };
-export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: number };
+/** `focus` holds the topic ids the student chose to drill; empty means every topic. */
+export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: number; focus: number[] };
 
 export type StudentPart = { label: string; kind: Kind; prompt: string; choices: string[]; unit: string };
 export type StudentBlock = {
@@ -38,6 +39,29 @@ export type CommitResult =
 
 export type SelfMarkResult = { state: "marked"; feedback: Feedback } | { state: "not allowed" };
 
+export type SkipResult = NextResult | { state: "not current" };
+
+/** A question opened from the list: one to answer, a done one with its stored feedback, or why it could not be opened. */
+export type OpenResult =
+  | { state: "block"; block: StudentBlock }
+  | { state: "done"; block: StudentBlock; feedback: Feedback }
+  | { state: "not found" }
+  | { state: "not current" };
+
+export type Evidence = Feedback["evidence"];
+export type QuestionStatus = "new" | "skipped" | "current" | "done" | "reported";
+export type ListedQuestion = {
+  questionId: number; status: QuestionStatus; difficulty: Difficulty; preview: string; createdAt: string; committedAt: string | null;
+  evidence: Evidence | null;
+};
+export type ListedType = {
+  typeId: number; name: string; canGenerate: boolean;
+  why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
+  questions: ListedQuestion[];
+};
+export type ListedTopic = { topicId: number; name: string; level: number; share: number; focused: boolean; types: ListedType[] };
+export type QuestionList = { topics: ListedTopic[]; preparing: { typeId: number; topicId: number } | null };
+
 export type Spend = { ceiling: number; spentThisMonth: number };
 
 export type FigureEntry = { id: number; paper: string; question: string; verdict: string | null; excluded: boolean };
@@ -47,6 +71,14 @@ export interface Api {
   map(courseId: number): Promise<CourseMap>;
   next(courseId: number): Promise<NextResult>;
   skipTopic(courseId: number): Promise<NextResult>;
+  /** Puts the question being answered aside; it stays under Questions. */
+  skip(courseId: number, questionId: number): Promise<SkipResult>;
+  /** The topics to drill; an empty list means every topic. Returns the map with the stored focus. */
+  setFocus(courseId: number, topicIds: number[]): Promise<CourseMap>;
+  questions(courseId: number): Promise<QuestionList>;
+  open(courseId: number, questionId: number): Promise<OpenResult>;
+  /** Asks for a new question of one type; it is prepared next and comes after the one being answered. */
+  request(courseId: number, typeId: number): Promise<NextResult>;
   commit(courseId: number, questionId: number, answers: Answer[]): Promise<CommitResult>;
   selfMark(courseId: number, questionId: number, label: string, right: boolean): Promise<SelfMarkResult>;
   report(courseId: number, questionId: number): Promise<{ ok: boolean }>;
@@ -78,6 +110,19 @@ export const httpApi: Api = {
   map: async (id) => (await call<CourseMap>("GET", `/courses/${id}/map`)).json,
   next: async (id) => (await call<NextResult>("POST", `/courses/${id}/next`)).json,
   skipTopic: async (id) => (await call<NextResult>("POST", `/courses/${id}/skip-topic`)).json,
+  async skip(id, questionId) {
+    const r = await call<NextResult>("POST", `/courses/${id}/skip`, { questionId }, [409]);
+    return r.status === 409 ? { state: "not current" } : r.json;
+  },
+  setFocus: async (id, topicIds) => (await call<CourseMap>("PUT", `/courses/${id}/focus`, { topicIds })).json,
+  questions: async (id) => (await call<QuestionList>("GET", `/courses/${id}/questions`)).json,
+  async open(id, questionId) {
+    const r = await call<OpenResult>("POST", `/courses/${id}/open`, { questionId }, [404, 409]);
+    if (r.status === 404) return { state: "not found" };
+    if (r.status === 409) return { state: "not current" };
+    return r.json;
+  },
+  request: async (id, typeId) => (await call<NextResult>("POST", `/courses/${id}/request`, { typeId })).json,
   async commit(id, questionId, answers) {
     const r = await call<Feedback>("POST", `/courses/${id}/commit`, { questionId, answers }, [402, 409]);
     if (r.status === 402) return { state: "over ceiling" };

@@ -107,8 +107,11 @@ function MathSpan({ html, display }: { html: string; display: boolean }) {
   return <Scroller label="Formula" inline className={display ? "math-display" : "math"} html={html} />;
 }
 
-/** Model or student text with its `$` maths set by KaTeX. Everything else, and any span KaTeX cannot set, is plain text. */
-export function MathText({ text }: { text: string }) {
+/**
+ * Model or student text with its `$` maths set by KaTeX. Everything else, and any span KaTeX cannot set, is plain text.
+ * `flat` sets the maths straight into the line, with no sideways scroll box, for text inside a button.
+ */
+export function MathText({ text, flat }: { text: string; flat?: boolean }) {
   const pieces = useMemo(
     () => splitMath(text).map((p) => (p.kind === "math" ? { ...p, html: render(p.tex, p.display) } : p)),
     [text],
@@ -117,6 +120,8 @@ export function MathText({ text }: { text: string }) {
     <>
       {pieces.map((p, i) => {
         if (p.kind === "text" || p.html === null) return <span key={i}>{p.kind === "text" ? p.text : p.raw}</span>;
+        // The only markup placed in the page: KaTeX's own output for one TeX span, rendered with trust off.
+        if (flat) return <span key={i} className="math flat" translate="no" dangerouslySetInnerHTML={{ __html: p.html }} />;
         return <MathSpan key={i} html={p.html} display={p.display} />;
       })}
     </>

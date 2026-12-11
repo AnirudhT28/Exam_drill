@@ -1,5 +1,7 @@
 import { vi } from "vitest";
-import type { Api, CommitResult, Course, CourseMap, Feedback, NextResult, SelfMarkResult, StudentBlock } from "../src/api";
+import type {
+  Api, CommitResult, Course, CourseMap, Feedback, NextResult, OpenResult, QuestionList, SelfMarkResult, SkipResult, StudentBlock,
+} from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
 
@@ -9,7 +11,7 @@ export const map: CourseMap = {
     { topicId: 2, name: "Flux, Stokes and Divergence", share: 0.15, level: 2 },
     { topicId: 3, name: "Change of variables", share: 0.07, level: 1 },
   ],
-  spentThisMonth: 19.42, ceiling: 20,
+  spentThisMonth: 19.42, ceiling: 20, focus: [],
 };
 
 export const block: StudentBlock = {
@@ -41,6 +43,37 @@ export const feedback: Feedback = {
   level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 },
 };
 
+/** Every status, in two topics (listed in exam-share order: Flux first), and a type that cannot generate. */
+export const questionList: QuestionList = {
+  topics: [
+    {
+      topicId: 2, name: "Flux, Stokes and Divergence", level: 2, share: 0.15, focused: false,
+      types: [
+        {
+          typeId: 21, name: "Flux through a capped surface", canGenerate: true, why: null,
+          questions: [
+            { questionId: 7, status: "current", difficulty: "exam", preview: "Let $E$ be the solid bounded below by $z = x^2 + y^2$ and above by $z = 4$.", createdAt: "2026-12-10T09:00:00.000Z", committedAt: null, evidence: null },
+            { questionId: 6, status: "done", difficulty: "exam", preview: "A done question about $\\mathbf{F}$.", createdAt: "2026-12-09T09:00:00.000Z", committedAt: "2026-12-09T09:10:00.000Z", evidence: "miss" },
+            { questionId: 5, status: "reported", difficulty: "easy", preview: "A reported question.", createdAt: "2026-12-08T09:00:00.000Z", committedAt: null, evidence: null },
+          ],
+        },
+        { typeId: 22, name: "Stokes on a hemisphere", canGenerate: false, why: "no usable figure", questions: [] },
+      ],
+    },
+    {
+      topicId: 1, name: "Multiple integrals", level: 2, share: 0.14, focused: false,
+      types: [{
+        typeId: 11, name: "Volume between surfaces", canGenerate: true, why: null,
+        questions: [
+          { questionId: 9, status: "new", difficulty: "stretch", preview: "A new question on a volume.", createdAt: "2026-12-10T10:00:00.000Z", committedAt: null, evidence: null },
+          { questionId: 8, status: "skipped", difficulty: "exam", preview: "A skipped question.", createdAt: "2026-12-10T08:00:00.000Z", committedAt: null, evidence: null },
+        ],
+      }],
+    },
+  ],
+  preparing: null,
+};
+
 /** A fake API: every method is a mock; `next` answers from `results` in turn, repeating the last. */
 export function fakeApi(results: NextResult[] = [{ state: "block", block }], over: Partial<Api> = {}) {
   let at = 0;
@@ -58,6 +91,11 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
       },
     })),
     report: vi.fn(async () => ({ ok: true })),
+    skip: vi.fn(async (): Promise<SkipResult> => ({ state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } })),
+    setFocus: vi.fn(async (_c: number, topicIds: number[]): Promise<CourseMap> => ({ ...map, focus: topicIds })),
+    questions: vi.fn(async (): Promise<QuestionList> => questionList),
+    open: vi.fn(async (): Promise<OpenResult> => ({ state: "block", block })),
+    request: vi.fn(async (): Promise<NextResult> => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 })),
     figures: vi.fn(async () => []),
     setExcluded: vi.fn(async () => {}),
     setCeiling: vi.fn(async (dollars: number) => ({ ceiling: dollars, spentThisMonth: map.spentThisMonth })),

@@ -1,8 +1,9 @@
 /**
- * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list),
- * plus `&grid` for a six-picture figure and `&written` for a self-marked part. Made-up content from the design brief only.
+ * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list,
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part and `&focus` for
+ * three focused topics. Made-up content from the design brief only.
  */
-import type { Api, Feedback, NextResult, StudentBlock } from "./api";
+import type { Api, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
 
 const bowl = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 250" width="600" height="500"><rect width="300" height="250" fill="#fff"/>
 <g fill="none" stroke="#000" stroke-width="1.4"><path d="M60 60 Q150 340 240 60"/><ellipse cx="150" cy="60" rx="90" ry="18"/>
@@ -69,10 +70,46 @@ export function demoApi(state: string): Api {
   };
   if (state === "feedback") answerSoon();
   let ceiling = 20;
+  let focus = params.has("focus") ? [5, 9, 10] : [];
+  const day = (d: number, h = 9) => new Date(Date.UTC(2026, 11, d, h)).toISOString();
+  const q = (questionId: number, status: ListedQuestion["status"], preview: string, d: number, over: Partial<ListedQuestion> = {}): ListedQuestion => ({
+    questionId, status, difficulty: "exam", preview, createdAt: day(d), committedAt: status === "done" ? day(d, 10) : null, evidence: null, ...over,
+  });
+  const type = (typeId: number, name: string, questions: ListedQuestion[] = [], why: ListedType["why"] = null): ListedType => ({
+    typeId, name, canGenerate: why === null, why, questions,
+  });
+  /** Sample questions for two topics; the other topics have types with no questions yet. */
+  const listed: Record<string, ListedType[]> = {
+    "Flux, Stokes and Divergence": [
+      type(101, "Flux through a capped surface", [
+        q(7, "current", "Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let…", 11),
+        q(6, "done", "A cone $z = \\sqrt{x^2 + y^2}$ is cut off by the plane $z = 3$. Find the flux of $\\mathbf{F} = \\langle x, y, z \\rangle$ out of the closed solid.", 10, { evidence: "miss" }),
+        q(5, "done", "Use the divergence theorem to find the outward flux of $\\mathbf{F} = \\langle x^3, y^3, z^3 \\rangle$ through the unit sphere.", 9, { evidence: "correct", difficulty: "easy" }),
+      ]),
+      type(102, "Stokes on a hemisphere", [q(4, "reported", "Let $S$ be the upper half of the sphere $x^2 + y^2 + z^2 = 9$ with upward normal.", 8)]),
+      type(103, "Divergence from a field plot", [], "no usable figure"),
+    ],
+    "Multiple integrals": [
+      type(111, "Volume between surfaces", [
+        q(9, "new", "Find the volume of the solid under $z = 4 - x^2 - y^2$ and above the square $[0,1] \\times [0,1]$.", 11, { difficulty: "stretch" }),
+        q(8, "skipped", "Reverse the order of integration in $\\displaystyle\\int_0^2 \\int_{x^2}^{4} f(x, y)\\,dy\\,dx$.", 10),
+      ]),
+      type(112, "Polar regions"),
+    ],
+  };
+  const questions = (): QuestionList => ({
+    preparing: state === "waiting" ? { typeId: 161, topicId: 6 } : null,
+    topics: topics
+      .map(([name, level, share], i) => ({
+        topicId: i + 1, name, level, share: share / 100, focused: focus.includes(i + 1),
+        types: listed[name] ?? [type(100 + 10 * (i + 1) + 1, `${name.split(" ")[0]} problems`), type(100 + 10 * (i + 1) + 2, "Reading a figure", [], i % 4 === 0 ? "excluded" : null)],
+      }))
+      .sort((a, b) => b.share - a.share || a.topicId - b.topicId),
+  });
   return {
     courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120 }],
     map: async () => ({
-      topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling,
+      topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling, focus,
     }),
     next: async () => results[state] ?? { state: "block", block: { ...block, figure: params.has("nofigure") ? null : block.figure } },
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
@@ -81,6 +118,16 @@ export function demoApi(state: string): Api {
       state: "marked", feedback: { ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)) },
     }),
     report: async () => ({ ok: true }),
+    skip: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
+    setFocus: async (_c, topicIds) => {
+      focus = topicIds;
+      return {
+        topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling, focus,
+      };
+    },
+    questions: async () => questions(),
+    open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block, feedback } : { state: "block", block }),
+    request: async () => ({ state: "block", block }),
     figures: async () => [
       { id: 2, paper: "sample-b", question: "4", verdict: "two_figures", excluded: false },
       { id: 1, paper: "sample-a", question: "2", verdict: "ok", excluded: true },

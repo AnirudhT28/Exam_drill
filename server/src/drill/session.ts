@@ -1,7 +1,8 @@
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, lastFigureOfType, lastTopics, levelsOf, mapOf, markServed,
-  questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setLevel, setQuestionResult, typeForGeneration,
+  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, focusOf, lastFigureOfType, lastTopics, levelsOf, mapOf,
+  markServed, questionById, questionCount, questionsOfCourse, readyQuestions, reportQuestion, servedBlocksOfType, setFocus as storeFocus, setLevel,
+  setQuestionResult, skipQuestion, typeForGeneration,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
@@ -36,8 +37,29 @@ export type NextResult =
   | { state: "preparing"; topic: string; sinceSeconds: number }
   | { state: "failed"; reason: string }
   | { state: "over ceiling" };
+/** Every question of the course, by topic (in exam-share order) and question type, for the student to choose from. */
+export type QuestionList = {
+  topics: Array<{
+    topicId: number; name: string; level: number; share: number; focused: boolean;
+    types: Array<{
+      typeId: number; name: string; canGenerate: boolean;
+      why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
+      questions: Array<{
+        questionId: number; status: "new" | "skipped" | "current" | "done" | "reported"; difficulty: Difficulty;
+        /** The start of the setup, or of the first part's prompt when the setup is empty: text the student sees anyway. */
+        preview: string; createdAt: string; committedAt: string | null; evidence: Evidence | null;
+      }>;
+    }>;
+  }>;
+  /** The production in progress, if any. */
+  preparing: { typeId: number; topicId: number } | null;
+};
+/** A question opened by choice: one to answer, or a committed one with its stored feedback. */
+export type Opened = { state: "block"; block: StudentBlock } | { state: "done"; block: StudentBlock; feedback: Feedback };
 type NotCurrent = { error: "not current" };
 type NotAllowed = { error: "not allowed" };
+type NotFound = { error: "not found" };
+type BadType = { error: "bad type" };
 export type Session = {
   /** The block to show now, or why there is none. Never waits on a model request and never throws for a model failure. */
   next(courseId: number): NextResult;
@@ -50,6 +72,21 @@ export type Session = {
   selfMark(courseId: number, questionId: number, label: string, right: boolean): Feedback | NotAllowed;
   /** After a failure: the next block is prepared on another topic. */
   skipTopic(courseId: number): void;
+  /** Puts the served, uncommitted block back as skipped (no evidence, no cost) and returns what comes next. */
+  skip(courseId: number, questionId: number): NextResult | NotCurrent;
+  /** Stores the topics to drill (empty for all); the served block stays, and the next automatic choice uses the focus. */
+  setFocus(courseId: number, topicIds: number[]): void;
+  /**
+   * A question chosen from the list: a ready one becomes the served one (the served one, if any, goes back as skipped); the
+   * served one is returned as it is; a committed one is returned with its stored feedback and nothing changes.
+   */
+  open(courseId: number, questionId: number): Opened | NotFound | NotCurrent;
+  /**
+   * Asks for a new block of one question type: it is produced next, whatever the focus, and served ahead of other ready
+   * blocks. A later ask replaces one that has not started.
+   */
+  request(courseId: number, typeId: number): NextResult | BadType;
+  questions(courseId: number): QuestionList;
   /** Resolves when no production is running; for tests. */
   idle(): Promise<void>;
 };
@@ -59,8 +96,15 @@ export const BUFFER = 2;
 const START_LEVEL = 2;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
 const NO_TOPIC = "no topic has a question type that a question can be prepared from";
+/** The one failure reason meant for the page as it is: the student's own focus leaves nothing to prepare. */
+export const NO_FOCUSED_TOPIC = "None of the topics you picked can produce a question right now.";
 const NOT_CURRENT: NotCurrent = { error: "not current" };
 const NOT_ALLOWED: NotAllowed = { error: "not allowed" };
+const NOT_FOUND: NotFound = { error: "not found" };
+const BAD_TYPE: BadType = { error: "bad type" };
+const PREVIEW = 140;
+/** No preview is longer than this, whatever formula it starts with. */
+const PREVIEW_MAX = 200;
 
 /** One production's choices, all made when it starts. */
 type Plan = {
@@ -68,10 +112,17 @@ type Plan = {
   seed: number;
 };
 
+/** A question type the student asked for. */
+type Request = { typeId: number; topicId: number; topicName: string; since: Date };
+
 /** What the session remembers of one course for this server run; everything else is in the database. */
 type CourseState = {
   running: Promise<void> | null;
-  preparing: { topic: string; since: Date } | null;
+  preparing: { topic: string; topicId: number; typeId: number; since: Date; requested: boolean } | null;
+  /** A request waiting for the running production to finish. */
+  request: Request | null;
+  /** Why the last requested production ended with no block, until `next` reports it. */
+  requestFailure: string | null;
   /** The reasons the last production ended with no block, until `next` reports them. */
   failure: string | null;
   /** The topic of the last production that ended with no block, for `skipTopic`. */
@@ -170,6 +221,41 @@ function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: b
 
 const isEvidence = (v: unknown): v is Evidence => v === "correct" || v === "miss" || v === "neutral";
 
+/**
+ * The first PREVIEW characters of the setup, or of the first part's prompt when the setup is empty, with "…" when cut. A cut
+ * that would land inside `$` maths is moved to before it, so the preview never holds half a formula. A formula at the very
+ * start is kept whole when that stays within PREVIEW_MAX characters; otherwise the preview is only "…".
+ */
+export function previewOf(block: Block): string {
+  const text = (block.setup.trim() === "" ? block.parts[0]?.prompt ?? "" : block.setup).replace(/\s+/g, " ").trim();
+  if (text.length <= PREVIEW) return text;
+  let cut = PREVIEW;
+  // Where each maths span opens and closes, as MathText reads them: a backslash escapes the next character.
+  for (let i = 0; i < text.length && i < PREVIEW; i++) {
+    if (text[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (text[i] !== "$") continue;
+    const display = text[i + 1] === "$";
+    let end = -1;
+    for (let j = i + (display ? 2 : 1); j < text.length; j++) {
+      if (text[j] === "\\") j++;
+      else if (text[j] === "$" && (!display || text[j + 1] === "$")) {
+        end = j + (display ? 2 : 1);
+        break;
+      }
+    }
+    if (end < 0) break;
+    if (end > PREVIEW) {
+      cut = i === 0 && end <= PREVIEW_MAX ? end : i;
+      break;
+    }
+    i = end - 1;
+  }
+  return `${text.slice(0, cut).trimEnd()}…`;
+}
+
 /** Whether a question can be generated for the type: it has references, and a usable figure when its references have figures. */
 const canGenerate = (source: GenerationSource | null): source is GenerationSource =>
   source !== null && source.references.length > 0 && (!source.needsFigure || source.figures.length > 0);
@@ -181,8 +267,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     let c = courses.get(courseId);
     if (!c) {
       c = {
-        running: null, preparing: null, failure: null, failedTopicId: null, overCeiling: false, failedTypes: new Set(), skip: null,
-        commits: new Map(),
+        running: null, preparing: null, request: null, requestFailure: null, failure: null, failedTopicId: null, overCeiling: false,
+        failedTypes: new Set(), skip: null, commits: new Map(),
       };
       courses.set(courseId, c);
     }
@@ -213,8 +299,33 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     };
   }
 
-  /** Chooses the topic, type, figure and difficulty of the next block, or null when no topic is usable. */
-  function plan(courseId: number, c: CourseState): Plan | null {
+  /** The figure, difficulty and earlier blocks for a block of `source` on the topic. */
+  function planOf(courseId: number, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan {
+    let figure: StoredFigure | null = null;
+    if (source.figures.length > 0) {
+      const lastUsed = lastFigureOfType(db, courseId, source.typeId);
+      const at = source.figures.findIndex((f) => f.id === lastUsed);
+      figure = source.figures[(at + 1) % source.figures.length]!;
+    }
+    return { topicId, topicName, source, figure, difficulty: difficultyFor(level), earlier, seed: questionCount(db, courseId) + source.typeId };
+  }
+
+  /** The topic's level, 2 when never set. */
+  const levelOf = (courseId: number, topicId: number) => levelsOf(db, courseId).find((l) => l.topicId === topicId)?.level ?? START_LEVEL;
+
+  /** The plan for a requested type, or null when it can no longer be generated. */
+  function planRequest(courseId: number, r: Request): Plan | null {
+    const source = typeForGeneration(db, r.typeId);
+    if (!canGenerate(source)) return null;
+    return planOf(courseId, r.topicId, r.topicName, source, servedBlocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
+  }
+
+  /**
+   * Chooses the topic, type, figure and difficulty of the next block, among the focused topics when a focus is set; or why
+   * no topic is usable.
+   */
+  function plan(courseId: number, c: CourseState): Plan | { none: string } {
+    const focus = new Set(focusOf(db, courseId));
     const usableTypes = new Map<number, GenerationSource[]>();
     const topicNames = new Map<number, string>();
     for (const topic of mapOf(db, courseId).topics) {
@@ -227,7 +338,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
     const levels = levelsOf(db, courseId);
     const topics = (left: Array<number | null>) => levels.map((l) => ({
-      topicId: l.topicId, share: l.share, level: l.level, usable: (usableTypes.get(l.topicId)?.length ?? 0) > 0 && !left.includes(l.topicId),
+      topicId: l.topicId, share: l.share, level: l.level,
+      usable: (usableTypes.get(l.topicId)?.length ?? 0) > 0 && !left.includes(l.topicId) && (focus.size === 0 || focus.has(l.topicId)),
     }));
     const last = lastTopics(db, courseId, 1)[0] ?? null;
     const answering = currentQuestion(db, courseId)?.topicId ?? null;
@@ -236,44 +348,40 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const pick = (skip: number | null) => chooseTopic(topics([skip, last, answering]), null) ?? chooseTopic(topics([skip]), last);
     const topicId = pick(c.skip) ?? pick(null);
     c.skip = null;
-    if (topicId === null) return null;
+    if (topicId === null) return { none: focus.size > 0 ? NO_FOCUSED_TOPIC : NO_TOPIC };
 
     const candidates = usableTypes.get(topicId)!.map((source) => ({ source, earlier: servedBlocksOfType(db, courseId, source.typeId) }));
     const typeId = chooseType(candidates.map((t) => ({ typeId: t.source.typeId, references: t.source.references.length, servedCount: t.earlier.length })));
     const { source, earlier } = candidates.find((t) => t.source.typeId === typeId)!;
-
-    let figure: StoredFigure | null = null;
-    if (source.figures.length > 0) {
-      const lastUsed = lastFigureOfType(db, courseId, typeId);
-      const at = source.figures.findIndex((f) => f.id === lastUsed);
-      figure = source.figures[(at + 1) % source.figures.length]!;
-    }
-    const level = levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL;
-    return {
-      topicId, topicName: topicNames.get(topicId) ?? "", source, figure, difficulty: difficultyFor(level), earlier,
-      seed: questionCount(db, courseId) + typeId,
-    };
+    return planOf(courseId, topicId, topicNames.get(topicId) ?? "", source, earlier, levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL);
   }
 
-  /** Starts one production unless one is running. A block it produces is stored as ready, and the buffer keeps filling. */
+  /**
+   * Starts one production unless one is running: the requested type when one is waiting, else by the focus and the topic
+   * rule. A block it produces is stored as ready, and the buffer keeps filling.
+   */
   function start(courseId: number): void {
     const c = stateOf(courseId);
     if (c.running) return;
     c.failure = null;
-    let chosen: Plan | null;
+    const asked = c.request;
+    c.request = null;
+    let chosen: Plan | { none: string } | null;
     try {
-      chosen = plan(courseId, c);
+      chosen = asked ? planRequest(courseId, asked) : plan(courseId, c);
     } catch (error) {
       log(`preparing a question failed: ${messageOf(error)}`);
-      c.failure = SOMETHING_WRONG;
+      if (asked) c.requestFailure = SOMETHING_WRONG;
+      else c.failure = SOMETHING_WRONG;
       return;
     }
-    if (chosen === null) {
-      c.failure = NO_TOPIC;
+    if (chosen === null || "none" in chosen) {
+      if (asked) c.requestFailure = NO_TOPIC;
+      else c.failure = chosen?.none ?? NO_TOPIC;
       return;
     }
     const p = chosen;
-    c.preparing = { topic: p.topicName, since: now() };
+    c.preparing = { topic: p.topicName, topicId: p.topicId, typeId: p.source.typeId, since: asked?.since ?? now(), requested: asked !== null };
 
     const run = async (): Promise<void> => {
       let stored = false;
@@ -286,29 +394,39 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
         if (produced.served) {
           addQuestion(db, {
             courseId, topicId: p.topicId, typeId: p.source.typeId, figureId: produced.figureId, difficulty: p.difficulty, block: produced.served,
-            secondsToProduce: produced.attempts.reduce((sum, a) => sum + a.seconds, 0), createdAt: now(),
+            secondsToProduce: produced.attempts.reduce((sum, a) => sum + a.seconds, 0), createdAt: now(), requested: asked !== null,
           });
           c.failedTopicId = null;
           stored = true;
         } else {
           c.failedTypes.add(p.source.typeId);
-          c.failure = reasonsOf(produced.attempts);
-          c.failedTopicId = p.topicId;
+          if (asked) {
+            c.requestFailure = reasonsOf(produced.attempts);
+          } else {
+            c.failure = reasonsOf(produced.attempts);
+            c.failedTopicId = p.topicId;
+          }
         }
       } catch (error) {
         if (error instanceof OverCeiling) {
           c.overCeiling = true;
+          // Asked for, so it waits for the ceiling rather than being dropped; a later ask still replaces it.
+          if (asked) c.request ??= asked;
         } else {
           log(`preparing a question failed: ${messageOf(error)}`);
           c.overCeiling = false;
           c.failedTypes.add(p.source.typeId);
-          c.failure = SOMETHING_WRONG;
-          c.failedTopicId = p.topicId;
+          if (asked) {
+            c.requestFailure = SOMETHING_WRONG;
+          } else {
+            c.failure = SOMETHING_WRONG;
+            c.failedTopicId = p.topicId;
+          }
         }
       }
       c.running = null;
       c.preparing = null;
-      if (stored) fill(courseId);
+      if (stored || c.request) fill(courseId);
     };
     c.running = run().catch((error: unknown) => {
       c.running = null;
@@ -331,24 +449,41 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return c.overCeiling;
   }
 
-  /** Starts a production when fewer than BUFFER blocks are ready and the ceiling leaves room. */
+  /**
+   * Ready blocks that may be served on their own, oldest first: not skipped, and asked for or on a focused topic (any topic
+   * when no focus is set).
+   */
+  function servable(courseId: number): QuestionRow[] {
+    const focus = new Set(focusOf(db, courseId));
+    return readyQuestions(db, courseId).filter((q) => q.skippedAt === null && (q.requested || focus.size === 0 || focus.has(q.topicId)));
+  }
+
+  /** Starts a production when a request waits or fewer than BUFFER blocks are servable, and the ceiling leaves room. */
   function fill(courseId: number): void {
     const c = stateOf(courseId);
     if (c.running || stillOver(c)) return;
-    if (readyQuestions(db, courseId).length < BUFFER) start(courseId);
+    if (c.request || servable(courseId).length < BUFFER) start(courseId);
   }
 
-  /** The oldest ready block that can still be shown. A ready block whose figure has since been excluded is never shown: it is marked reported. */
-  function firstShowable(courseId: number): QuestionRow | null {
-    for (const row of readyQuestions(db, courseId)) {
-      if (row.figureId !== null && figureFile(db, row.figureId)?.excluded) {
-        reportQuestion(db, row.id);
-        continue;
-      }
-      return row;
-    }
-    return null;
+  /** Whether the block's figure has since been excluded; such a block is never shown, and is marked reported. */
+  function figureGone(row: QuestionRow): boolean {
+    if (row.figureId === null || !figureFile(db, row.figureId)?.excluded) return false;
+    reportQuestion(db, row.id);
+    return true;
   }
+
+  /** The first of `rows` that can still be shown. */
+  function firstShowable(rows: QuestionRow[]): QuestionRow | null {
+    return rows.find((row) => !figureGone(row)) ?? null;
+  }
+
+  function serve(courseId: number, row: QuestionRow): NextResult {
+    markServed(db, row.id, now());
+    fill(courseId);
+    return { state: "block", block: studentBlock({ ...row, status: "served" }) };
+  }
+
+  const secondsSince = (since: Date) => Math.max(0, Math.floor((now().getTime() - since.getTime()) / 1000));
 
   function takeFailure(c: CourseState): NextResult {
     const reason = c.failure ?? SOMETHING_WRONG;
@@ -364,12 +499,25 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (c.failure === null) fill(courseId);
       return { state: "block", block: studentBlock(current) };
     }
-    const ready = firstShowable(courseId);
-    if (ready) {
-      markServed(db, ready.id, now());
-      fill(courseId);
-      return { state: "block", block: studentBlock({ ...ready, status: "served" }) };
+    const asked = firstShowable(servable(courseId).filter((q) => q.requested));
+    if (asked) return serve(courseId, asked);
+    if (c.requestFailure !== null) {
+      const reason = c.requestFailure;
+      c.requestFailure = null;
+      return { state: "failed", reason };
     }
+    // A block was asked for and is still to come: the wait is for it, not for whatever else is ready.
+    if (c.request || c.preparing?.requested) {
+      if (!c.running) {
+        if (stillOver(c)) return { state: "over ceiling" };
+        start(courseId);
+        if (!c.running) return next(courseId);
+      }
+      const r = c.preparing?.requested ? c.preparing : c.request!;
+      return { state: "preparing", topic: "topic" in r ? r.topic : r.topicName, sinceSeconds: secondsSince(r.since) };
+    }
+    const ready = firstShowable(servable(courseId));
+    if (ready) return serve(courseId, ready);
     if (!c.running) {
       if (c.failure !== null) return takeFailure(c);
       if (stillOver(c)) return { state: "over ceiling" };
@@ -377,7 +525,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (!c.running) return takeFailure(c);
     }
     const preparing = c.preparing!;
-    return { state: "preparing", topic: preparing.topic, sinceSeconds: Math.max(0, Math.floor((now().getTime() - preparing.since.getTime()) / 1000)) };
+    return { state: "preparing", topic: preparing.topic, sinceSeconds: secondsSince(preparing.since) };
   }
 
   async function grade(courseId: number, question: QuestionRow, answers: Answer[]): Promise<Feedback | NotCurrent> {
@@ -490,6 +638,92 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     fill(courseId);
   }
 
+  function skip(courseId: number, questionId: number): NextResult | NotCurrent {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || c.commits.has(questionId)) return NOT_CURRENT;
+    if (!skipQuestion(db, questionId, now())) return NOT_CURRENT;
+    return next(courseId);
+  }
+
+  function setFocus(courseId: number, topicIds: number[]): void {
+    const c = stateOf(courseId);
+    storeFocus(db, courseId, topicIds);
+    // The old focus's failure says nothing about the new one.
+    if (c.failure === NO_FOCUSED_TOPIC) c.failure = null;
+    if (c.failure === null) fill(courseId);
+  }
+
+  function open(courseId: number, questionId: number): Opened | NotFound | NotCurrent {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || question.status === "reported") return NOT_FOUND;
+    if (question.status === "committed") return { state: "done", block: studentBlock(question), feedback: question.result as Feedback };
+    if (question.status === "served") return { state: "block", block: studentBlock(question) };
+    if (figureGone(question)) return NOT_FOUND;
+    const current = currentQuestion(db, courseId);
+    // Answers being graded are not thrown away by a swap.
+    if (current && c.commits.has(current.id)) return NOT_CURRENT;
+    db.transaction(() => {
+      for (let served = currentQuestion(db, courseId); served; served = currentQuestion(db, courseId)) skipQuestion(db, served.id, now());
+      markServed(db, questionId, now());
+    })();
+    fill(courseId);
+    return { state: "block", block: studentBlock({ ...question, status: "served" }) };
+  }
+
+  function request(courseId: number, typeId: number): NextResult | BadType {
+    const c = stateOf(courseId);
+    const topic = mapOf(db, courseId).topics.find((t) => t.types.some((ty) => ty.id === typeId));
+    const type = topic?.types.find((ty) => ty.id === typeId);
+    if (!topic || !type || whyNot(c, type) !== null) return BAD_TYPE;
+    c.request = { typeId, topicId: topic.id, topicName: topic.name, since: now() };
+    c.requestFailure = null;
+    fill(courseId);
+    return next(courseId);
+  }
+
+  /**
+   * Why no question of the type can be asked for, or null. A type whose production ended with no block in this server run
+   * is not offered again until a restart, so the student is not invited to pay for more attempts that will likely fail.
+   */
+  function whyNot(c: CourseState, type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
+    if (type.excluded) return "excluded";
+    const source = typeForGeneration(db, type.id);
+    if (source === null || source.references.length === 0) return "no reference questions";
+    if (!canGenerate(source)) return "no usable figure";
+    if (c.failedTypes.has(type.id)) return "could not produce a question just now";
+    return null;
+  }
+
+  function questions(courseId: number): QuestionList {
+    const c = stateOf(courseId);
+    const focus = new Set(focusOf(db, courseId));
+    const levels = new Map(levelsOf(db, courseId).map((l) => [l.topicId, l]));
+    const rows = questionsOfCourse(db, courseId);
+    const statusOf = (q: QuestionRow) => (q.status === "ready" ? (q.skippedAt === null ? "new" : "skipped")
+      : q.status === "served" ? "current" : q.status === "committed" ? "done" : "reported") as QuestionList["topics"][number]["types"][number]["questions"][number]["status"];
+    const topics = mapOf(db, courseId).topics.map((topic) => ({
+      topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
+      focused: focus.has(topic.id),
+      types: topic.types.map((type) => {
+        const why = whyNot(c, type);
+        return {
+          typeId: type.id, name: type.name, canGenerate: why === null, why,
+          questions: rows.filter((q) => q.typeId === type.id).map((q) => {
+            const evidence = q.status === "committed" ? (q.result as { evidence?: unknown } | null)?.evidence : null;
+            return {
+              questionId: q.id, status: statusOf(q), difficulty: q.difficulty, preview: previewOf(q.block), createdAt: q.createdAt,
+              committedAt: q.status === "committed" ? q.committedAt : null, evidence: isEvidence(evidence) ? evidence : null,
+            };
+          }),
+        };
+      }),
+    }));
+    topics.sort((a, b) => b.share - a.share || a.topicId - b.topicId);
+    return { topics, preparing: c.preparing ? { typeId: c.preparing.typeId, topicId: c.preparing.topicId } : null };
+  }
+
   async function idle(): Promise<void> {
     for (;;) {
       const running = [...courses.values()].flatMap((c) => (c.running ? [c.running] : []));
@@ -498,5 +732,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, selfMark, skipTopic, idle };
+  return { next, commit, report, selfMark, skipTopic, skip, setFocus, open, request, questions, idle };
 }

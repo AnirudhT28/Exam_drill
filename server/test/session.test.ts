@@ -11,14 +11,16 @@ vi.mock("../src/drill/grade.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, commitQuestion, createCourse, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
+  addPaper, addQuestion, commitQuestion, createCourse, focusOf, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
   readyQuestions, replaceMap, replaceQuestions, reportQuestion, setFigureExcluded, setLevel, setSetting, updateFigure,
 } from "../src/db/records.js";
 import type { Block, Part } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
 import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
-import { makeSession, valueText, type Feedback, type NextResult, type StudentBlock } from "../src/drill/session.js";
+import {
+  makeSession, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
+} from "../src/drill/session.js";
 import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
 
@@ -774,5 +776,395 @@ describe("drill session", () => {
     expect(questionById(s.db, s.first.questionId)).toMatchObject({ status: "reported", answers: null, result: null });
     expect(levelsOf(s.db, s.courseId)).toEqual(levels);
     await s.session.idle();
+  });
+  describe("choosing what to drill", () => {
+    const four = [{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }, { name: "T4", types: ["ty4"] }];
+    const rowsOf = (list: QuestionList) => list.topics.flatMap((t) => t.types.flatMap((ty) => ty.questions.map((q) => ({ ...q, topic: t.name, type: ty.name }))));
+    const opened = (r: ReturnType<ReturnType<typeof makeSession>["open"]>) => {
+      if (!("state" in r)) throw new Error(`expected an opened question, got ${JSON.stringify(r)}`);
+      return r;
+    };
+
+    it("skip puts the served block back as skipped, costs nothing, and moves on; it is never served on its own again", async () => {
+      const s = await started();
+      const levels = levelsOf(s.db, s.courseId);
+      const asked = s.fake.sent.length;
+      const after = s.session.skip(s.courseId, s.first.questionId);
+      expect("state" in after && after.state).toBe("block");
+      const second = blockOf(after as NextResult);
+      expect(second.questionId).not.toBe(s.first.questionId);
+      expect(questionById(s.db, s.first.questionId)).toMatchObject({ status: "ready", answers: null, result: null });
+      expect(questionById(s.db, s.first.questionId)?.skippedAt).not.toBeNull();
+      // No evidence: the level and streak are as they were.
+      expect(levelsOf(s.db, s.courseId)).toEqual(levels);
+      await s.session.idle();
+      // Twice, or for a question that is not the served one, is not current.
+      expect(s.session.skip(s.courseId, s.first.questionId)).toEqual({ error: "not current" });
+      expect(s.session.skip(s.courseId, readyQuestions(s.db, s.courseId).find((q) => q.skippedAt === null)!.id)).toEqual({ error: "not current" });
+      expect(s.session.skip(s.courseId + 1, second.questionId)).toEqual({ error: "not current" });
+      expect(s.session.skip(s.courseId, 9999)).toEqual({ error: "not current" });
+
+      // Answering on through the buffer never brings the skipped block back.
+      for (let i = 0; i < 4; i++) expect((await answer(s, () => wrong)).block.questionId).not.toBe(s.first.questionId);
+      expect(questionById(s.db, s.first.questionId)?.status).toBe("ready");
+      // The skip itself made no model request; only the buffer refilled.
+      expect(s.fake.sent.slice(asked).every((r) => r.step === "generate" || r.step === "verify")).toBe(true);
+
+      // It is listed as skipped and can be opened.
+      expect(rowsOf(s.session.questions(s.courseId)).find((q) => q.questionId === s.first.questionId)?.status).toBe("skipped");
+      expect(opened(s.session.open(s.courseId, s.first.questionId))).toMatchObject({ state: "block", block: { questionId: s.first.questionId } });
+      expect(blockOf(s.session.next(s.courseId)).questionId).toBe(s.first.questionId);
+      await s.session.idle();
+    });
+
+    it("skipped ready blocks do not count toward the two kept ready", async () => {
+      const s = await started();
+      s.session.skip(s.courseId, s.first.questionId);
+      await s.session.idle();
+      const ready = readyQuestions(s.db, s.courseId);
+      expect(ready.filter((q) => q.skippedAt === null)).toHaveLength(2);
+      expect(ready).toHaveLength(3);
+    });
+
+    it("a focus limits the automatic choice to its topics, the same topic may come twice in a row, and it survives a restart", async () => {
+      const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }]);
+      const first = makeSession(w.db, new DrillAsk().ask, clock());
+      first.setFocus(w.courseId, [w.topicId("T2")]);
+      expect(focusOf(w.db, w.courseId)).toEqual([w.topicId("T2")]);
+      // A new session on the same database: the focus was stored.
+      const s = await started(w);
+      expect(s.first.topic).toBe("T2");
+      const topics = [s.first.topic];
+      for (let i = 0; i < 3; i++) topics.push((await answer(s, () => wrong)).block.topic);
+      expect(topics).toEqual(["T2", "T2", "T2", "T2"]);
+      expect(readyQuestions(w.db, w.courseId).every((q) => q.topicId === w.topicId("T2"))).toBe(true);
+
+      // Two topics in focus: they alternate, and the third topic never comes.
+      s.session.setFocus(w.courseId, [w.topicId("T1"), w.topicId("T3")]);
+      const more: string[] = [];
+      // Nothing in the new focus is ready yet, so the first one is prepared.
+      expect(s.session.next(w.courseId).state).toBe("preparing");
+      for (let i = 0; i < 6; i++) {
+        s.session.next(w.courseId);
+        await s.session.idle();
+        more.push((await answer(s, () => wrong)).block.topic);
+      }
+      // The two T2 blocks already ready when the focus changed are not served on their own.
+      expect(more).not.toContain("T2");
+      expect(new Set(more)).toEqual(new Set(["T1", "T3"]));
+      expect(readyQuestions(w.db, w.courseId).filter((q) => q.topicId === w.topicId("T2"))).toHaveLength(2);
+      await first.idle();
+    });
+
+    it("changing the focus keeps the served block, and an out-of-focus ready block is listed and can be opened", async () => {
+      const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }]);
+      const s = await started(w);
+      expect(s.first.topic).toBe("T1");
+      const outside = readyQuestions(w.db, w.courseId).find((q) => q.topicId === w.topicId("T2"))!;
+      s.session.setFocus(w.courseId, [w.topicId("T1"), w.topicId("T3")]);
+      expect(blockOf(s.session.next(w.courseId)).questionId).toBe(s.first.questionId);
+      for (let i = 0; i < 4; i++) expect((await answer(s, () => wrong)).block.topic).not.toBe("T2");
+      expect(questionById(w.db, outside.id)?.status).toBe("ready");
+      const listed = rowsOf(s.session.questions(w.courseId)).find((q) => q.questionId === outside.id)!;
+      expect(listed).toMatchObject({ status: "new", topic: "T2" });
+      expect(s.session.questions(w.courseId).topics.map((t) => [t.name, t.focused])).toEqual(expect.arrayContaining([["T2", false], ["T1", true], ["T3", true]]));
+      expect(opened(s.session.open(w.courseId, outside.id)).state).toBe("block");
+      expect(blockOf(s.session.next(w.courseId))).toMatchObject({ questionId: outside.id, topic: "T2" });
+      await s.session.idle();
+    });
+
+    it("a focus on topics that cannot produce a question gives failed with a reason the page can show", async () => {
+      const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }]);
+      w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.typeId("ty2"));
+      const fake = new DrillAsk();
+      const session = makeSession(w.db, fake.ask, clock());
+      session.setFocus(w.courseId, [w.topicId("T2")]);
+      expect(session.next(w.courseId)).toEqual({ state: "failed", reason: NO_FOCUSED_TOPIC });
+      expect(NO_FOCUSED_TOPIC).toBe("None of the topics you picked can produce a question right now.");
+      expect(fake.sent).toEqual([]);
+      // Clearing the focus lets every topic be used again.
+      session.setFocus(w.courseId, []);
+      expect(session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T1" });
+      await session.idle();
+    });
+
+    it("open on a ready block serves it and puts the served one back as skipped", async () => {
+      const s = await started();
+      await s.session.idle();
+      const ready = readyQuestions(s.db, s.courseId)[1]!;
+      const r = opened(s.session.open(s.courseId, ready.id));
+      expect(r).toMatchObject({ state: "block", block: { questionId: ready.id } });
+      expect(JSON.stringify(r)).not.toContain("SECRET");
+      expect(questionById(s.db, ready.id)?.status).toBe("served");
+      expect(questionById(s.db, s.first.questionId)).toMatchObject({ status: "ready" });
+      expect(questionById(s.db, s.first.questionId)?.skippedAt).not.toBeNull();
+      expect(blockOf(s.session.next(s.courseId)).questionId).toBe(ready.id);
+      // Opening the served block returns it as it is.
+      expect(opened(s.session.open(s.courseId, ready.id))).toEqual(r);
+      expect(questionById(s.db, s.first.questionId)?.status).toBe("ready");
+      await s.session.idle();
+    });
+
+    it("open on a done block returns it with the stored feedback and changes nothing", async () => {
+      const s = await started();
+      const a = await answer(s, () => wrong);
+      const current = blockOf(s.session.next(s.courseId));
+      const before = questionById(s.db, a.block.questionId);
+      const levels = levelsOf(s.db, s.courseId);
+      const r = opened(s.session.open(s.courseId, a.block.questionId));
+      expect(r).toEqual({ state: "done", block: a.block, feedback: a.feedback });
+      expect(questionById(s.db, a.block.questionId)).toEqual(before);
+      expect(levelsOf(s.db, s.courseId)).toEqual(levels);
+      expect(blockOf(s.session.next(s.courseId)).questionId).toBe(current.questionId);
+      await s.session.idle();
+    });
+
+    it("open of a reported question, another course's question or an unknown one is not found", async () => {
+      const s = await started();
+      const ready = readyQuestions(s.db, s.courseId)[0]!;
+      expect(s.session.open(s.courseId + 1, ready.id)).toEqual({ error: "not found" });
+      expect(s.session.open(s.courseId, 9999)).toEqual({ error: "not found" });
+      s.session.report(s.courseId, s.first.questionId);
+      expect(s.session.open(s.courseId, s.first.questionId)).toEqual({ error: "not found" });
+      expect(questionById(s.db, ready.id)?.status).toBe("ready");
+      await s.session.idle();
+    });
+
+    it("a requested type is produced next, ignoring the focus; a new request replaces a queued one; its block is served first", async () => {
+      const w = world(four);
+      const fake = new DrillAsk();
+      const session = makeSession(w.db, fake.ask, clock());
+      session.setFocus(w.courseId, [w.topicId("T1")]);
+      session.next(w.courseId);
+      await session.idle();
+      const first = blockOf(session.next(w.courseId));
+      await session.idle();
+      const olderReady = readyQuestions(w.db, w.courseId).map((q) => q.id);
+      expect(olderReady).toHaveLength(2);
+
+      fake.hold();
+      // With a question being answered, it stays current.
+      expect(blockOf(session.request(w.courseId, w.typeId("ty2")) as NextResult).questionId).toBe(first.questionId);
+      expect(fake.waiting).toBe(1);
+      // Asked while that production runs: queued, and the later ask replaces it.
+      session.request(w.courseId, w.typeId("ty3"));
+      session.request(w.courseId, w.typeId("ty4"));
+      expect(session.questions(w.courseId).preparing).toEqual({ typeId: w.typeId("ty2"), topicId: w.topicId("T2") });
+      fake.release();
+      await session.idle();
+      const generated = fake.generated.map((r) => /^Topic: (.*)$/m.exec(textOf(r))![1]);
+      expect(generated.slice(-2)).toEqual(["T2", "T4"]);
+      expect(generated).not.toContain("T3");
+
+      await session.commit(w.courseId, first.questionId, wrong);
+      expect(blockOf(session.next(w.courseId)).topic).toBe("T2");
+      await session.commit(w.courseId, blockOf(session.next(w.courseId)).questionId, wrong);
+      expect(blockOf(session.next(w.courseId)).topic).toBe("T4");
+      await session.commit(w.courseId, blockOf(session.next(w.courseId)).questionId, wrong);
+      expect(blockOf(session.next(w.courseId)).questionId).toBe(olderReady[0]);
+      await session.idle();
+    });
+
+    it("a request with nothing being answered says preparing for that topic, even with other blocks ready", async () => {
+      const w = world(four);
+      const s = await started(w);
+      await s.session.commit(w.courseId, s.first.questionId, wrong);
+      await s.session.idle();
+      expect(readyQuestions(w.db, w.courseId).length).toBeGreaterThan(0);
+      s.fake.hold();
+      expect(s.session.request(w.courseId, w.typeId("ty3"))).toMatchObject({ state: "preparing", topic: "T3" });
+      expect(s.session.next(w.courseId)).toMatchObject({ state: "preparing", topic: "T3" });
+      s.fake.release();
+      await s.session.idle();
+      expect(blockOf(s.session.next(w.courseId))).toMatchObject({ topic: "T3", type: "ty3", difficulty: "exam" });
+      await s.session.idle();
+    });
+
+    it("a requested production with no block is reported as failed once, then the drill goes on", async () => {
+      const w = world(four);
+      const s = await started(w);
+      await s.session.commit(w.courseId, s.first.questionId, wrong);
+      await s.session.idle();
+      s.fake.failTypes.add("ty4");
+      expect(s.session.request(w.courseId, w.typeId("ty4"))).toMatchObject({ state: "preparing", topic: "T4" });
+      await s.session.idle();
+      const failed = s.session.next(w.courseId);
+      expect(failed).toEqual({ state: "failed", reason: [1, 2, 3].map((i) => `attempt ${i}: the reply was not in the expected form`).join("\n") });
+      expect(blockOf(s.session.next(w.courseId)).topic).not.toBe("T4");
+      await s.session.idle();
+    });
+
+    it("a request for an excluded type, one that cannot be generated, or another course's type is refused", async () => {
+      const w = world([{ name: "T1", types: ["ty1", "ty1x"] }]);
+      w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.typeId("ty1x"));
+      const other = world();
+      const fake = new DrillAsk();
+      const session = makeSession(w.db, fake.ask, clock());
+      expect(session.request(w.courseId, w.typeId("ty1x"))).toEqual({ error: "bad type" });
+      expect(session.request(w.courseId, 9999)).toEqual({ error: "bad type" });
+      expect(session.request(w.courseId + 1, w.typeId("ty1"))).toEqual({ error: "bad type" });
+      expect(fake.sent).toEqual([]);
+      void other;
+    });
+
+    it("the list shows every status with previews, types with why they cannot generate, and nothing from any key", async () => {
+      const w = world([{ name: "T1", types: ["ty1", "ty1x"] }, { name: "T2", types: ["ty2"] }]);
+      w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.typeId("ty1x"));
+      const s = await started(w);
+      const done = await answer(s, () => wrong);
+      const skipped = blockOf(s.session.next(w.courseId));
+      s.session.skip(w.courseId, skipped.questionId);
+      const current = blockOf(s.session.next(w.courseId));
+      await s.session.idle();
+      const reported = readyQuestions(w.db, w.courseId).find((q) => q.skippedAt === null)!;
+      markServed(w.db, reported.id, new Date());
+      reportQuestion(w.db, reported.id);
+      const list = s.session.questions(w.courseId);
+      const rows = rowsOf(list);
+      const statusOf = (id: number) => rows.find((q) => q.questionId === id)?.status;
+      expect(statusOf(done.block.questionId)).toBe("done");
+      expect(statusOf(skipped.questionId)).toBe("skipped");
+      expect(statusOf(current.questionId)).toBe("current");
+      expect(statusOf(reported.id)).toBe("reported");
+      expect(rows.some((q) => q.status === "new")).toBe(true);
+      expect(rows.find((q) => q.questionId === done.block.questionId)).toMatchObject({ evidence: "miss", difficulty: "exam" });
+      expect(rows.find((q) => q.questionId === done.block.questionId)?.committedAt).not.toBeNull();
+      for (const q of rows.filter((r) => r.status !== "done")) expect(q).toMatchObject({ evidence: null, committedAt: null });
+      for (const q of rows) {
+        const setup = questionById(w.db, q.questionId)!.block.setup;
+        expect(q.preview).toBe(setup.length <= 140 ? setup : expect.stringMatching(/…$/));
+      }
+      // Newest first within a type.
+      for (const type of list.topics.flatMap((t) => t.types)) {
+        const times = type.questions.map((q) => q.createdAt);
+        expect(times).toEqual([...times].sort().reverse());
+      }
+      const t1 = list.topics.find((t) => t.name === "T1")!;
+      const stored = levelsOf(w.db, w.courseId).find((l) => l.name === "T1")!;
+      expect(t1).toMatchObject({ topicId: w.topicId("T1"), level: stored.level, share: stored.share, focused: false });
+      // Exam-share order: T1 has two reference questions to T2's one.
+      expect(list.topics.map((t) => t.name)).toEqual(["T1", "T2"]);
+      expect(t1.types.map((t) => [t.name, t.canGenerate, t.why])).toEqual([["ty1", true, null], ["ty1x", false, "excluded"]]);
+      expect(list.preparing).toBeNull();
+      const json = JSON.stringify(list);
+      expect(json).not.toContain("SECRET");
+      for (const name of ["correct", "answer", "answers", "steps", "decidingStep", "mistakes", "tolerance", "correctChoice", "correctAnswer", "description", "block", "result", "parts"]) {
+        expect(json).not.toContain(`"${name}"`);
+      }
+    });
+
+    it("a preview is the start of the setup, or of the first prompt when the setup is empty, never cut inside maths", () => {
+      const s = byHand(world([{ name: "T1", types: ["ty1"] }]));
+      const add = (setup: string, prompt = "Pick.") => addQuestion(s.db, {
+        courseId: s.courseId, topicId: s.topicId("T1"), typeId: s.typeId("ty1"), figureId: null, difficulty: "exam",
+        block: { setup, parts: [{ ...pickRight, prompt }] }, secondsToProduce: 1, createdAt: new Date(),
+      });
+      const long = `${"word ".repeat(26)}then $\\int_0^1 x^2 \\, dx$ and more.`;
+      const ids = [add("Short setup."), add("  ", "The prompt with $x$."), add(long)];
+      const previews = new Map(rowsOf(s.session.questions(s.courseId)).map((q) => [q.questionId, q.preview]));
+      expect(previews.get(ids[0]!)).toBe("Short setup.");
+      expect(previews.get(ids[1]!)).toBe("The prompt with $x$.");
+      const cut = previews.get(ids[2]!)!;
+      expect(cut.endsWith("…")).toBe(true);
+      expect(cut.length).toBeLessThanOrEqual(141);
+      expect((cut.match(/\$/g) ?? []).length % 2).toBe(0);
+      expect(cut.startsWith("word word")).toBe(true);
+    });
+    it("after a restart, a finished asked-for block is still served first", async () => {
+      const w = world(four);
+      const s = await started(w);
+      await s.session.idle();
+      s.session.request(w.courseId, w.typeId("ty4"));
+      await s.session.idle();
+      const asked = readyQuestions(w.db, w.courseId).find((q) => q.requested)!;
+      expect(asked.topicId).toBe(w.topicId("T4"));
+      // Older ready blocks exist, and the asked-for one is the newest.
+      expect(readyQuestions(w.db, w.courseId)[0]!.id).not.toBe(asked.id);
+
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      await again.commit(w.courseId, s.first.questionId, wrong);
+      expect(blockOf(again.next(w.courseId)).questionId).toBe(asked.id);
+      await again.idle();
+    });
+
+    it("after a restart, skipped blocks are still listed as skipped and not served on their own", async () => {
+      const w = world(four);
+      const s = await started(w);
+      s.session.skip(w.courseId, s.first.questionId);
+      await s.session.idle();
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      expect(rowsOf(again.questions(w.courseId)).find((q) => q.questionId === s.first.questionId)?.status).toBe("skipped");
+      const shown: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        again.next(w.courseId);
+        await again.idle();
+        const b = blockOf(again.next(w.courseId));
+        shown.push(b.questionId);
+        await again.commit(w.courseId, b.questionId, wrong);
+        await again.idle();
+      }
+      expect(shown).not.toContain(s.first.questionId);
+      expect(questionById(w.db, s.first.questionId)?.status).toBe("ready");
+    });
+
+    it("open is not current while the served block's answers are being graded, and swaps nothing", async () => {
+      const s = await started();
+      await s.session.idle();
+      const ready = readyQuestions(s.db, s.courseId)[0]!;
+      let finish: () => void = () => {};
+      const real = vi.mocked(gradeBlock).getMockImplementation()!;
+      vi.mocked(gradeBlock).mockImplementationOnce(async (args) => {
+        await new Promise<void>((go) => (finish = go));
+        return real(args);
+      });
+      const commit = s.session.commit(s.courseId, s.first.questionId, wrong);
+      await Promise.resolve();
+      expect(s.session.open(s.courseId, ready.id)).toEqual({ error: "not current" });
+      expect(questionById(s.db, ready.id)?.status).toBe("ready");
+      expect(questionById(s.db, s.first.questionId)?.status).toBe("served");
+      finish();
+      expect(feedbackOf(await commit).questionId).toBe(s.first.questionId);
+      await s.session.idle();
+    });
+
+    it("open on a ready block whose figure has since been excluded is not found, and the block is reported", async () => {
+      const w = world([{ name: "T1", types: ["ty1"] }], 2);
+      const s = await started(w);
+      await s.session.idle();
+      const ready = readyQuestions(w.db, w.courseId)[0]!;
+      setFigureExcluded(w.db, ready.figureId!, true);
+      expect(s.session.open(w.courseId, ready.id)).toEqual({ error: "not found" });
+      expect(questionById(w.db, ready.id)?.status).toBe("reported");
+      expect(blockOf(s.session.next(w.courseId)).questionId).toBe(s.first.questionId);
+      await s.session.idle();
+    });
+
+    it("after an asked-for type fails this run, the list says it cannot produce a question just now and a new ask is refused", async () => {
+      const w = world(four);
+      const s = await started(w);
+      s.fake.failTypes.add("ty4");
+      s.session.request(w.courseId, w.typeId("ty4"));
+      await s.session.idle();
+      const ty4 = s.session.questions(w.courseId).topics.flatMap((t) => t.types).find((t) => t.name === "ty4")!;
+      expect(ty4).toMatchObject({ canGenerate: false, why: "could not produce a question just now" });
+      const asked = s.fake.generated.length;
+      expect(s.session.request(w.courseId, w.typeId("ty4"))).toEqual({ error: "bad type" });
+      expect(s.fake.generated).toHaveLength(asked);
+      // A new server run may try it again.
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      expect(again.questions(w.courseId).topics.flatMap((t) => t.types).find((t) => t.name === "ty4")).toMatchObject({ canGenerate: true, why: null });
+    });
+
+    it("a preview is never longer than 200 characters: a first formula too long for that is left out", () => {
+      const of = (setup: string) => previewOf({ setup, parts: [{ ...pickRight }] });
+      const long = `$${"x + ".repeat(60)}y$ and then words.`;
+      expect(of(long)).toBe("…");
+      expect(of(`Given ${long}`)).toBe("Given…");
+      const fits = `$${"x + ".repeat(40)}y$ and then words that run on ${"and on ".repeat(10)}`;
+      const kept = of(fits);
+      expect(kept.startsWith("$x + x")).toBe(true);
+      expect(kept.endsWith("…")).toBe(true);
+      for (const text of [long, `Given ${long}`, fits, "a".repeat(500)]) expect(of(text).length).toBeLessThanOrEqual(201);
+    });
   });
 });
