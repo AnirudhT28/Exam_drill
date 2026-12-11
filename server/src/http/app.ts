@@ -3,10 +3,10 @@ import { extname, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import type { Db } from "../db/open.js";
 import {
-  courseById, courseSummaries, figureFile, figuresForReview, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
+  courseById, courseSummaries, figureFile, figuresForReview, focusOf, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
 } from "../db/records.js";
 import type { Answer } from "../drill/grade.js";
-import { makeSession, type NextResult } from "../drill/session.js";
+import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
 import { isCeiling, OverCeiling, setCeiling, type Ask } from "../llm/ask.js";
 
 export type AppOptions = {
@@ -139,9 +139,12 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   };
   const notFound = (c: Context) => c.json({ error: "not found" }, 404);
 
-  /** A failed result's reason can quote a discarded block's checks, so only a fixed text leaves the server. */
+  /**
+   * A failed result's reason can quote a discarded block's checks, so only a fixed text leaves the server; the one exception
+   * is the fixed text saying the student's own focus leaves nothing to prepare.
+   */
   const forPage = (result: NextResult): NextResult => {
-    if (result.state !== "failed") return result;
+    if (result.state !== "failed" || result.reason === NO_FOCUSED_TOPIC) return result;
     log(`question could not be prepared: ${result.reason}`);
     return { state: "failed", reason: FAILED_REASON };
   };
@@ -156,14 +159,58 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json({ ceiling: dollars, spentThisMonth: spentThisMonth(db, now()) });
   });
 
+  const mapOf = (id: number) => ({
+    topics: levelsOf(db, id).map((t) => ({ topicId: t.topicId, name: t.name, share: t.share, level: t.level })),
+    spentThisMonth: spentThisMonth(db, now()),
+    ceiling: Number(getSetting(db, "spend_ceiling", "20")),
+    focus: focusOf(db, id),
+  });
+
   api.get("/courses/:id/map", (c) => {
     const id = courseOf(c);
+    return id === null ? notFound(c) : c.json(mapOf(id));
+  });
+
+  /** The topics to drill; an empty list means every topic. */
+  api.put("/courses/:id/focus", async (c) => {
+    const id = courseOf(c);
     if (id === null) return notFound(c);
-    return c.json({
-      topics: levelsOf(db, id).map((t) => ({ topicId: t.topicId, name: t.name, share: t.share, level: t.level })),
-      spentThisMonth: spentThisMonth(db, now()),
-      ceiling: Number(getSetting(db, "spend_ceiling", "20")),
-    });
+    const { topicIds } = await bodyOf(c);
+    if (!Array.isArray(topicIds) || !topicIds.every((t) => typeof t === "number" && Number.isInteger(t))) {
+      throw new BadBody("topicIds must be an array of integers");
+    }
+    const known = new Set(levelsOf(db, id).map((t) => t.topicId));
+    if (!topicIds.every((t: number) => known.has(t))) throw new BadBody("topicIds must name topics of this course");
+    session.setFocus(id, topicIds as number[]);
+    return c.json(mapOf(id));
+  });
+
+  api.get("/courses/:id/questions", (c) => {
+    const id = courseOf(c);
+    return id === null ? notFound(c) : c.json(session.questions(id));
+  });
+
+  api.post("/courses/:id/skip", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const result = session.skip(id, integerField(await bodyOf(c), "questionId"));
+    return "error" in result ? c.json(result, 409) : c.json(forPage(result));
+  });
+
+  api.post("/courses/:id/open", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const result = session.open(id, integerField(await bodyOf(c), "questionId"));
+    if ("error" in result) return result.error === "not found" ? notFound(c) : c.json(result, 409);
+    return c.json(result);
+  });
+
+  api.post("/courses/:id/request", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const result = session.request(id, integerField(await bodyOf(c), "typeId"));
+    if ("error" in result) throw new BadBody("typeId must name a question type of this course that is not excluded and can be generated");
+    return c.json(forPage(result));
   });
 
   api.post("/courses/:id/next", (c) => {

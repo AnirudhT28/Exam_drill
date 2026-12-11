@@ -9,8 +9,8 @@ vi.mock("../src/drill/session.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, addSpend, createCourse, getSetting, mapOf, markServed, questionById, questionsOf, replaceMap, replaceQuestions, setSetting,
-  updateFigure,
+  addPaper, addQuestion, addSpend, commitQuestion, createCourse, focusOf, getSetting, mapOf, markServed, questionById, questionsOf, replaceMap,
+  replaceQuestions, reportQuestion, setSetting, updateFigure,
 } from "../src/db/records.js";
 import { makeSession } from "../src/drill/session.js";
 import type { Feedback, NextResult } from "../src/drill/session.js";
@@ -123,7 +123,7 @@ describe("http api", () => {
     const w = await world();
     const r = await setup(w).call("GET", `/courses/${w.courseId}/map`);
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ topics: [{ topicId: w.topicId, name: "T1", share: 1, level: 2 }], spentThisMonth: 0, ceiling: 20 });
+    expect(r.json).toEqual({ topics: [{ topicId: w.topicId, name: "T1", share: 1, level: 2 }], spentThisMonth: 0, ceiling: 20, focus: [] });
   });
 
   it("next says preparing, then a block with no key material, and the same block again", async () => {
@@ -362,9 +362,22 @@ describe("http api", () => {
       [`${path}/self-mark`, { questionId: 1, right: true }, "label"],
       [`${path}/self-mark`, { questionId: 1, label: "b", right: "yes" }, "right"],
       ["/figures/1/excluded", { excluded: "no" }, "excluded"],
+      [`${path}/skip`, {}, "questionId"],
+      [`${path}/skip`, { questionId: "1" }, "questionId"],
+      [`${path}/open`, {}, "questionId"],
+      [`${path}/open`, { questionId: 2.5 }, "questionId"],
+      [`${path}/request`, {}, "typeId"],
+      [`${path}/request`, { typeId: "1" }, "typeId"],
+      [`${path}/request`, { typeId: 9999 }, "typeId"],
+      [`PUT ${path}/focus`, {}, "topicIds"],
+      [`PUT ${path}/focus`, { topicIds: 3 }, "topicIds"],
+      [`PUT ${path}/focus`, { topicIds: ["1"] }, "topicIds"],
+      [`PUT ${path}/focus`, { topicIds: [1.5] }, "topicIds"],
+      [`PUT ${path}/focus`, { topicIds: [9999] }, "topicIds"],
     ];
-    for (const [route, body, field] of cases) {
-      const r = await s.call("POST", route, body);
+    for (const [where, body, field] of cases) {
+      const [method, route] = where.startsWith("PUT ") ? ["PUT", where.slice(4)] : ["POST", where];
+      const r = await s.call(method, route, body);
       expect(r.status, `${route} ${JSON.stringify(body)}`).toBe(400);
       expect(r.json.error).toContain(field);
     }
@@ -380,6 +393,8 @@ describe("http api", () => {
       ["POST", "/courses/999/commit", { questionId: 1, answers: [] }], ["POST", "/courses/999/report", { questionId: 1 }],
       ["POST", "/courses/999/self-mark", { questionId: 1, label: "b", right: true }],
       ["GET", "/courses/999/figures"], ["GET", "/courses/abc/map"],
+      ["GET", "/courses/999/questions"], ["POST", "/courses/999/skip", { questionId: 1 }], ["POST", "/courses/999/open", { questionId: 1 }],
+      ["POST", "/courses/999/request", { typeId: 1 }], ["PUT", "/courses/999/focus", { topicIds: [] }],
     ] as Array<[string, string, unknown?]>) {
       const r = await s.call(method, path, body);
       expect(r.status, `${method} ${path}`).toBe(404);
@@ -437,10 +452,14 @@ describe("http api", () => {
       const s = setup(w);
       const before = w.db.prepare("SELECT COUNT(*) AS n FROM question").get();
       const sent: string[] = [];
-      for (const [path, body] of [["next", ""], ["commit", JSON.stringify({ questionId: 1, answers: [] })], ["report", "{}"], ["skip-topic", ""]] as const) {
+      for (const [path, body, method] of [
+        ["next", ""], ["commit", JSON.stringify({ questionId: 1, answers: [] })], ["report", "{}"], ["skip-topic", ""],
+        ["skip", JSON.stringify({ questionId: 1 })], ["open", JSON.stringify({ questionId: 1 })], ["request", JSON.stringify({ typeId: w.typeId })],
+        ["focus", JSON.stringify({ topicIds: [w.topicId] }), "PUT"],
+      ] as Array<[string, string, string?]>) {
         for (const type of ["text/plain", undefined, "application/x-www-form-urlencoded"]) {
           const res = await s.app.request(`/api/courses/${w.courseId}/${path}`, {
-            method: "POST", body, ...(type === undefined ? {} : { headers: { "content-type": type } }),
+            method: method ?? "POST", body, ...(type === undefined ? {} : { headers: { "content-type": type } }),
           });
           sent.push(`${res.status}`);
           expect(await res.json()).toEqual({ error: "content type must be application/json" });
@@ -449,6 +468,7 @@ describe("http api", () => {
       expect(new Set(sent)).toEqual(new Set(["415"]));
       expect(s.fake.asked).toBe(0);
       expect(w.db.prepare("SELECT COUNT(*) AS n FROM question").get()).toEqual(before);
+      expect(focusOf(w.db, w.courseId)).toEqual([]);
     });
 
     it("accepts JSON with parameters", async () => {
@@ -466,8 +486,8 @@ describe("http api", () => {
       const ok = { host: "127.0.0.1:5175" };
       const json = { "content-type": "application/json" };
       const get = (headers: Record<string, string>) => s.app.request(`/api/courses`, { headers });
-      const post = (headers: Record<string, string>) =>
-        s.app.request(`/api/courses/${w.courseId}/next`, { method: "POST", body: "{}", headers: { ...json, ...headers } });
+      const post = (headers: Record<string, string>, path = "next", method = "POST", body = "{}") =>
+        s.app.request(`/api/courses/${w.courseId}/${path}`, { method, body, headers: { ...json, ...headers } });
       expect((await get(ok)).status).toBe(200);
       expect((await get({ host: "localhost:5175" })).status).toBe(200);
       expect((await post({ ...ok, origin: "http://localhost:5175" })).status).toBe(200);
@@ -481,6 +501,19 @@ describe("http api", () => {
           expect(await r.json()).toEqual({ error: "forbidden" });
         }
       }
+      // The routes for choosing what to drill are behind the same guard.
+      const chooser: Array<[string, string, string]> = [
+        ["skip", "POST", JSON.stringify({ questionId: 1 })], ["open", "POST", JSON.stringify({ questionId: 1 })],
+        ["request", "POST", JSON.stringify({ typeId: w.typeId })], ["focus", "PUT", JSON.stringify({ topicIds: [w.topicId] })],
+      ];
+      for (const [path, method, body] of chooser) {
+        for (const bad of [{ ...ok, origin: "http://evil.example" }, { host: "evil.example:5175" }]) {
+          const r = await post(bad, path, method, body);
+          expect(r.status, `${path} ${JSON.stringify(bad)}`).toBe(403);
+        }
+      }
+      expect((await s.app.request(`/api/courses/${w.courseId}/questions`, { headers: { ...ok, origin: "http://evil.example" } })).status).toBe(403);
+      expect(focusOf(w.db, w.courseId)).toEqual([]);
       // Without a configured port any port is accepted on the local names, other names still are not.
       const open = setup(w);
       expect((await open.app.request("/api/courses", { headers: { host: "localhost:1234" } })).status).toBe(200);
@@ -523,5 +556,164 @@ describe("http api", () => {
     }
     const absent = setup(w, new FakeDrill(), { webDir: join(dir, "nope") });
     expect((await absent.app.request("/")).status).toBe(404);
+  });
+  describe("choosing what to drill", () => {
+    /** A course with two topics, each with one type of one reference question; T2's reference has no figure. */
+    async function twoTopics() {
+      const w = await world();
+      const paper = addPaper(w.db, { courseId: w.courseId, stem: "p2", kind: "blank", blankId: null, sha256: "bb", pdfPath: "p2.pdf" });
+      replaceQuestions(w.db, paper.id, [{
+        ref: "1", firstNumber: 1, setup: "Second reference.", figures: [],
+        parts: [
+          { label: "a", prompt: "Pick one.", kind: "choice" as const, choices: ["x", "y", "z"], points: 1, figures: [] },
+          { label: "b", prompt: "Find it.", kind: "value" as const, choices: [], points: 1, figures: [] },
+        ],
+      }]);
+      replaceMap(w.db, w.courseId, {
+        topics: [
+          { name: "T1", toolkit: [], usualMistakes: [], types: [{ name: "ty1", questionKeys: ["p1:1"] }] },
+          { name: "T2", toolkit: [], usualMistakes: [], types: [{ name: "ty2", questionKeys: ["p2:1"] }, { name: "ty2 none", questionKeys: [] }] },
+        ],
+      }, { discardProgress: true });
+      const map = mapOf(w.db, w.courseId);
+      return { ...w, t1: map.topics[0]!.id, t2: map.topics[1]!.id, ty1: map.topics[0]!.types[0]!.id, ty2: map.topics[1]!.types[0]!.id, ty2none: map.topics[1]!.types[1]!.id };
+    }
+
+    /** Asserts nothing of any block's key is in a response body. */
+    const keyless = (text: string) => {
+      expect(text).not.toContain("SECRET");
+      expect(text).not.toContain("A bowl closed by a flat disc.");
+      for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance", "correctChoice", "correctAnswer", "description", "result"]) {
+        expect(text).not.toContain(`"${name}"`);
+      }
+    };
+
+    it("skip moves on, puts the block back as skipped, and twice is 409", async () => {
+      const w = await world();
+      const s = setup(w);
+      const shown = await block(s.call, w.courseId);
+      const id = shown.json.block.questionId as number;
+      const r = await s.call("POST", `/courses/${w.courseId}/skip`, { questionId: id });
+      expect(r.status).toBe(200);
+      expect(["block", "preparing"]).toContain(r.json.state);
+      if (r.json.state === "block") expect(r.json.block.questionId).not.toBe(id);
+      keyless(r.text);
+      expect(questionById(w.db, id)).toMatchObject({ status: "ready" });
+      expect(questionById(w.db, id)?.skippedAt).not.toBeNull();
+      const again = await s.call("POST", `/courses/${w.courseId}/skip`, { questionId: id });
+      expect(again.status).toBe(409);
+      expect(again.json).toEqual({ error: "not current" });
+    });
+
+    it("PUT focus stores the topics and returns the map with them; an empty list clears it", async () => {
+      const w = await twoTopics();
+      const s = setup(w);
+      const r = await s.call("PUT", `/courses/${w.courseId}/focus`, { topicIds: [w.t2] });
+      expect(r.status).toBe(200);
+      expect(r.json).toMatchObject({ focus: [w.t2], ceiling: 20 });
+      expect(r.json.topics.map((t: { name: string }) => t.name)).toEqual(["T1", "T2"]);
+      expect((await s.call("GET", `/courses/${w.courseId}/map`)).json.focus).toEqual([w.t2]);
+      // A new server on the same database keeps it.
+      expect((await setup(w).call("GET", `/courses/${w.courseId}/map`)).json.focus).toEqual([w.t2]);
+      expect((await s.call("PUT", `/courses/${w.courseId}/focus`, { topicIds: [] })).json.focus).toEqual([]);
+    });
+
+    it("with a focus on a topic that cannot produce a question, next says so in words the page can show", async () => {
+      const w = await twoTopics();
+      const s = setup(w);
+      w.db.prepare("UPDATE question_type SET excluded = 1 WHERE id = ?").run(w.ty2);
+      await s.call("PUT", `/courses/${w.courseId}/focus`, { topicIds: [w.t2] });
+      const r = await s.call("POST", `/courses/${w.courseId}/next`);
+      expect(r.json).toEqual({ state: "failed", reason: "None of the topics you picked can produce a question right now." });
+      expect(s.fake.asked).toBe(0);
+    });
+
+    it("open serves a ready block, returns a done one with its feedback, and 404s a reported or foreign one", async () => {
+      const w = await world();
+      const s = setup(w);
+      const shown = await block(s.call, w.courseId);
+      const first = shown.json.block.questionId as number;
+      const add = (setup: string) => addQuestion(w.db, {
+        courseId: w.courseId, topicId: w.topicId, typeId: w.typeId, figureId: null, difficulty: "exam", secondsToProduce: 1, createdAt: new Date(),
+        block: { setup, parts: [{ kind: "choice", label: "a", prompt: "Pick.", choices: ["$1$", "$2$"], correct: 1, mistakes: ["SECRET-M", null], steps: ["SECRET-S"], decidingStep: "SECRET-D" }] },
+      });
+      const ready = add("Chosen.");
+      const opened = await s.call("POST", `/courses/${w.courseId}/open`, { questionId: ready });
+      expect(opened.status).toBe(200);
+      expect(opened.json).toMatchObject({ state: "block", block: { questionId: ready, setup: "Chosen." } });
+      keyless(opened.text);
+      expect(questionById(w.db, first)?.status).toBe("ready");
+      expect(questionById(w.db, ready)?.status).toBe("served");
+
+      const value = (questionById(w.db, first)!.block.parts[1] as { answer: number }).answer;
+      await s.call("POST", `/courses/${w.courseId}/open`, { questionId: first });
+      const committed = await s.call("POST", `/courses/${w.courseId}/commit`, { questionId: first, answers: [{ label: "a", choice: 0 }, { label: "b", text: String(value) }] });
+      const before = questionById(w.db, first);
+      const done = await s.call("POST", `/courses/${w.courseId}/open`, { questionId: first });
+      expect(done.status).toBe(200);
+      expect(done.json).toEqual({ state: "done", block: expect.objectContaining({ questionId: first }), feedback: committed.json });
+      expect(questionById(w.db, first)).toEqual(before);
+
+      const reported = add("Reported.");
+      markServed(w.db, reported, new Date());
+      reportQuestion(w.db, reported);
+      expect((await s.call("POST", `/courses/${w.courseId}/open`, { questionId: reported })).status).toBe(404);
+      const other = createCourse(w.db, "other").id;
+      expect((await s.call("POST", `/courses/${other}/open`, { questionId: ready })).status).toBe(404);
+      expect((await s.call("POST", `/courses/${w.courseId}/open`, { questionId: 9999 })).status).toBe(404);
+    });
+
+    it("request prepares the asked type next, ignoring the focus, and its block comes first", async () => {
+      const w = await twoTopics();
+      const s = setup(w);
+      await s.call("PUT", `/courses/${w.courseId}/focus`, { topicIds: [w.t1] });
+      const r = await s.call("POST", `/courses/${w.courseId}/request`, { typeId: w.ty2 });
+      expect(r.status).toBe(200);
+      expect(r.json).toMatchObject({ state: "preparing", topic: "T2" });
+      const shown = await block(s.call, w.courseId);
+      expect(shown.json.block).toMatchObject({ topic: "T2", type: "ty2" });
+      keyless(shown.text);
+      expect((await s.call("POST", `/courses/${w.courseId}/request`, { typeId: w.ty2none })).status).toBe(400);
+    });
+
+    it("the list has every status with previews and nothing from any key, done questions included", async () => {
+      const w = await twoTopics();
+      const s = setup(w);
+      const add = (setup: string, typeId = w.ty1, topicId = w.t1) => addQuestion(w.db, {
+        courseId: w.courseId, topicId, typeId, figureId: null, difficulty: "exam", secondsToProduce: 1, createdAt: new Date(),
+        block: { setup, parts: [{ kind: "choice", label: "a", prompt: "Pick.", choices: ["$1$", "$2$"], correct: 1, mistakes: ["SECRET-M", null], steps: ["SECRET-S"], decidingStep: "SECRET-D" }] },
+      });
+      const done = add("Done one.");
+      markServed(w.db, done, new Date());
+      commitQuestion(w.db, done, [{ label: "a", choice: 0 }], {
+        questionId: done, evidence: "miss", level: { topic: "T1", before: 2, after: 2 },
+        parts: [{ label: "a", right: false, reason: "r", yourAnswer: "$1$", correctAnswer: "SECRET-CORRECT", mistake: "SECRET-M", steps: ["SECRET-S"], decidingStep: "SECRET-D", correctChoice: 1, yourChoice: 0 }],
+      }, new Date());
+      const reported = add("Reported one.");
+      markServed(w.db, reported, new Date());
+      reportQuestion(w.db, reported);
+      const current = add("Current one.");
+      const skipped = add("Skipped one.");
+      await s.call("POST", `/courses/${w.courseId}/open`, { questionId: skipped });
+      await s.call("POST", `/courses/${w.courseId}/skip`, { questionId: skipped });
+      await s.call("POST", `/courses/${w.courseId}/open`, { questionId: current });
+      const fresh = add("New one.", w.ty2, w.t2);
+
+      const r = await s.call("GET", `/courses/${w.courseId}/questions`);
+      expect(r.status).toBe(200);
+      keyless(r.text);
+      expect(r.text).not.toContain("parts");
+      const rows = new Map<number, { status: string; preview: string; evidence: string | null }>();
+      for (const t of r.json.topics) for (const ty of t.types) for (const q of ty.questions) rows.set(q.questionId, q);
+      expect(rows.get(done)).toMatchObject({ status: "done", preview: "Done one.", evidence: "miss" });
+      expect(rows.get(reported)).toMatchObject({ status: "reported", preview: "Reported one.", evidence: null });
+      expect(rows.get(fresh)).toMatchObject({ status: "new", preview: "New one." });
+      expect(rows.get(skipped)).toMatchObject({ status: "skipped" });
+      expect([...rows.values()].filter((q) => q.status === "current")).toHaveLength(1);
+      const t2 = r.json.topics.find((t: { name: string }) => t.name === "T2");
+      expect(t2.types.map((t: { name: string; canGenerate: boolean; why: string | null }) => [t.name, t.canGenerate, t.why]))
+        .toEqual([["ty2", true, null], ["ty2 none", false, "no reference questions"]]);
+      expect(r.json.preparing === null || typeof r.json.preparing.typeId === "number").toBe(true);
+    });
   });
 });
