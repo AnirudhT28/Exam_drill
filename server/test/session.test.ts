@@ -19,7 +19,7 @@ import { summaryOf } from "../src/drill/generate.js";
 import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
 import {
-  makeSession, NO_FOCUSED_TOPIC, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
+  makeSession, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
 } from "../src/drill/session.js";
 import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
@@ -1069,6 +1069,102 @@ describe("drill session", () => {
       expect(cut.length).toBeLessThanOrEqual(141);
       expect((cut.match(/\$/g) ?? []).length % 2).toBe(0);
       expect(cut.startsWith("word word")).toBe(true);
+    });
+    it("after a restart, a finished asked-for block is still served first", async () => {
+      const w = world(four);
+      const s = await started(w);
+      await s.session.idle();
+      s.session.request(w.courseId, w.typeId("ty4"));
+      await s.session.idle();
+      const asked = readyQuestions(w.db, w.courseId).find((q) => q.requested)!;
+      expect(asked.topicId).toBe(w.topicId("T4"));
+      // Older ready blocks exist, and the asked-for one is the newest.
+      expect(readyQuestions(w.db, w.courseId)[0]!.id).not.toBe(asked.id);
+
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      await again.commit(w.courseId, s.first.questionId, wrong);
+      expect(blockOf(again.next(w.courseId)).questionId).toBe(asked.id);
+      await again.idle();
+    });
+
+    it("after a restart, skipped blocks are still listed as skipped and not served on their own", async () => {
+      const w = world(four);
+      const s = await started(w);
+      s.session.skip(w.courseId, s.first.questionId);
+      await s.session.idle();
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      expect(rowsOf(again.questions(w.courseId)).find((q) => q.questionId === s.first.questionId)?.status).toBe("skipped");
+      const shown: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        again.next(w.courseId);
+        await again.idle();
+        const b = blockOf(again.next(w.courseId));
+        shown.push(b.questionId);
+        await again.commit(w.courseId, b.questionId, wrong);
+        await again.idle();
+      }
+      expect(shown).not.toContain(s.first.questionId);
+      expect(questionById(w.db, s.first.questionId)?.status).toBe("ready");
+    });
+
+    it("open is not current while the served block's answers are being graded, and swaps nothing", async () => {
+      const s = await started();
+      await s.session.idle();
+      const ready = readyQuestions(s.db, s.courseId)[0]!;
+      let finish: () => void = () => {};
+      const real = vi.mocked(gradeBlock).getMockImplementation()!;
+      vi.mocked(gradeBlock).mockImplementationOnce(async (args) => {
+        await new Promise<void>((go) => (finish = go));
+        return real(args);
+      });
+      const commit = s.session.commit(s.courseId, s.first.questionId, wrong);
+      await Promise.resolve();
+      expect(s.session.open(s.courseId, ready.id)).toEqual({ error: "not current" });
+      expect(questionById(s.db, ready.id)?.status).toBe("ready");
+      expect(questionById(s.db, s.first.questionId)?.status).toBe("served");
+      finish();
+      expect(feedbackOf(await commit).questionId).toBe(s.first.questionId);
+      await s.session.idle();
+    });
+
+    it("open on a ready block whose figure has since been excluded is not found, and the block is reported", async () => {
+      const w = world([{ name: "T1", types: ["ty1"] }], 2);
+      const s = await started(w);
+      await s.session.idle();
+      const ready = readyQuestions(w.db, w.courseId)[0]!;
+      setFigureExcluded(w.db, ready.figureId!, true);
+      expect(s.session.open(w.courseId, ready.id)).toEqual({ error: "not found" });
+      expect(questionById(w.db, ready.id)?.status).toBe("reported");
+      expect(blockOf(s.session.next(w.courseId)).questionId).toBe(s.first.questionId);
+      await s.session.idle();
+    });
+
+    it("after an asked-for type fails this run, the list says it cannot produce a question just now and a new ask is refused", async () => {
+      const w = world(four);
+      const s = await started(w);
+      s.fake.failTypes.add("ty4");
+      s.session.request(w.courseId, w.typeId("ty4"));
+      await s.session.idle();
+      const ty4 = s.session.questions(w.courseId).topics.flatMap((t) => t.types).find((t) => t.name === "ty4")!;
+      expect(ty4).toMatchObject({ canGenerate: false, why: "could not produce a question just now" });
+      const asked = s.fake.generated.length;
+      expect(s.session.request(w.courseId, w.typeId("ty4"))).toEqual({ error: "bad type" });
+      expect(s.fake.generated).toHaveLength(asked);
+      // A new server run may try it again.
+      const again = makeSession(w.db, new DrillAsk().ask, clock());
+      expect(again.questions(w.courseId).topics.flatMap((t) => t.types).find((t) => t.name === "ty4")).toMatchObject({ canGenerate: true, why: null });
+    });
+
+    it("a preview is never longer than 200 characters: a first formula too long for that is left out", () => {
+      const of = (setup: string) => previewOf({ setup, parts: [{ ...pickRight }] });
+      const long = `$${"x + ".repeat(60)}y$ and then words.`;
+      expect(of(long)).toBe("…");
+      expect(of(`Given ${long}`)).toBe("Given…");
+      const fits = `$${"x + ".repeat(40)}y$ and then words that run on ${"and on ".repeat(10)}`;
+      const kept = of(fits);
+      expect(kept.startsWith("$x + x")).toBe(true);
+      expect(kept.endsWith("…")).toBe(true);
+      for (const text of [long, `Given ${long}`, fits, "a".repeat(500)]) expect(of(text).length).toBeLessThanOrEqual(201);
     });
   });
 });

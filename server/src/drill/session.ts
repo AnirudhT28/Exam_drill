@@ -42,7 +42,8 @@ export type QuestionList = {
   topics: Array<{
     topicId: number; name: string; level: number; share: number; focused: boolean;
     types: Array<{
-      typeId: number; name: string; canGenerate: boolean; why: "excluded" | "no reference questions" | "no usable figure" | null;
+      typeId: number; name: string; canGenerate: boolean;
+      why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
       questions: Array<{
         questionId: number; status: "new" | "skipped" | "current" | "done" | "reported"; difficulty: Difficulty;
         /** The start of the setup, or of the first part's prompt when the setup is empty: text the student sees anyway. */
@@ -102,6 +103,8 @@ const NOT_ALLOWED: NotAllowed = { error: "not allowed" };
 const NOT_FOUND: NotFound = { error: "not found" };
 const BAD_TYPE: BadType = { error: "bad type" };
 const PREVIEW = 140;
+/** No preview is longer than this, whatever formula it starts with. */
+const PREVIEW_MAX = 200;
 
 /** One production's choices, all made when it starts. */
 type Plan = {
@@ -220,7 +223,8 @@ const isEvidence = (v: unknown): v is Evidence => v === "correct" || v === "miss
 
 /**
  * The first PREVIEW characters of the setup, or of the first part's prompt when the setup is empty, with "…" when cut. A cut
- * that would land inside `$` maths is moved to before it, so the preview never holds half a formula.
+ * that would land inside `$` maths is moved to before it, so the preview never holds half a formula. A formula at the very
+ * start is kept whole when that stays within PREVIEW_MAX characters; otherwise the preview is only "…".
  */
 export function previewOf(block: Block): string {
   const text = (block.setup.trim() === "" ? block.parts[0]?.prompt ?? "" : block.setup).replace(/\s+/g, " ").trim();
@@ -244,8 +248,7 @@ export function previewOf(block: Block): string {
     }
     if (end < 0) break;
     if (end > PREVIEW) {
-      // A formula at the very start is kept whole rather than leaving nothing.
-      cut = i > 0 ? i : end;
+      cut = i === 0 && end <= PREVIEW_MAX ? end : i;
       break;
     }
     i = end - 1;
@@ -673,18 +676,23 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const c = stateOf(courseId);
     const topic = mapOf(db, courseId).topics.find((t) => t.types.some((ty) => ty.id === typeId));
     const type = topic?.types.find((ty) => ty.id === typeId);
-    if (!topic || !type || type.excluded || !canGenerate(typeForGeneration(db, typeId))) return BAD_TYPE;
+    if (!topic || !type || whyNot(c, type) !== null) return BAD_TYPE;
     c.request = { typeId, topicId: topic.id, topicName: topic.name, since: now() };
     c.requestFailure = null;
     fill(courseId);
     return next(courseId);
   }
 
-  function whyNot(type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
+  /**
+   * Why no question of the type can be asked for, or null. A type whose production ended with no block in this server run
+   * is not offered again until a restart, so the student is not invited to pay for more attempts that will likely fail.
+   */
+  function whyNot(c: CourseState, type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
     if (type.excluded) return "excluded";
     const source = typeForGeneration(db, type.id);
     if (source === null || source.references.length === 0) return "no reference questions";
     if (!canGenerate(source)) return "no usable figure";
+    if (c.failedTypes.has(type.id)) return "could not produce a question just now";
     return null;
   }
 
@@ -699,7 +707,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
       focused: focus.has(topic.id),
       types: topic.types.map((type) => {
-        const why = whyNot(type);
+        const why = whyNot(c, type);
         return {
           typeId: type.id, name: type.name, canGenerate: why === null, why,
           questions: rows.filter((q) => q.typeId === type.id).map((q) => {
