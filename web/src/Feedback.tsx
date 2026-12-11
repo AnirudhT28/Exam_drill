@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NOT_READ } from "../../server/src/drill/number";
 import type { Feedback as FeedbackData, FeedbackPart, StudentBlock, StudentPart } from "./api";
 import { asMath, MathText } from "./MathText";
@@ -191,13 +191,16 @@ function LevelLine({ level }: { level: FeedbackData["level"] }) {
   );
 }
 
-/** The marked block: each part with its verdict, then the tally, the level line and what to do next. */
-export function Feedback({ block, feedback, onSelfMark, onNext, onReport }: {
+/**
+ * The marked block: each part with its verdict, then the tally, the level line and what to do next: "Next question" and
+ * the report, or `actions` in their place.
+ */
+export function Feedback({ block, feedback, onSelfMark, onNext, onReport, actions }: {
   block: StudentBlock; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
-  onNext: () => void; onReport: () => void;
+  onNext?: () => void; onReport?: () => void; actions?: ReactNode;
 }) {
   const report = () => {
-    if (window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) onReport();
+    if (window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) onReport?.();
   };
   return (
     <>
@@ -212,8 +215,12 @@ export function Feedback({ block, feedback, onSelfMark, onNext, onReport }: {
         <LevelLine level={feedback.level} />
       </div>
       <div className="actions">
-        <button type="button" className="btn" onClick={onNext}>Next question</button>
-        <button type="button" className="quietlink" onClick={report}>This question is wrong</button>
+        {actions ?? (
+          <>
+            <button type="button" className="btn" onClick={onNext}>Next question</button>
+            <button type="button" className="quietlink" onClick={report}>This question is wrong</button>
+          </>
+        )}
       </div>
     </>
   );

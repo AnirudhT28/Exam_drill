@@ -195,8 +195,49 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .map tr.here td:first-child { box-shadow: inset 2px 0 0 var(--pen); padding-left: 8px; }
 .map .spendline { margin: calc(var(--u) * 2) 0 0; font: 400 var(--t-xs)/16px var(--sans); color: var(--quiet); font-variant-numeric: lining-nums tabular-nums; }
 .bars { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: -1px; }
+/* The focus: which topics are drilled. */
+.focusline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 calc(var(--u) * 2); margin: 0 0 var(--u); font: 400 var(--t-s)/20px var(--sans); color: var(--ink); }
+.focusline + .problem { margin: 0 0 var(--u); }
+.focusbox { display: inline-flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.focusbox input { width: 16px; height: 16px; margin: 0; flex: none; align-self: center; accent-color: var(--pen); cursor: pointer; }
+.map .focusbox { align-items: flex-start; }
+.map .focusbox input { margin-top: 2px; }
+.map tr:has(.focusbox input:checked) td:first-child { color: var(--pen); }
 .bars i { width: 3px; height: 11px; background: var(--rule); }
 .bars i.on { background: var(--ink); }
+
+/* A note above the question: the one the student asked for comes after it. */
+.notice { margin: 0 0 calc(var(--u) * 4) var(--hang); padding-left: calc(var(--u) * 2); border-left: 2px solid var(--pen); font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--ink); }
+
+/* ---------- questions view: the paper's contents, by topic and question type ---------- */
+.questions h1 { margin: 0 0 var(--u); font-size: var(--t-xl); line-height: 36px; }
+.questions h1.runhead { font-size: var(--t-m); line-height: 24px; margin-bottom: calc(var(--u) * 5); }
+.questions .intro { margin: 0 0 calc(var(--u) * 3); color: var(--quiet); }
+.questions > .measure > .problem { margin: 0 0 calc(var(--u) * 2); }
+.qtopic { margin-top: calc(var(--u) * 6); padding-top: calc(var(--u) * 2); border-top: 3px double var(--rule); }
+.qtopichead h2 { margin: 0; font-size: var(--t-l); line-height: 30px; text-wrap: balance; }
+.qtopicmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 calc(var(--u) * 3); margin: 4px 0 0; font: 400 var(--t-s)/20px var(--sans); color: var(--quiet); font-variant-numeric: lining-nums tabular-nums; }
+.qtopicmeta .focusbox { color: var(--ink); min-height: 32px; align-items: center; }
+.qtype { margin: calc(var(--u) * 4) 0 0 var(--hang); }
+.qtypehead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u) calc(var(--u) * 3); }
+.qtypehead h3 { margin: 0; font-style: italic; font-weight: 400; font-size: var(--t-body); line-height: 28px; }
+.btn.small-btn { font-size: var(--t-s); padding: 7px 14px; }
+.btn.secondary:disabled { cursor: not-allowed; color: var(--quiet); border-color: var(--rule); background: transparent; }
+.qtype > .small { margin: 4px 0 0; }
+.qlist { list-style: none; margin: var(--u) 0 0; padding: 0; }
+.qitem { border-top: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.qitem:last-child { border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.qrow { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 2px calc(var(--u) * 2); align-items: baseline; width: 100%; padding: calc(var(--u) * 1.5) 4px; background: none; border: 0; color: var(--ink); text-align: left; font: inherit; }
+button.qrow { cursor: pointer; }
+button.qrow:hover { background: var(--desk); }
+button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 4px; }
+.qmeta { font: 400 var(--t-xs)/18px var(--sans); color: var(--quiet); }
+.qstatus { display: block; font: 700 var(--t-s)/20px var(--sans); color: var(--ink); }
+.qstatus.current { color: var(--pen); }
+.qstatus.reported { color: var(--quiet); font-weight: 400; }
+.qitem.reported .qprev { color: var(--quiet); }
+.qprev { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.math.flat .katex { font-size: 1em; }
 
 /* ---------- figures view and course picker ---------- */
 .figures h1, .picker h1 { margin: 0 0 var(--u); font-size: var(--t-xl); line-height: 36px; }
@@ -217,7 +258,9 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 
 /* ---------- touch: every control at least 44 px tall ---------- */
 @media (pointer: coarse) {
-  .quietlink, .bar a, .toggle, .choice, .btn, .pick { min-height: 44px; }
+  .quietlink, .bar a, .toggle, .choice, .btn, .pick, .focusbox, .qrow { min-height: 44px; }
+  .focusbox { align-items: center; }
+  .map .focusbox input { margin-top: 0; }
   .quietlink, .bar a { display: inline-flex; align-items: center; }
 }
 
@@ -243,6 +286,9 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
   .choice { min-height: 44px; }
   .waiting .lead { font-size: var(--t-l); line-height: 30px; }
   .figrow { grid-template-columns: minmax(0, 1fr); }
+  .notice, .qtype { margin-left: 0; }
+  .qrow { grid-template-columns: minmax(0, 1fr); }
+  .qmeta .qstatus { display: inline; margin-right: 6px; }
 }
 @media (max-width: 420px) {
   .bar .course { display: none; }

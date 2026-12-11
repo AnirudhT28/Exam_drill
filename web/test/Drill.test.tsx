@@ -368,8 +368,68 @@ describe("drill view", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]!.textContent).toMatch(/^Multiple integrals.*2.*14%$/);
     expect(rows[1]!.textContent).toMatch(/^Flux, Stokes and Divergence.*2.*15%$/);
+    expect(within(rows[0]!).getByRole("checkbox", { name: "Focus on Multiple integrals" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Show all/ }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Flux, Stokes and Divergence: level 2 of 5")).toBeTruthy();
     expect(screen.getByText("Spent $19.42 of $20.00 this month")).toBeTruthy();
+  });
+  it("Skip this question asks nothing, calls skip, shows the next question and says where the skipped one is", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const { api, user } = await shown();
+    await user.click(screen.getByRole("button", { name: "Skip this question" }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(api.skip).toHaveBeenCalledWith(1, 7);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    expect(live().textContent).toBe("Skipped. It is saved under Questions.");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
+  it("a skip refused because the question was closed elsewhere says so and shows the next one", async () => {
+    const api = fakeApi([{ state: "block", block }, { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }]);
+    api.skip.mockResolvedValueOnce({ state: "not current" });
+    const { user } = await shown(api);
+    await user.click(screen.getByRole("button", { name: "Skip this question" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This question was closed in another tab. Here is the next one.");
+  });
+
+  it("the skill map's checkboxes set the focus, the line above counts it, and Clear empties it; the question stays", async () => {
+    const { api, user } = await shown();
+    expect(screen.getByText("Drilling all topics")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    const integrals = screen.getByRole("checkbox", { name: "Focus on Multiple integrals" });
+    expect(integrals).toHaveProperty("checked", false);
+    await user.click(integrals);
+    expect(api.setFocus).toHaveBeenLastCalledWith(1, [1]);
+    await user.click(screen.getByRole("checkbox", { name: "Focus on Change of variables" }));
+    expect(api.setFocus).toHaveBeenLastCalledWith(1, [1, 3]);
+    await waitFor(() => expect(screen.getByText("Drilling 2 topics")).toBeTruthy());
+    expect(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" })).toHaveProperty("checked", true);
+    expect(live().textContent).toBe("Drilling 2 topics.");
+    // The one-line summary for a phone shows the count too.
+    expect(document.querySelector(".mapline")!.textContent).toContain("Drilling 2 topics");
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(api.setFocus).toHaveBeenLastCalledWith(1, []);
+    await waitFor(() => expect(screen.getByText("Drilling all topics")).toBeTruthy());
+    expect(api.next).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Flux, Stokes and Divergence/);
+  });
+
+  it("the skill map shows the stored focus", async () => {
+    const api = fakeApi();
+    api.map.mockResolvedValue({ ...(await api.map()), focus: [2] });
+    await shown(api);
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Focus on Flux, Stokes and Divergence" })).toHaveProperty("checked", true));
+    expect(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" })).toHaveProperty("checked", false);
+    expect(screen.getByText("Drilling 1 topic")).toBeTruthy();
+  });
+
+  it("a focus the server did not save is put back, with a note", async () => {
+    const api = fakeApi();
+    api.setFocus.mockRejectedValueOnce(new ApiError(500));
+    const { user } = await shown(api);
+    await user.click(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" }));
+    expect((await screen.findByText("The focus was not saved. Try again."))).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" })).toHaveProperty("checked", false);
   });
 });

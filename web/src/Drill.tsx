@@ -6,7 +6,7 @@ import {
 } from "./api";
 import { Feedback, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
 import { asMath, MathText, Scroller } from "./MathText";
-import { SkillMap } from "./SkillMap";
+import { drilling, SkillMap } from "./SkillMap";
 import { money, SpendLimit } from "./SpendLimit";
 
 /** About how long a question takes to prepare when none is ready, in seconds. */
@@ -27,11 +27,13 @@ type Screen =
 const SERVER_ERROR = "Something went wrong on the server.";
 const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
 
-/** The running head of the page: a skip link, the course, where the student is, and the other view. */
-export function Bar({ course, status, skipTo, children }: { course: Course; status?: string; skipTo: string; children?: ReactNode }) {
+/** The running head of the page: a skip link, the course, where the student is, and the other views. */
+export function Bar({ course, status, skipTo, skipLabel = "question", children }: {
+  course: Course; status?: string; skipTo: string; skipLabel?: string; children?: ReactNode;
+}) {
   return (
     <>
-      <a className="skip" href={`#${skipTo}`}>Skip to the {skipTo === "question" ? "question" : "figures"}</a>
+      <a className="skip" href={`#${skipTo}`}>Skip to the {skipLabel}</a>
       <header className="bar">
         <span><strong>{course.name}</strong> <span className="course">exam drill</span></span>
         <nav className="barright" aria-label="Views">
@@ -172,7 +174,7 @@ function answersFor(block: StudentBlock, entered: Entered): Answer[] {
 type Heading = RefObject<HTMLHeadingElement | null>;
 
 /** The heading, setup and figure of a block, set like the top of a printed question. */
-function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; heading: Heading }) {
+export function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; heading: Heading }) {
   // Nothing is known of what the figure shows before commit: its description could give the answer away.
   const alt = "Figure for this question";
   return (
@@ -188,9 +190,9 @@ function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; hea
   );
 }
 
-function Answering({ api, block, heading, entered, setEntered, onCommit, sending, problem, checkButton, limit }: {
+function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, sending, problem, checkButton, limit }: {
   api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
-  sending: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>; limit: ReactNode;
+  onSkip: () => void; sending: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>; limit: ReactNode;
 }) {
   const [askedEarly, setAskedEarly] = useState(false);
   const missing = block.parts.filter((p) => needed(p) && !filled(p, entered[p.label]));
@@ -231,6 +233,7 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, sending
         <button type="button" ref={checkButton} className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
           Check answers
         </button>
+        <button type="button" className="quietlink" aria-disabled={sending} onClick={() => !sending && onSkip()}>Skip this question</button>
         {sending && <span className="quiet small">Checking your answers…</span>}
         {note && <span className="problem" id="check-note">{note}</span>}
       </div>
@@ -271,9 +274,14 @@ function Stop({ title, heading, children, form, actions }: {
   );
 }
 
-/** The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. */
-export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: ReactNode }) {
+/**
+ * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
+ * shown with the first block, and said in its place, when the student asked for a question while answering this one.
+ */
+export function Drill({ api, course, nav, notice }: { api: Api; course: Course; nav?: ReactNode; notice?: string | null }) {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
+  const [note, setNote] = useState<string | null>(notice ?? null);
+  const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [map, setMap] = useState<CourseMap | null>(null);
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
@@ -314,7 +322,10 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
           setEntered({});
           setProblem(null);
           setLimitStopped(false);
-          say(`New question: ${result.block.topic}.`);
+          // The notice belongs to the block shown first; it goes with the next one.
+          if (shownId.current === null && notice) say(notice);
+          else say(`New question: ${result.block.topic}.`);
+          if (shownId.current !== null) setNote(null);
         }
         shownId.current = result.block.questionId;
         setScreen({ kind: "answering", block: result.block });
@@ -337,7 +348,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
         setScreen({ kind: "over ceiling" });
         break;
     }
-  }, [loadMap, say]);
+  }, [loadMap, say, notice]);
 
   /** Shows what the server answered; the result, or null when it could not be had. */
   const request = useCallback(async (call: () => Promise<NextResult>): Promise<NextResult | null> => {
@@ -486,6 +497,39 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
     moveOn();
   };
 
+  /** Puts the question aside, unanswered, and shows what comes next. */
+  const skip = async () => {
+    if (screen.kind !== "answering" || sending) return;
+    setProblem(null);
+    setLimitStopped(false);
+    try {
+      const result = await api.skip(course.id, screen.block.questionId);
+      if (!alive.current) return;
+      if (result.state === "not current") return void (await closedElsewhere());
+      show(result);
+      say("Skipped. It is saved under Questions.");
+    } catch (error) {
+      if (alive.current) setProblem(error instanceof ApiError ? `${SERVER_ERROR} The question was not skipped; try again.` : "The skip could not be sent. Try again.");
+    }
+  };
+
+  /** The topics to drill: shown at once, then as the server stored them; put back if it did not. */
+  const changeFocus = async (topicIds: number[]) => {
+    const before = map?.focus ?? [];
+    setMap((m) => (m ? { ...m, focus: topicIds } : m));
+    setFocusProblem(null);
+    try {
+      const stored = await api.setFocus(course.id, topicIds);
+      if (!alive.current) return;
+      setMap(stored);
+      say(`${drilling(stored.focus.length)}.`);
+    } catch {
+      if (!alive.current) return;
+      setMap((m) => (m ? { ...m, focus: before } : m));
+      setFocusProblem("The focus was not saved. Try again.");
+    }
+  };
+
   /** A new limit was saved: the map shows it, and the step it stopped is tried again. */
   const limitSaved = (spend: Spend) => {
     setMap((m) => (m ? { ...m, ...spend } : m));
@@ -508,7 +552,7 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       body = (
         <Answering
           api={api} block={screen.block} heading={heading} entered={entered} setEntered={setEntered} onCommit={() => void commit()}
-          sending={sending} problem={problem} checkButton={checkButton}
+          onSkip={() => void skip()} sending={sending} problem={problem} checkButton={checkButton}
           limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
         />
       );
@@ -572,8 +616,16 @@ export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: Re
       <Bar course={course} status={shownIds.length > 0 ? `Question ${shownIds.length} this session` : undefined} skipTo="question">{nav}</Bar>
       <p className="sr" aria-live="polite">{said}</p>
       <div className="layout">
-        <main className="paper" id="question" tabIndex={-1}><div className="measure">{body}</div></main>
-        <SkillMap map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"} />
+        <main className="paper" id="question" tabIndex={-1}>
+          <div className="measure">
+            {note && screen.kind === "answering" && <p className="notice">{note}</p>}
+            {body}
+          </div>
+        </main>
+        <SkillMap
+          map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
+          onFocus={(ids) => void changeFocus(ids)} focusProblem={focusProblem}
+        />
       </div>
     </section>
   );
