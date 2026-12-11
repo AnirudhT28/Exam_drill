@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
   addQuestion, addSet, addSpend, blocksOfType, figureUses, focusOf, latestSet, levelsOf, mapOf, markFigureUsedUp, openSets, questionCount,
@@ -23,9 +24,12 @@ export const SET_ASIDE_EACH = (LIKELY_COST.generate + LIKELY_COST.verify) * BATC
 /** In one set, at most this many questions of a type are written without a figure: they cannot see each other, so more would repeat. */
 const PLAIN_PER_TYPE = 2;
 /** What a question of a set has cost so far, for the page's estimate. */
-export const LIKELY_EACH = 0.05;
-/** A set that still cannot move on this long after it started is stopped; a batch's results are long gone by then. */
-const GIVE_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+export const LIKELY_EACH = 0.06;
+/** A set that still cannot move on this long after it started is stopped: the batch service keeps results for 29 days. */
+const GIVE_UP_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+/** A topic the student has mastered, or one with no exam share, still gets a small part of a set. */
+const LEAST_NEED = 0.5;
+const LEAST_SHARE = 0.01;
 
 /** `planned` is how many questions the set is writing (fewer than asked when the topics cannot carry more); `dropped` did not pass. */
 export type SetStatus = {
@@ -57,7 +61,7 @@ const rotated = <T>(items: T[], by: number): T[] => (items.length === 0 ? items 
 
 /**
  * Up to `count` questions spread over the focused topics (every topic when no focus is set). Each next question goes to the
- * topic with the highest share * (4 - min(level, 4)) per question it already has in the set, then to that topic's type with
+ * topic with the highest share * (4 - level, at least 0.5) per question it already has in the set, then to that topic's type with
  * the fewest questions stored or planned. A figure carries one question per set. Questions are stored in this order, which
  * is the order the drill serves them in.
  */
@@ -69,7 +73,7 @@ export function planSet(db: Db, courseId: number, count: number): SetItem[] {
     .map((topic) => {
       const l = levels.get(topic.id);
       return {
-        id: topic.id, weight: (l?.share ?? 0) * (4 - Math.min(l?.level ?? 2, 4)), level: l?.level ?? 2, assigned: 0,
+        id: topic.id, weight: Math.max(l?.share ?? 0, LEAST_SHARE) * Math.max(4 - (l?.level ?? 2), LEAST_NEED), level: l?.level ?? 2, assigned: 0,
         types: topic.types.filter((t) => !t.excluded).flatMap((t) => {
           const source = typeForGeneration(db, t.id);
           if (source === null || source.references.length === 0) return [];
@@ -114,14 +118,14 @@ export function planSet(db: Db, courseId: number, count: number): SetItem[] {
   return items;
 }
 
-/** What an item is written from, read afresh; null when its type or figure is no longer there. */
+/** What an item is written from, read afresh; null when its type, its figure or the figure's image file is no longer there. */
 function materialFor(db: Db, item: SetItem): { source: GenerationSource; figure: StoredFigure | null } | null {
   const whole = typeForGeneration(db, item.typeId);
   if (whole === null) return null;
   let figure: StoredFigure | null = null;
   if (item.figureId !== null) {
     figure = whole.figures.find((f) => f.id === item.figureId) ?? null;
-    if (figure === null || figure.imagePath === null) return null;
+    if (figure === null || figure.imagePath === null || !existsSync(figure.imagePath)) return null;
   }
   const source = item.plain ? plainSource(whole) : whole;
   if (source.references.length === 0) return null;
@@ -193,71 +197,120 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
         drop("failed a format check");
         continue;
       }
+      const stored = blocksOfType(db, set.courseId, item.typeId);
       const mine = accepted.get(item.typeId) ?? [];
-      if (isRepeat(parsed.block, [...blocksOfType(db, set.courseId, item.typeId), ...mine]).repeat) {
+      if (isRepeat(parsed.block, [...stored, ...mine]).repeat) {
         drop("repeated an earlier question");
-        if (figure && (figureUses(db, set.courseId, item.typeId).get(figure.id) ?? 0) > 0) usedUp.push({ typeId: item.typeId, figureId: figure.id });
+        // Only a repeat of a stored question says the figure has no more to give; one of this set's own could not be seen.
+        if (figure && isRepeat(parsed.block, stored).repeat && (figureUses(db, set.courseId, item.typeId).get(figure.id) ?? 0) > 0) {
+          usedUp.push({ typeId: item.typeId, figureId: figure.id });
+        }
         continue;
       }
       accepted.set(item.typeId, [...mine, parsed.block]);
-      const { request, order } = verifyRequest({ block: parsed.block, figurePath: figure?.imagePath ?? null, seed: item.seed, courseId: set.courseId });
       item.block = parsed.block;
-      item.order = order;
+      item.order = verifyRequest({ block: parsed.block, figurePath: figure?.imagePath ?? null, seed: item.seed, courseId: set.courseId }).order;
       item.state = "checking";
-      requests.push({ key: item.key, body: await bodyOf(request) });
     }
-    const remoteId = requests.length > 0 ? await batch.create(requests) : null;
+    // What was written is paid for and stored before the checks are sent, so a failure to send them cannot record it twice.
+    const checking = items.filter((i) => i.state === "checking").length;
     db.transaction(() => {
       record(set.courseId, "generate", paid);
       for (const u of usedUp) markFigureUsedUp(db, u.typeId, u.figureId);
-      if (remoteId === null) finish(set, items, 0, "done");
-      else updateSet(db, set.id, { stage: "checking", remoteId, items, ready: 0, reserve: requests.length * LIKELY_COST.verify * BATCH_PRICE });
+      if (checking === 0) finish(set, items, 0, "done");
+      else updateSet(db, set.id, { stage: "checking", remoteId: null, items, ready: 0, reserve: checking * LIKELY_COST.verify * BATCH_PRICE });
     })();
+    if (checking > 0) await sendChecks({ ...set, stage: "checking", remoteId: null, items });
+  }
+
+  /** Sends the check requests of a set whose written questions are stored. Run again by `tick` if it fails. */
+  async function sendChecks(set: SetRow): Promise<void> {
+    const items = set.items.map((i) => ({ ...i }));
+    const requests: Array<{ key: string; body: SendBody }> = [];
+    for (const item of items) {
+      if (item.state !== "checking" || item.block === null) continue;
+      const material = materialFor(db, item);
+      if (material === null) {
+        item.state = "dropped";
+        item.why = "question type or figure no longer there";
+        continue;
+      }
+      const { request } = verifyRequest({ block: item.block, figurePath: material.figure?.imagePath ?? null, seed: item.seed, courseId: set.courseId });
+      requests.push({ key: item.key, body: await bodyOf(request) });
+    }
+    if (requests.length === 0) return finish(set, items, 0, "done");
+    const remoteId = await batch.create(requests);
+    updateSet(db, set.id, { stage: "checking", remoteId, items, ready: 0, reserve: requests.length * LIKELY_COST.verify * BATCH_PRICE });
   }
 
   /** The checker's answers are compared with each key in code; the questions it agrees with are stored as ready. */
   async function afterChecking(set: SetRow, replies: Map<string, Reply | null>): Promise<void> {
     const items = set.items.map((i) => ({ ...i }));
     const paid: Reply[] = [];
+    const verdicts = new Map<string, boolean>();
+    const drop = (item: SetItem, why: string) => {
+      item.state = "dropped";
+      item.why = why;
+    };
     for (const item of items) {
       if (item.state !== "checking") continue;
-      const drop = (why: string) => {
-        item.state = "dropped";
-        item.why = why;
-      };
       const reply = replies.get(item.key) ?? null;
       if (reply === null || item.block === null || item.order === null) {
-        drop("got no reply from the checker");
+        drop(item, "got no reply from the checker");
         continue;
       }
       paid.push(reply);
       const raw = jsonOf("verify", reply);
       if (raw === null) {
-        drop("checker's reply not in the expected form");
+        drop(item, "checker's reply not in the expected form");
         continue;
       }
-      // Written answers go to the judge now, as ordinary requests: they are small, and the set is nearly done.
-      const comparison = await compareBlock({ block: item.block, verification: readVerification(raw, item.order), courseId: set.courseId, ask });
-      if (comparison.agrees) item.state = "ready";
-      else drop("checker disagreed with the answer");
+      if (item.agreed === undefined) {
+        // Written answers go to the judge now, as ordinary requests: they are small, and the set is nearly done. Each
+        // verdict is saved as it is reached, so when a later request fails and the set is tried again, none is asked twice.
+        try {
+          item.agreed = (await compareBlock({ block: item.block, verification: readVerification(raw, item.order), courseId: set.courseId, ask })).agrees;
+        } catch (error) {
+          if (!(error instanceof StoppedEarly) && !(error instanceof ReplyNotJson)) throw error;
+          item.agreed = false;
+        }
+        verdicts.set(item.key, item.agreed);
+        updateSet(db, set.id, {
+          stage: "checking", remoteId: set.remoteId, ready: 0, reserve: set.reserve,
+          items: set.items.map((old) => (verdicts.has(old.key) ? { ...old, agreed: verdicts.get(old.key) } : old)),
+        });
+      }
+      if (!item.agreed) drop(item, "checker disagreed with the answer");
     }
     db.transaction(() => {
       record(set.courseId, "verify", paid);
       let ready = 0;
       for (const item of items) {
-        if (item.state !== "ready" || item.block === null) continue;
-        item.questionId = addQuestion(db, {
-          courseId: set.courseId, topicId: item.topicId, typeId: item.typeId, figureId: item.figureId, difficulty: item.difficulty, block: item.block,
-          secondsToProduce: 0, createdAt: now(),
-        });
-        ready++;
+        if (item.state !== "checking" || item.block === null) continue;
+        // Read again at the last moment: the type or figure may have gone, or the drill may have stored the same question, while the set was out.
+        if (materialFor(db, item) === null) {
+          drop(item, "question type or figure no longer there");
+        } else if (isRepeat(item.block, blocksOfType(db, set.courseId, item.typeId)).repeat) {
+          drop(item, "repeated an earlier question");
+        } else {
+          item.questionId = addQuestion(db, {
+            courseId: set.courseId, topicId: item.topicId, typeId: item.typeId, figureId: item.figureId, difficulty: item.difficulty, block: item.block,
+            secondsToProduce: 0, createdAt: now(),
+          });
+          item.state = "ready";
+          ready++;
+        }
       }
       finish(set, items, ready, "done");
     })();
   }
 
   async function advance(set: SetRow): Promise<void> {
-    if (set.remoteId === null) return finish(set, set.items, set.ready, "stopped", "the set had no batch to wait for");
+    if (set.remoteId === null) {
+      // The written questions are stored but their checks were never sent.
+      if (set.stage === "checking") return sendChecks(set);
+      return finish(set, set.items.map((i) => ({ ...i, state: "dropped" as const, why: "set stopped" })), 0, "stopped", "the set had no batch to wait for");
+    }
     if (!(await batch.ended(set.remoteId))) return;
     const replies = new Map((await batch.results(set.remoteId)).map((r) => [r.key, r.reply]));
     if (set.stage === "writing") await afterWriting(set, replies);
@@ -268,7 +321,8 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
     if (starting.has(courseId) || openSets(db).some((s) => s.courseId === courseId)) return { error: "already preparing" };
     starting.add(courseId);
     try {
-      const items = planSet(db, courseId, Math.min(count, SET_MAX));
+      // A question whose figure file is missing is left out.
+      const items = planSet(db, courseId, Math.min(count, SET_MAX)).filter((item) => materialFor(db, item) !== null);
       if (items.length === 0) return { error: "nothing to prepare" };
       if (items.length > fits()) return { error: "over ceiling", fits: fits() };
       const requests: Array<{ key: string; body: SendBody }> = [];
@@ -302,7 +356,7 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
           const why = error instanceof OverCeiling ? "the spend limit is reached" : error instanceof Error ? error.stack ?? error.message : String(error);
           log(`set ${set.id} could not move on: ${why}`);
           if (now().getTime() - new Date(set.createdAt).getTime() > GIVE_UP_AFTER_MS) {
-            finish(set, set.items.map((i) => (i.state === "ready" ? i : { ...i, state: "dropped" as const, why: i.why ?? "set stopped" })), 0, "stopped", "it could not be finished in three days");
+            finish(set, set.items.map((i) => ({ ...i, state: "dropped" as const, why: i.why ?? "set stopped" })), 0, "stopped", "it could not be finished in thirty days");
           }
         }
       }

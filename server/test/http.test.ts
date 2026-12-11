@@ -742,10 +742,10 @@ describe("http api", () => {
       const s = setup(w, new FakeDrill(), { sets: f.sets });
       const before = await s.call("GET", `/courses/${w.courseId}/set`);
       expect(before.status).toBe(200);
-      expect(before.json).toEqual({ set: null, max: 40, fits: 7, likelyEach: 0.05 });
+      expect(before.json).toEqual({ set: null, max: 40, fits: 7, likelyEach: 0.06 });
       const made = await s.call("POST", `/courses/${w.courseId}/set`, { count: 5 });
       expect(made.status).toBe(200);
-      expect(made.json).toEqual({ set: status, max: 40, fits: 7, likelyEach: 0.05 });
+      expect(made.json).toEqual({ set: status, max: 40, fits: 7, likelyEach: 0.06 });
       expect(f.asked).toEqual([[w.courseId, 5]]);
       expect((await s.call("GET", `/courses/${w.courseId}/set`)).json.set).toEqual(status);
     });
@@ -764,7 +764,7 @@ describe("http api", () => {
       const w = await world();
       const over = await setup(w, new FakeDrill(), { sets: fakeSets({ error: "over ceiling", fits: 3 }).sets }).call("POST", `/courses/${w.courseId}/set`, { count: 9 });
       expect(over.status).toBe(402);
-      expect(over.json).toEqual({ error: "over ceiling", set: null, max: 40, fits: 7, likelyEach: 0.05 });
+      expect(over.json).toEqual({ error: "over ceiling", set: null, max: 40, fits: 7, likelyEach: 0.06 });
       for (const error of ["already preparing", "nothing to prepare"] as const) {
         const r = await setup(w, new FakeDrill(), { sets: fakeSets({ error }).sets }).call("POST", `/courses/${w.courseId}/set`, { count: 9 });
         expect(r.status).toBe(409);

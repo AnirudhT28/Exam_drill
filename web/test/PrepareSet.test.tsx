@@ -13,7 +13,7 @@ afterEach(() => {
 const set = (over: Partial<SetStatus> = {}): SetStatus => ({
   id: 1, stage: "writing", asked: 20, planned: 20, ready: 0, dropped: 0, startedAt: "2026-12-11T20:00:00.000Z", finishedAt: null, ...over,
 });
-const info = (over: Partial<SetInfo> = {}): SetInfo => ({ set: null, max: 40, fits: 40, likelyEach: 0.05, ...over });
+const info = (over: Partial<SetInfo> = {}): SetInfo => ({ set: null, max: 40, fits: 40, likelyEach: 0.06, ...over });
 
 async function shown(api = fakeApi(), focused = 0) {
   const onReady = vi.fn();
@@ -28,10 +28,10 @@ describe("preparing a set", () => {
     const { api, user } = await shown();
     const field = screen.getByLabelText("How many questions (1 to 40)");
     expect(field).toHaveProperty("value", "20");
-    expect(screen.getByText("About $1.00, spread over every topic by exam share and your level.")).toBeTruthy();
+    expect(screen.getByText("About $1.20, spread over every topic by exam share and your level.")).toBeTruthy();
     await user.clear(field);
     await user.type(field, "8");
-    expect(screen.getByText(/^About \$0\.40, /)).toBeTruthy();
+    expect(screen.getByText(/^About \$0\.48, /)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Prepare set" }));
     expect(api.startSet).toHaveBeenCalledWith(1, 8);
     expect((await screen.findByRole("status")).textContent).toMatch(/^8 questions being written \(step 1 of 2\), since /);
@@ -40,7 +40,7 @@ describe("preparing a set", () => {
 
   it("says which topics a focused set is on", async () => {
     await shown(fakeApi(), 3);
-    expect(screen.getByText("About $1.00, on the 3 topics you are focusing on.")).toBeTruthy();
+    expect(screen.getByText("About $1.20, on the 3 topics you are focusing on.")).toBeTruthy();
   });
 
   it("does not send a number outside the range, and says what the range is", async () => {
@@ -48,6 +48,10 @@ describe("preparing a set", () => {
     api.set.mockResolvedValue(info({ fits: 6 }));
     const { user } = await shown(api);
     const field = screen.getByLabelText("How many questions (1 to 6)");
+    // The untouched field holds the most that fits, not the usual 20.
+    expect(field).toHaveProperty("value", "6");
+    await user.clear(field);
+    await user.type(field, "7");
     await user.click(screen.getByRole("button", { name: "Prepare set" }));
     expect(api.startSet).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Enter a whole number from 1 to 6.");
@@ -111,12 +115,15 @@ describe("preparing a set", () => {
     expect(onReady).not.toHaveBeenCalled();
   });
 
-  it("when the set cannot be read, shows nothing rather than an error", async () => {
+  it("when the set cannot be read, shows nothing rather than an error, and tries again in half a minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();
-    api.set.mockRejectedValue(new TypeError("fetch failed"));
+    api.set.mockRejectedValueOnce(new TypeError("fetch failed"));
     render(<PrepareSet api={api} courseId={1} focused={0} onReady={() => {}} />);
-    await waitFor(() => expect(api.set).toHaveBeenCalled());
+    await waitFor(() => expect(api.set).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("heading", { name: "Prepare a set for later" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByRole("heading", { name: "Prepare a set for later" })).toBeTruthy();
   });
 });
 
@@ -129,7 +136,7 @@ describe("set wording", () => {
   it("says how a finished or stopped set came out", () => {
     expect(resultLine(set({ stage: "done", planned: 5, ready: 5 }))).toBe("The last set finished: 5 of 5 questions ready.");
     expect(resultLine(set({ stage: "done", planned: 5, ready: 4, dropped: 1 })))
-      .toBe("The last set finished: 4 of 5 questions ready. 1 was not kept, because it repeated an earlier question or did not pass the check.");
+      .toBe("The last set finished: 4 of 5 questions ready. 1 was not kept: a question is dropped when it repeats an earlier one, does not pass the check, or gets no usable reply.");
     expect(resultLine(set({ stage: "stopped", planned: 5, ready: 0, dropped: 5 }))).toBe("The last set was stopped before it finished. 0 questions from it are in the list.");
   });
 });

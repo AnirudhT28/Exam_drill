@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
@@ -9,6 +9,7 @@ import {
 import { parseBlock, type Block } from "../src/drill/block.js";
 import { makeSession } from "../src/drill/session.js";
 import { makeSets, planSet, SET_ASIDE_EACH, type SetStatus, type StartResult } from "../src/drill/sets.js";
+import { StoppedEarly } from "../src/llm/ask.js";
 import { hasRoomFor, OverCeiling, type Ask, type BatchSend, type Reply, type SendBody } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
 import { makePng, tmpDir } from "./fixtures.js";
@@ -155,6 +156,13 @@ describe("planSet", () => {
     const items = planSet(w.db, w.courseId, 5);
     expect(items.map((i) => w.typeName(i.typeId))).toEqual(["b1", "b1"]);
     expect(items.every((i) => i.difficulty === "stretch")).toBe(true);
+  });
+
+  it("a topic the student has mastered still gets a small part of the set", async () => {
+    const w = await world(plain3);
+    setLevel(w.db, w.courseId, w.topicId("T1"), 5, []);
+    // T1: share 2/3 at the least need 0.5; T2: share 1/3 at need 2. T2 leads, T1 is not left out.
+    expect(planSet(w.db, w.courseId, 3).map((i) => w.typeName(i.typeId))).toEqual(["b1", "a1", "b1"]);
   });
 
   it("gives each figure one question per set; a type with figure-less references goes on without a figure, a figure-only type stops", async () => {
@@ -359,6 +367,136 @@ describe("prepared sets", () => {
     expect(spentThisMonth(w.db, now())).toBeCloseTo(2 * HALF);
   });
 
+  it("a judge request that fails is not paid for again: a cut-off reply drops its question, and verdicts already reached are kept for the retry", async () => {
+    const w = await world([{ name: "T1", types: [{ name: "a1", refs: ["plain"] }, { name: "a2", refs: ["plain"] }, { name: "a3", refs: ["plain"] }] }]);
+    w.db.prepare("UPDATE source_part SET kind = 'expression' WHERE label = 'b'").run();
+    const batch = new FakeBatch();
+    batch.write = (_k, _t, n) => {
+      const block = written(n) as { setup: string; parts: Array<Record<string, unknown>> };
+      block.parts[1] = { ...block.parts[1]!, kind: "expression", value: null, unit: "", tolerance: null, answer_text: `$x^${n}$` };
+      return reply(block);
+    };
+    batch.check = (_k, text) => {
+      const base = checked(text, 0) as { parts: Array<Record<string, unknown>>; figure_conflict: string };
+      base.parts[1] = { ...base.parts[1]!, value: null, answer_text: "$x \\cdot x$" };
+      return reply(base);
+    };
+    // The first judge request answers, the second is cut off, the third fails as a dropped connection would, once.
+    const calls: string[] = [];
+    let network = true;
+    const ask: Ask = async (request) => {
+      const text = request.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+      const n = /Block (\d+):/.exec(text)![1]!;
+      calls.push(n);
+      if (n === "2") throw new StoppedEarly("max_tokens");
+      if (n === "3" && network) {
+        network = false;
+        throw new Error("socket hang up");
+      }
+      return { equivalent: true, reason: "same" };
+    };
+    const now = clock();
+    const sets = makeSets(w.db, ask, batch.send, now);
+    started(await sets.start(w.courseId, 3));
+    batch.end();
+    await sets.tick();
+    batch.end();
+    await sets.tick();
+    expect(sets.status(w.courseId)?.stage).toBe("checking");
+    expect(calls).toEqual(["1", "2", "3"]);
+    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.agreed)).toEqual([true, false, undefined]);
+    await sets.tick();
+    // Only the request that failed is made again.
+    expect(calls).toEqual(["1", "2", "3", "3"]);
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "done", ready: 2, dropped: 1 });
+    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.why)).toEqual([null, "checker disagreed with the answer", null]);
+    expect(spentThisMonth(w.db, now())).toBeCloseTo(6 * HALF);
+  });
+
+  it("when the checks cannot be sent, what was written is recorded once and the checks are sent on the next look", async () => {
+    const w = await world(plain3);
+    const batch = new FakeBatch();
+    const now = clock();
+    const sets = makeSets(w.db, noAsk, batch.send, now);
+    started(await sets.start(w.courseId, 2));
+    batch.end();
+    const create = batch.send.create;
+    batch.send.create = async () => {
+      throw new Error("no network");
+    };
+    await sets.tick();
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "checking", dropped: 0 });
+    expect(latestSet(w.db, w.courseId)!.remoteId).toBeNull();
+    expect(spentThisMonth(w.db, now())).toBeCloseTo(2 * HALF);
+    await sets.tick();
+    expect(spentThisMonth(w.db, now())).toBeCloseTo(2 * HALF);
+    batch.send.create = create;
+    await sets.tick();
+    expect(batch.batches).toHaveLength(2);
+    expect(latestSet(w.db, w.courseId)!.remoteId).toBe("batch_2");
+    batch.end();
+    await sets.tick();
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "done", ready: 2 });
+    expect(spentThisMonth(w.db, now())).toBeCloseTo(4 * HALF);
+  });
+
+  it("a question whose type went, or that the drill wrote in the meantime, is dropped at the end and the rest of the set is stored", async () => {
+    const w = await world([{ name: "T1", types: [{ name: "a1", refs: ["plain"] }, { name: "a2", refs: ["plain"] }, { name: "a3", refs: ["plain"] }] }]);
+    const batch = new FakeBatch();
+    const sets = makeSets(w.db, noAsk, batch.send, clock());
+    started(await sets.start(w.courseId, 3));
+    batch.end();
+    await sets.tick();
+    // While the checks are out: type a1 is deleted, and the drill stores the same question the set wrote for a2.
+    w.db.prepare("DELETE FROM question_type WHERE id = ?").run(w.typeId("a1"));
+    addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("a2"), figureId: null, difficulty: "exam",
+      block: latestSet(w.db, w.courseId)!.items[1]!.block!, secondsToProduce: 1, createdAt: new Date(0),
+    });
+    batch.end();
+    await sets.tick();
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "done", ready: 1, dropped: 2 });
+    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.why)).toEqual(["question type or figure no longer there", "repeated an earlier question", null]);
+    expect(readyQuestions(w.db, w.courseId).map((q) => w.typeName(q.typeId))).toEqual(["a2", "a3"]);
+  });
+
+  it("a figure whose image file is missing is left out of a set, and one that goes missing later drops only its own question", async () => {
+    const w = await world([{ name: "T1", types: [{ name: "pure", refs: ["figure", "figure", "figure"] }] }]);
+    const [f1, f2, f3] = w.figuresOf("pure");
+    const fileOf = (id: number) => (w.db.prepare("SELECT image_path AS p FROM figure WHERE id = ?").get(id) as { p: string }).p;
+    rmSync(fileOf(f1!));
+    const batch = new FakeBatch();
+    const sets = makeSets(w.db, noAsk, batch.send, clock());
+    started(await sets.start(w.courseId, 3));
+    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.figureId)).toEqual([f2, f3]);
+    rmSync(fileOf(f2!));
+    batch.end();
+    await sets.tick();
+    expect(batch.last.requests.map((r) => r.key)).toEqual(["q3"]);
+    batch.end();
+    await sets.tick();
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "done", planned: 2, ready: 1, dropped: 1 });
+  });
+
+  it("a repeat of another question in the same set does not mark the figure used up", async () => {
+    const w = await world([{ name: "T1", types: [{ name: "pure", refs: ["figure", "figure"] }] }]);
+    const [f1, f2] = w.figuresOf("pure");
+    for (const [figureId, n] of [[f1!, 50], [f2!, 51]] as const) {
+      addQuestion(w.db, {
+        courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("pure"), figureId, difficulty: "exam",
+        block: (parseBlock(written(n)) as { block: Block }).block, secondsToProduce: 1, createdAt: new Date(0),
+      });
+    }
+    const batch = new FakeBatch();
+    const sets = makeSets(w.db, noAsk, batch.send, clock());
+    started(await sets.start(w.courseId, 2));
+    batch.write = () => reply(written(7));
+    batch.end();
+    await sets.tick();
+    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.why)).toEqual([null, "repeated an earlier question"]);
+    expect(usedUpFigures(w.db, w.typeId("pure")).size).toBe(0);
+  });
+
   it("refuses a second set while one is open, a set with nothing to write, and one the spend limit has no room for", async () => {
     const w = await world(plain3);
     const batch = new FakeBatch();
@@ -403,7 +541,7 @@ describe("prepared sets", () => {
     started(await sets.start(w.courseId, 2));
   });
 
-  it("a set left open by an earlier run is picked up; one that cannot be read keeps being tried, and is stopped after three days", async () => {
+  it("a set left open by an earlier run is picked up; one that cannot be read keeps being tried, and is stopped only after thirty days", async () => {
     const w = await world(plain3);
     const batch = new FakeBatch();
     const now = clock();
@@ -419,8 +557,12 @@ describe("prepared sets", () => {
     await sets.tick();
     expect(sets.status(w.courseId)?.stage).toBe("checking");
 
+    // Three days later the results are still there to collect, so the set stays open.
     batch.failing = new Error("gone");
     now.skip(3 * 24 * 60 * 60 * 1000);
+    await sets.tick();
+    expect(sets.status(w.courseId)?.stage).toBe("checking");
+    now.skip(28 * 24 * 60 * 60 * 1000);
     await sets.tick();
     expect(sets.status(w.courseId)).toMatchObject({ stage: "stopped", ready: 0, dropped: 2 });
     expect(setAsideForSets(w.db)).toBe(0);

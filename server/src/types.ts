@@ -52,6 +52,8 @@ export type SetItem = {
   turn: number;
   state: "writing" | "checking" | "ready" | "dropped";
   why: string | null; block: Block | null; order: number[][] | null; questionId: number | null;
+  /** While checking: whether the checker agreed with the key, once that is decided; kept so a retry does not ask the judge again. */
+  agreed?: boolean;
 };
 export type SetStage = "writing" | "checking" | "done" | "stopped";
 export type SetRow = {

@@ -132,11 +132,11 @@ export function demoApi(state: string): Api {
       set: state === "waiting"
         ? { id: 2, stage: "writing", asked: 20, planned: 20, ready: 0, dropped: 0, startedAt: day(11, 20), finishedAt: null }
         : { id: 1, stage: "done", asked: 20, planned: 20, ready: 17, dropped: 3, startedAt: day(10, 20), finishedAt: day(10, 21) },
-      max: 40, fits: 7, likelyEach: 0.05,
+      max: 40, fits: 7, likelyEach: 0.06,
     }),
     startSet: async (_c, count) => ({
       state: "started",
-      info: { set: { id: 2, stage: "writing", asked: count, planned: count, ready: 0, dropped: 0, startedAt: new Date().toISOString(), finishedAt: null }, max: 40, fits: 7, likelyEach: 0.05 },
+      info: { set: { id: 2, stage: "writing", asked: count, planned: count, ready: 0, dropped: 0, startedAt: new Date().toISOString(), finishedAt: null }, max: 40, fits: 7, likelyEach: 0.06 },
     }),
     figures: async () => [
       { id: 2, paper: "sample-b", question: "4", verdict: "two_figures", excluded: false },

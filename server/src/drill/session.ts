@@ -97,6 +97,7 @@ export const BUFFER = 2;
 const START_LEVEL = 2;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
 const NO_TOPIC = "no topic has a question type that a question can be prepared from";
+const NOTHING_LEFT = "the question type asked for has nothing left to write a question from";
 /** The one failure reason meant for the page as it is: the student's own focus leaves nothing to prepare. */
 export const NO_FOCUSED_TOPIC = "None of the topics you picked can produce a question right now.";
 const NOT_CURRENT: NotCurrent = { error: "not current" };
@@ -387,7 +388,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       return;
     }
     if (chosen === null || "none" in chosen) {
-      if (asked) c.requestFailure = NO_TOPIC;
+      if (asked) c.requestFailure = NOTHING_LEFT;
       else c.failure = chosen?.none ?? NO_TOPIC;
       return;
     }

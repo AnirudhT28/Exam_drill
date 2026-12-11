@@ -24,7 +24,7 @@ export function resultLine(set: SetStatus): string {
   if (set.stage === "stopped") return `The last set was stopped${when} before it finished. ${questions(set.ready)} from it ${set.ready === 1 ? "is" : "are"} in the list.`;
   const lost = set.planned - set.ready;
   const kept = `The last set finished${when}: ${set.ready} of ${questions(set.planned)} ready.`;
-  return lost === 0 ? kept : `${kept} ${lost} ${lost === 1 ? "was" : "were"} not kept, because ${lost === 1 ? "it" : "they"} repeated an earlier question or did not pass the check.`;
+  return lost === 0 ? kept : `${kept} ${lost} ${lost === 1 ? "was" : "were"} not kept: a question is dropped when it repeats an earlier one, does not pass the check, or gets no usable reply.`;
 }
 
 /**
@@ -34,7 +34,8 @@ export function resultLine(set: SetStatus): string {
  */
 export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; courseId: number; focused: number; onReady: (words: string) => void }) {
   const [info, setInfo] = useState<SetInfo | null>(null);
-  const [text, setText] = useState(String(DEFAULT_COUNT));
+  /** What the student typed; until they type, the field shows 20 or the most that fits, whichever is less. */
+  const [typed, setTyped] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [loads, setLoads] = useState(0);
@@ -50,7 +51,7 @@ export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; cour
       wasOpen.current = isOpen(fresh.set);
       setInfo(fresh);
     } catch {
-      // The panel is an extra: when the set cannot be read, the list still works, and the next poll tries again.
+      // The panel is an extra: when the set cannot be read, the list still works, and it is tried again in half a minute.
     } finally {
       if (alive.current) setLoads((n) => n + 1);
     }
@@ -65,8 +66,9 @@ export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; cour
   }, [load]);
 
   const open = isOpen(info?.set ?? null);
+  const unread = info === null;
   useEffect(() => {
-    if (!open) return;
+    if (!open && !unread) return;
     const poll = () => {
       if (document.hidden) document.addEventListener("visibilitychange", poll, { once: true });
       else void load();
@@ -76,10 +78,11 @@ export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; cour
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [loads, open, load]);
+  }, [loads, open, unread, load]);
 
   if (info === null) return null;
   const most = Math.min(info.max, info.fits);
+  const text = typed ?? String(Math.min(DEFAULT_COUNT, most));
   const count = Number(text);
   const valid = Number.isInteger(count) && count >= 1 && count <= most;
 
@@ -115,8 +118,9 @@ export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; cour
     <section className="prep" aria-labelledby="prep-title">
       <h2 id="prep-title">Prepare a set for later</h2>
       <p className="quiet small">
-        Questions prepared ahead cost about half as much, and are ready with no wait when you drill. A set takes from a few
-        minutes to a few hours, at most a day. Keep the drill server running, or start it again later, to collect it.
+        Questions prepared ahead cost about half as much, and are ready with no wait when you drill. A set usually takes
+        minutes to a few hours, and two days at the very most. Keep the drill server running, or start it again later, to
+        collect it.
       </p>
       {isOpen(set) ? (
         <p className="prepstate" role="status">{progressLine(set)}</p>
@@ -128,7 +132,7 @@ export function PrepareSet({ api, courseId, focused, onReady }: { api: Api; cour
           <div className="limitrow">
             <input
               ref={field} id="set-count" name="set-count" className="write limitfield" type="number" inputMode="numeric" min={1} max={most} step={1}
-              autoComplete="off" value={text} onChange={(e) => setText(e.currentTarget.value)}
+              autoComplete="off" value={text} onChange={(e) => setTyped(e.currentTarget.value)}
               aria-invalid={problem ? true : undefined} aria-describedby={problem ? "set-count-note set-count-problem" : "set-count-note"}
             />
             <button type="submit" className="btn" aria-disabled={sending}>Prepare set</button>
