@@ -20,7 +20,7 @@ const answer = (value: number) => ({
 });
 
 const source: GenerationSource = {
-  typeId: 1, typeName: "Rods", topicName: "Statics", toolkit: [], usualMistakes: [], kinds: ["value"], references: [], figures: [], needsFigure: false,
+  typeId: 1, typeName: "Rods", topicName: "Statics", toolkit: [], usualMistakes: [], kinds: ["value"], references: [], figures: [], needsFigure: false, plain: [],
 };
 
 function setup(): { db: Db; courseId: number } {
@@ -91,6 +91,34 @@ describe("produceBlock", () => {
     expect(produced.attempts[0]!.reasons).toEqual(["repeats an earlier block (similarity 1.00)"]);
     expect(produced.attempts[0]!.verification).toBeNull();
     expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate", "verify"]);
+  });
+
+  it("after a repeat, the next attempt is told what the repeat asked", async () => {
+    const { db, courseId } = setup();
+    const integral = (n: number) => ({ setup: `Compute $\\int_0^${n} x^2 \\, dx$ over $0 \\le x \\le ${n}$.`, parts: [valuePart({ prompt: `Evaluate $\\int_0^${n} x^2 \\, dx$.` })] });
+    const fake = new FakeAskSeq([integral(1), integral(2), answer(2)]);
+    await produce(db, courseId, fake.ask, [blockOf(integral(1))]);
+    const texts = fake.requests.filter((r) => r.step === "generate").map((r) => r.content.map((c) => (c.type === "text" ? c.text : "")).join(""));
+    const asked = "Questions already asked, which you must not repeat:";
+    expect(texts[0]!.slice(texts[0]!.indexOf(asked))).toContain("(none)");
+    expect(texts[1]!.slice(texts[1]!.indexOf(asked))).toContain("Compute $\\int_0^1 x^2");
+  });
+
+  it("a repeat on a figure that already has a question of the type ends the production: the figure is used up", async () => {
+    const { db, courseId } = setup();
+    const withMaths = { setup: "A rod of length $L = 2 \\text{ m}$ and mass $M = 5 \\text{ kg}$.", parts: [valuePart()] };
+    const figure = { id: 7, imagePath: "/f7.png", slots: [], printed: [], description: "" } as unknown as StoredFigure;
+    const args = { db, source, figure, difficulty: "exam" as const, avoid: [], earlier: [blockOf(withMaths)], seed: 1, courseId };
+    const used = new FakeAskSeq([withMaths]);
+    const produced = await produceBlock({ ...args, ask: used.ask, figureUsedBefore: true });
+    expect(produced).toMatchObject({ served: null, figureId: 7, figureUsedUp: true });
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["repeat"]);
+    expect(used.requests.map((r) => r.step)).toEqual(["generate"]);
+    // On a figure with no question yet, the repeat is of a block on another figure, so the figure is tried again.
+    const fresh = new FakeAskSeq([withMaths, good, answer(2)]);
+    const second = await produceBlock({ ...args, ask: fresh.ask, figureUsedBefore: false });
+    expect(second.figureUsedUp).toBe(false);
+    expect(second.attempts.map((a) => a.outcome)).toEqual(["repeat", "served"]);
   });
 
   it("three discarded attempts give no block", async () => {

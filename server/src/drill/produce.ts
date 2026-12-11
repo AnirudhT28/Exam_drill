@@ -3,7 +3,7 @@ import { ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
 import type { GenerationSource, StoredFigure } from "../types.js";
 import { parseBlock, type Block, type Difficulty } from "./block.js";
 import { checkBlock } from "./checks.js";
-import { generateBlock } from "./generate.js";
+import { generateBlock, summaryOf } from "./generate.js";
 import { isRepeat } from "./repeats.js";
 import { compareBlock, verifyBlock, type Judged, type Verification } from "./verify.js";
 
@@ -15,8 +15,11 @@ export type Outcome = "served" | "unparsable" | "failed checks" | "repeat" | "di
 export type Attempt = {
   outcome: Outcome; reasons: string[]; block: Block | null; verification: Verification | null; judged: Judged[]; seconds: number;
 };
-/** `figureId` is the figure every attempt was given, or null when there was none. */
-export type Produced = { served: Block | null; figureId: number | null; attempts: Attempt[] };
+/**
+ * `figureId` is the figure every attempt was given, or null when there was none. `figureUsedUp` is true when a repeat came
+ * out of a figure that already has a question of this type: the figure has no more to give, and no further attempt was made.
+ */
+export type Produced = { served: Block | null; figureId: number | null; attempts: Attempt[]; figureUsedUp: boolean };
 
 /**
  * `earlier` is the blocks of this question type already served to this student, newest first.
@@ -25,6 +28,8 @@ export type Produced = { served: Block | null; figureId: number | null; attempts
  */
 type Args = {
   db: Db; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; earlier: Block[]; seed: number; courseId: number; ask: Ask;
+  /** Whether a stored question of this type was already written on the figure. */
+  figureUsedBefore?: boolean;
   onAttempt?: (attempt: Attempt) => void;
 };
 
@@ -73,15 +78,24 @@ async function attempt(args: Args): Promise<Attempt> {
 /**
  * A block that passed every check and the verifier, in at most MAX_ATTEMPTS attempts. OverCeiling is not caught.
  * The figure, if any, must have an image; one without is an error before any request.
+ *
+ * A repeat is not tried again blindly: on a figure used before it ends the production (see `Produced.figureUsedUp`);
+ * otherwise the next attempt is told what the repeat asked, so it does not come back a third time.
  */
 export async function produceBlock(args: Args): Promise<Produced> {
   if (args.figure && args.figure.imagePath === null) throw new Error(`figure ${args.figure.id} has no image`);
   const attempts: Attempt[] = [];
+  const figureId = args.figure?.id ?? null;
+  let avoid = args.avoid;
   while (attempts.length < MAX_ATTEMPTS) {
-    const tried = await attempt(args);
+    const tried = await attempt({ ...args, avoid });
     attempts.push(tried);
     args.onAttempt?.(tried);
-    if (tried.outcome === "served") return { served: tried.block, figureId: args.figure?.id ?? null, attempts };
+    if (tried.outcome === "served") return { served: tried.block, figureId, attempts, figureUsedUp: false };
+    if (tried.outcome === "repeat") {
+      if (args.figure && args.figureUsedBefore) return { served: null, figureId, attempts, figureUsedUp: true };
+      if (tried.block) avoid = [...avoid, summaryOf(tried.block)];
+    }
   }
-  return { served: null, figureId: args.figure?.id ?? null, attempts };
+  return { served: null, figureId, attempts, figureUsedUp: false };
 }

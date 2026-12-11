@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Box, QuestionRow, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Box, QuestionRow, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -377,6 +377,7 @@ export function typeForGeneration(db: Db, typeId: number): GenerationSource | nu
     kinds, references,
     figures: all.filter((f) => f.imagePath !== null && !f.marked && f.verdict !== "not_a_figure" && !f.excluded),
     needsFigure: all.length > 0,
+    plain: references.filter((q) => q.figures.length === 0 && q.parts.every((part) => part.figures.length === 0)),
   };
 }
 
@@ -484,14 +485,6 @@ export function committedQuestionsOfTopic(db: Db, courseId: number, topicId: num
   ).all(courseId, topicId) as Row[]).map(questionRow);
 }
 
-/** Blocks of a type that were shown (served, committed or reported), newest first. */
-export function servedBlocksOfType(db: Db, courseId: number, typeId: number): Block[] {
-  return (db.prepare(
-    `SELECT block_json FROM question WHERE course_id = ? AND type_id = ? AND status IN ('served', 'committed', 'reported')
-     ORDER BY served_at DESC, id DESC`,
-  ).all(courseId, typeId) as Row[]).map((r) => JSON.parse(r.block_json) as Block);
-}
-
 /** Topic ids of the most recent blocks (ready, served, committed or reported), newest first. */
 export function lastTopics(db: Db, courseId: number, n: number): number[] {
   return (db.prepare(
@@ -505,13 +498,27 @@ export function questionCount(db: Db, courseId: number): number {
   return (db.prepare("SELECT count(*) AS n FROM question WHERE course_id = ?").get(courseId) as { n: number }).n;
 }
 
-/** The figure of the type's most recently produced question that had one, of any status, or null. */
-export function lastFigureOfType(db: Db, courseId: number, typeId: number): number | null {
-  const row = db.prepare(
-    `SELECT figure_id FROM question WHERE course_id = ? AND type_id = ? AND figure_id IS NOT NULL
-     ORDER BY created_at DESC, id DESC LIMIT 1`,
-  ).get(courseId, typeId) as { figure_id: number } | undefined;
-  return row?.figure_id ?? null;
+/** Every stored block of a type, of any status, newest first. */
+export function blocksOfType(db: Db, courseId: number, typeId: number): Block[] {
+  return (db.prepare("SELECT block_json FROM question WHERE course_id = ? AND type_id = ? ORDER BY created_at DESC, id DESC")
+    .all(courseId, typeId) as Row[]).map((r) => JSON.parse(r.block_json) as Block);
+}
+
+/** How many stored questions of the type, of any status, were written on each figure. */
+export function figureUses(db: Db, courseId: number, typeId: number): Map<number, number> {
+  const rows = db.prepare(
+    "SELECT figure_id AS id, count(*) AS n FROM question WHERE course_id = ? AND type_id = ? AND figure_id IS NOT NULL GROUP BY figure_id",
+  ).all(courseId, typeId) as Array<{ id: number; n: number }>;
+  return new Map(rows.map((r) => [r.id, r.n]));
+}
+
+/** The figures on which a new question of the type came out as a repeat; no more are written on them. */
+export function usedUpFigures(db: Db, typeId: number): Set<number> {
+  return new Set((db.prepare("SELECT figure_id AS id FROM figure_used_up WHERE type_id = ?").all(typeId) as Array<{ id: number }>).map((r) => r.id));
+}
+
+export function markFigureUsedUp(db: Db, typeId: number, figureId: number): void {
+  db.prepare("INSERT OR IGNORE INTO figure_used_up (type_id, figure_id) VALUES (?, ?)").run(typeId, figureId);
 }
 
 const DEFAULT_LEVEL = 2;
@@ -595,4 +602,47 @@ export function figureFile(db: Db, figureId: number): { courseId: number; imageP
      FROM figure f JOIN source_question q ON q.id = f.question_id JOIN paper p ON p.id = q.paper_id WHERE f.id = ?`,
   ).get(figureId) as { course_id: number; image_path: string | null; excluded: number } | undefined;
   return row ? { courseId: row.course_id, imagePath: row.image_path, excluded: row.excluded === 1 } : null;
+}
+
+// ---- prepared sets ----
+
+function setRow(r: Row): SetRow {
+  return {
+    id: r.id, courseId: r.course_id, stage: r.stage as SetStage, remoteId: r.remote_id, items: JSON.parse(r.items_json) as SetItem[],
+    asked: r.asked, ready: r.ready, reserve: r.reserve, createdAt: r.created_at, finishedAt: r.finished_at, note: r.note,
+  };
+}
+
+export function addSet(
+  db: Db, row: { courseId: number; remoteId: string; items: SetItem[]; asked: number; reserve: number; createdAt: Date },
+): number {
+  const info = db.prepare(
+    "INSERT INTO prepared_set (course_id, stage, remote_id, items_json, asked, reserve, created_at) VALUES (?, 'writing', ?, ?, ?, ?, ?)",
+  ).run(row.courseId, row.remoteId, json(row.items), row.asked, row.reserve, row.createdAt.toISOString());
+  return Number(info.lastInsertRowid);
+}
+
+/** Moves a set on: its stage, remote batch, items and what is still set aside. A final stage takes `finishedAt`. */
+export function updateSet(
+  db: Db, id: number,
+  row: { stage: SetStage; remoteId: string | null; items: SetItem[]; ready: number; reserve: number; finishedAt?: Date; note?: string | null },
+): void {
+  db.prepare("UPDATE prepared_set SET stage = ?, remote_id = ?, items_json = ?, ready = ?, reserve = ?, finished_at = ?, note = ? WHERE id = ?")
+    .run(row.stage, row.remoteId, json(row.items), row.ready, row.reserve, row.finishedAt?.toISOString() ?? null, row.note ?? null, id);
+}
+
+/** Sets still being written or checked, oldest first. */
+export function openSets(db: Db): SetRow[] {
+  return (db.prepare("SELECT * FROM prepared_set WHERE stage IN ('writing', 'checking') ORDER BY id").all() as Row[]).map(setRow);
+}
+
+/** The course's newest set, or null. */
+export function latestSet(db: Db, courseId: number): SetRow | null {
+  const row = db.prepare("SELECT * FROM prepared_set WHERE course_id = ? ORDER BY id DESC LIMIT 1").get(courseId) as Row | undefined;
+  return row ? setRow(row) : null;
+}
+
+/** Dollars set aside for sets still being written or checked. */
+export function setAsideForSets(db: Db): number {
+  return (db.prepare("SELECT COALESCE(SUM(reserve), 0) AS total FROM prepared_set WHERE stage IN ('writing', 'checking')").get() as { total: number }).total;
 }

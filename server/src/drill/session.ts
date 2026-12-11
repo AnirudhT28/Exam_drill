@@ -1,12 +1,13 @@
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, focusOf, lastFigureOfType, lastTopics, levelsOf, mapOf,
-  markServed, questionById, questionCount, questionsOfCourse, readyQuestions, reportQuestion, servedBlocksOfType, setFocus as storeFocus, setLevel,
-  setQuestionResult, skipQuestion, typeForGeneration,
+  addQuestion, blocksOfType, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, figureUses, focusOf, lastTopics, levelsOf, mapOf,
+  markFigureUsedUp, markServed, questionById, questionCount, questionsOfCourse, readyQuestions, reportQuestion, setFocus as storeFocus, setLevel,
+  setQuestionResult, skipQuestion, typeForGeneration, usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
 import type { Block, Difficulty, Part } from "./block.js";
+import { chooseMaterial, type Material } from "./figures.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
 import { applyEvidence, evidenceOf } from "./level.js";
@@ -43,7 +44,7 @@ export type QuestionList = {
     topicId: number; name: string; level: number; share: number; focused: boolean;
     types: Array<{
       typeId: number; name: string; canGenerate: boolean;
-      why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
+      why: "excluded" | "no reference questions" | "no usable figure" | "every figure used" | "could not produce a question just now" | null;
       questions: Array<{
         questionId: number; status: "new" | "skipped" | "current" | "done" | "reported"; difficulty: Difficulty;
         /** The start of the setup, or of the first part's prompt when the setup is empty: text the student sees anyway. */
@@ -108,8 +109,12 @@ const PREVIEW_MAX = 200;
 
 /** One production's choices, all made when it starts. */
 type Plan = {
-  topicId: number; topicName: string; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; earlier: Block[];
+  topicId: number; topicName: string; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty;
+  /** Every stored block of the type, shown or not, newest first: a new block must differ from the ones waiting too. */
+  earlier: Block[];
   seed: number;
+  /** Whether a stored question of the type was already written on the figure. */
+  figureUsedBefore: boolean;
 };
 
 /** A question type the student asked for. */
@@ -256,12 +261,17 @@ export function previewOf(block: Block): string {
   return `${text.slice(0, cut).trimEnd()}…`;
 }
 
-/** Whether a question can be generated for the type: it has references, and a usable figure when its references have figures. */
-const canGenerate = (source: GenerationSource | null): source is GenerationSource =>
-  source !== null && source.references.length > 0 && (!source.needsFigure || source.figures.length > 0);
 
 export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date(), log: (line: string) => void = () => {}): Session {
   const courses = new Map<number, CourseState>();
+
+  /** What the next block of the type would be written from, or null when none can be: see `chooseMaterial`. */
+  function materialOf(courseId: number, source: GenerationSource | null): Material | null {
+    if (source === null) return null;
+    return chooseMaterial(source, figureUses(db, courseId, source.typeId), usedUpFigures(db, source.typeId));
+  }
+  /** Whether a question can be generated for the type: it has references, and a figure left to write on when it needs one. */
+  const canGenerate = (courseId: number, source: GenerationSource | null): source is GenerationSource => materialOf(courseId, source) !== null;
 
   const stateOf = (courseId: number): CourseState => {
     let c = courses.get(courseId);
@@ -287,7 +297,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
    */
   function singleType(courseId: number, topicId: number): { singleType: boolean } {
     const topic = mapOf(db, courseId).topics.find((t) => t.id === topicId);
-    const usable = topic?.types.filter((t) => !t.excluded && canGenerate(typeForGeneration(db, t.id))) ?? [];
+    const usable = topic?.types.filter((t) => !t.excluded && canGenerate(courseId, typeForGeneration(db, t.id))) ?? [];
     return { singleType: usable.length === 1 };
   }
 
@@ -299,15 +309,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     };
   }
 
-  /** The figure, difficulty and earlier blocks for a block of `source` on the topic. */
-  function planOf(courseId: number, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan {
-    let figure: StoredFigure | null = null;
-    if (source.figures.length > 0) {
-      const lastUsed = lastFigureOfType(db, courseId, source.typeId);
-      const at = source.figures.findIndex((f) => f.id === lastUsed);
-      figure = source.figures[(at + 1) % source.figures.length]!;
-    }
-    return { topicId, topicName, source, figure, difficulty: difficultyFor(level), earlier, seed: questionCount(db, courseId) + source.typeId };
+  /** The figure, difficulty and earlier blocks for a block of `source` on the topic; null when the type has nothing left to write on. */
+  function planOf(courseId: number, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan | null {
+    const material = materialOf(courseId, source);
+    if (material === null) return null;
+    return {
+      topicId, topicName, source: material.source, figure: material.figure, difficulty: difficultyFor(level), earlier,
+      seed: questionCount(db, courseId) + source.typeId,
+      figureUsedBefore: material.figure !== null && (figureUses(db, courseId, source.typeId).get(material.figure.id) ?? 0) > 0,
+    };
   }
 
   /** The topic's level, 2 when never set. */
@@ -316,8 +326,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   /** The plan for a requested type, or null when it can no longer be generated. */
   function planRequest(courseId: number, r: Request): Plan | null {
     const source = typeForGeneration(db, r.typeId);
-    if (!canGenerate(source)) return null;
-    return planOf(courseId, r.topicId, r.topicName, source, servedBlocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
+    if (source === null) return null;
+    return planOf(courseId, r.topicId, r.topicName, source, blocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
   }
 
   /**
@@ -333,7 +343,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const sources = topic.types
         .filter((t) => !t.excluded && !c.failedTypes.has(t.id))
         .map((t) => typeForGeneration(db, t.id))
-        .filter(canGenerate);
+        .filter((source) => canGenerate(courseId, source));
       usableTypes.set(topic.id, sources);
     }
     const levels = levelsOf(db, courseId);
@@ -350,10 +360,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     c.skip = null;
     if (topicId === null) return { none: focus.size > 0 ? NO_FOCUSED_TOPIC : NO_TOPIC };
 
-    const candidates = usableTypes.get(topicId)!.map((source) => ({ source, earlier: servedBlocksOfType(db, courseId, source.typeId) }));
+    const candidates = usableTypes.get(topicId)!.map((source) => ({ source, earlier: blocksOfType(db, courseId, source.typeId) }));
     const typeId = chooseType(candidates.map((t) => ({ typeId: t.source.typeId, references: t.source.references.length, servedCount: t.earlier.length })));
     const { source, earlier } = candidates.find((t) => t.source.typeId === typeId)!;
-    return planOf(courseId, topicId, topicNames.get(topicId) ?? "", source, earlier, levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL);
+    return planOf(courseId, topicId, topicNames.get(topicId) ?? "", source, earlier, levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL)
+      ?? { none: NO_TOPIC };
   }
 
   /**
@@ -385,10 +396,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
     const run = async (): Promise<void> => {
       let stored = false;
+      let again = false;
       try {
         const produced = await produceBlock({
           db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
-          seed: p.seed, courseId, ask,
+          seed: p.seed, courseId, ask, figureUsedBefore: p.figureUsedBefore,
         });
         c.overCeiling = false;
         if (produced.served) {
@@ -398,6 +410,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           });
           c.failedTopicId = null;
           stored = true;
+        } else if (produced.figureUsedUp && produced.figureId !== null) {
+          // Nothing new came out of this figure. It is not chosen again, and the type goes on with another figure, with
+          // no figure, or not at all; nothing is reported, because nothing is wrong.
+          markFigureUsedUp(db, p.source.typeId, produced.figureId);
+          log(`figure ${produced.figureId} gave a repeat for question type ${p.source.typeId}; it is not used for that type again`);
+          if (asked) c.request ??= asked;
+          again = true;
         } else {
           c.failedTypes.add(p.source.typeId);
           if (asked) {
@@ -426,7 +445,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       }
       c.running = null;
       c.preparing = null;
-      if (stored || c.request) fill(courseId);
+      if (stored || again || c.request) fill(courseId);
     };
     c.running = run().catch((error: unknown) => {
       c.running = null;
@@ -676,7 +695,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const c = stateOf(courseId);
     const topic = mapOf(db, courseId).topics.find((t) => t.types.some((ty) => ty.id === typeId));
     const type = topic?.types.find((ty) => ty.id === typeId);
-    if (!topic || !type || whyNot(c, type) !== null) return BAD_TYPE;
+    if (!topic || !type || whyNot(courseId, c, type) !== null) return BAD_TYPE;
     c.request = { typeId, topicId: topic.id, topicName: topic.name, since: now() };
     c.requestFailure = null;
     fill(courseId);
@@ -687,11 +706,12 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
    * Why no question of the type can be asked for, or null. A type whose production ended with no block in this server run
    * is not offered again until a restart, so the student is not invited to pay for more attempts that will likely fail.
    */
-  function whyNot(c: CourseState, type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
+  function whyNot(courseId: number, c: CourseState, type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
     if (type.excluded) return "excluded";
     const source = typeForGeneration(db, type.id);
     if (source === null || source.references.length === 0) return "no reference questions";
-    if (!canGenerate(source)) return "no usable figure";
+    if (source.needsFigure && source.figures.length === 0 && source.plain.length === 0) return "no usable figure";
+    if (!canGenerate(courseId, source)) return "every figure used";
     if (c.failedTypes.has(type.id)) return "could not produce a question just now";
     return null;
   }
@@ -707,7 +727,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
       focused: focus.has(topic.id),
       types: topic.types.map((type) => {
-        const why = whyNot(c, type);
+        const why = whyNot(courseId, c, type);
         return {
           typeId: type.id, name: type.name, canGenerate: why === null, why,
           questions: rows.filter((q) => q.typeId === type.id).map((q) => {

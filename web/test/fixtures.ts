@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type {
-  Api, CommitResult, Course, CourseMap, Feedback, NextResult, OpenResult, QuestionList, SelfMarkResult, SkipResult, StudentBlock,
+  Api, CommitResult, Course, CourseMap, Feedback, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
@@ -96,6 +96,14 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
     questions: vi.fn(async (): Promise<QuestionList> => questionList),
     open: vi.fn(async (): Promise<OpenResult> => ({ state: "block", block })),
     request: vi.fn(async (): Promise<NextResult> => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 })),
+    set: vi.fn(async (): Promise<SetInfo> => ({ set: null, max: 40, fits: 40, likelyEach: 0.05 })),
+    startSet: vi.fn(async (_c: number, count: number): Promise<StartSetResult> => ({
+      state: "started",
+      info: {
+        set: { id: 1, stage: "writing", asked: count, planned: count, ready: 0, dropped: 0, startedAt: "2026-12-11T20:00:00.000Z", finishedAt: null },
+        max: 40, fits: 40, likelyEach: 0.05,
+      },
+    })),
     figures: vi.fn(async () => []),
     setExcluded: vi.fn(async () => {}),
     setCeiling: vi.fn(async (dollars: number) => ({ ceiling: dollars, spentThisMonth: map.spentThisMonth })),

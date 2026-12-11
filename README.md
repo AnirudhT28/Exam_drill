@@ -20,5 +20,6 @@ The ingestion pipeline is TypeScript on Node 24 LTS.
 
    then open http://127.0.0.1:5175. `npm start` builds the page into `web/dist` first, then serves it and the API on 127.0.0.1 only (options: `-- --port <1024-65535>`, `--data <dir>`). It stops with a message if the port is already in use. Questions are prepared with model requests and spend money, up to the monthly limit ($20 unless changed); $1 of it is kept back for checking answers.
 6. `npm run ceiling -- <dollars>` sets the monthly limit (1 to 500, to the cent) and prints it; the page can raise it too once it is reached.
+7. To pay about half as much, prepare questions ahead: on the Questions page, "Prepare a set for later" sends up to 40 questions to Anthropic's batch service, which answers within a day (usually much sooner) at half price. The server looks for the finished set once a minute while it runs, and picks it up after a restart. The drill then serves those questions with no wait and no further cost.
 
 The Python spike under `spike/` is separate and keeps its own virtual environment.

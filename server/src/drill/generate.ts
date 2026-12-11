@@ -1,4 +1,4 @@
-import type { Ask, Content } from "../llm/ask.js";
+import type { Ask, AskRequest, Content } from "../llm/ask.js";
 import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../types.js";
 import { BLOCK_SCHEMA, type Block, type Difficulty } from "./block.js";
 
@@ -44,11 +44,11 @@ export function summaryOf(block: Block): string {
 
 const list = (items: string[]) => (items.length === 0 ? "  (none)" : items.map((i) => `  - ${i}`).join("\n"));
 
-/** Ask for one new block of the source's question type; the reply is raw, for `parseBlock`. */
-export async function generateBlock(args: {
-  source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number; ask: Ask;
-}): Promise<unknown> {
-  const { source, figure, difficulty, avoid, courseId, ask } = args;
+type GenerateArgs = { source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number };
+
+/** The request for one new block of the source's question type. */
+export function generateRequest(args: GenerateArgs): AskRequest {
+  const { source, figure, difficulty, avoid, courseId } = args;
   const sections = [INSTRUCTIONS];
   if (figure) {
     sections.push(WITH_FIGURE);
@@ -73,5 +73,10 @@ export async function generateBlock(args: {
   const content: Content = [];
   if (figure?.imagePath) content.push({ type: "image", path: figure.imagePath });
   content.push({ type: "text", text: sections.join("\n\n") });
-  return ask({ step: "generate", courseId, content, schema: BLOCK_SCHEMA, effort: "medium", maxTokens: 16000 });
+  return { step: "generate", courseId, content, schema: BLOCK_SCHEMA, effort: "medium", maxTokens: 16000 };
+}
+
+/** Ask for one new block of the source's question type; the reply is raw, for `parseBlock`. */
+export async function generateBlock(args: GenerateArgs & { ask: Ask }): Promise<unknown> {
+  return args.ask(generateRequest(args));
 }

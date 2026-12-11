@@ -18,7 +18,7 @@ const figure = (over: Partial<StoredFigure> = {}): StoredFigure => ({
 });
 const source = (over: Partial<GenerationSource> = {}): GenerationSource => ({
   typeId: 1, typeName: "Beams", topicName: "Statics", toolkit: ["sum of moments is zero"], usualMistakes: ["wrong sign"],
-  kinds: ["value"], references: [question(1), question(2), question(3), question(4)], figures: [], needsFigure: false, ...over,
+  kinds: ["value"], references: [question(1), question(2), question(3), question(4)], figures: [], needsFigure: false, plain: [], ...over,
 });
 
 async function run(over: Partial<Parameters<typeof generateBlock>[0]> = {}) {

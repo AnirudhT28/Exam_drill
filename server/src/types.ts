@@ -28,6 +28,8 @@ export type GenerationSource = {
   figures: StoredFigure[];
   /** True when any reference has a figure row, usable or not. */
   needsFigure: boolean;
+  /** The references that have no figure row at all; a question written from these alone needs no figure. */
+  plain: StoredQuestion[];
 };
 
 export type Evidence = "correct" | "miss" | "neutral";
@@ -41,4 +43,18 @@ export type QuestionRow = {
   /** Produced because the student asked for its question type. */
   requested: boolean;
   secondsToProduce: number; answers: unknown | null; result: unknown | null;
+};
+
+/** One planned question of a prepared set. `plain` means it is written without a figure from the type's figure-less references. */
+export type SetItem = {
+  key: string; topicId: number; typeId: number; figureId: number | null; plain: boolean; difficulty: Difficulty; seed: number;
+  /** Which of the type's references lead the request, so questions of one type in a set start from different ones. */
+  turn: number;
+  state: "writing" | "checking" | "ready" | "dropped";
+  why: string | null; block: Block | null; order: number[][] | null; questionId: number | null;
+};
+export type SetStage = "writing" | "checking" | "done" | "stopped";
+export type SetRow = {
+  id: number; courseId: number; stage: SetStage; remoteId: string | null; items: SetItem[]; asked: number; ready: number; reserve: number;
+  createdAt: string; finishedAt: string | null; note: string | null;
 };
