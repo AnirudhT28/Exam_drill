@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
 import { createCourse } from "../src/db/records.js";
-import { produceBlock } from "../src/drill/produce.js";
+import { parseBlock, type Block } from "../src/drill/block.js";
+import { MAX_ATTEMPTS, produceBlock } from "../src/drill/produce.js";
 import { OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../src/llm/ask.js";
 import type { GenerationSource, StoredFigure } from "../src/types.js";
 import { FakeAskSeq } from "./fixtures.js";
@@ -27,8 +28,10 @@ function setup(): { db: Db; courseId: number } {
   return { db, courseId: createCourse(db, "c").id };
 }
 
-const produce = (db: Db, courseId: number, ask: Ask) =>
-  produceBlock({ db, source, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask });
+const blockOf = (reply: unknown): Block => (parseBlock(reply) as { block: Block }).block;
+
+const produce = (db: Db, courseId: number, ask: Ask, earlier: Block[] = []) =>
+  produceBlock({ db, source, figure: null, difficulty: "exam", avoid: [], earlier, seed: 1, courseId, ask });
 
 describe("produceBlock", () => {
   it("a block that passes is served on the first attempt", async () => {
@@ -56,26 +59,50 @@ describe("produceBlock", () => {
     expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate", "verify"]);
   });
 
-  it("two disagreements give no block and exactly two attempts", async () => {
+  it("three disagreements give no block and exactly three attempts", async () => {
     const { db, courseId } = setup();
-    const fake = new FakeAskSeq([good, answer(3), good, answer(3)]);
+    const fake = new FakeAskSeq([good, answer(3), good, answer(3), good, answer(3)]);
     const produced = await produce(db, courseId, fake.ask);
     expect(produced.served).toBeNull();
-    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed"]);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed", "disagreed"]);
     expect(produced.attempts[0]!.reasons[0]).toContain("differs from the key");
     expect(produced.attempts[1]!.block).not.toBeNull();
-    expect(fake.requests).toHaveLength(4);
+    expect(fake.requests).toHaveLength(6);
   });
 
   it("a failed code check stops the attempt before any verify request", async () => {
     const { db, courseId } = setup();
-    const fake = new FakeAskSeq([failsChecks, failsChecks]);
+    const fake = new FakeAskSeq([failsChecks, failsChecks, failsChecks]);
     const produced = await produce(db, courseId, fake.ask);
     expect(produced.served).toBeNull();
-    expect(produced.attempts.map((a) => a.outcome)).toEqual(["failed checks", "failed checks"]);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["failed checks", "failed checks", "failed checks"]);
     expect(produced.attempts[0]!.reasons[0]).toContain("tolerance");
     expect(produced.attempts[0]!.verification).toBeNull();
-    expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate"]);
+    expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate", "generate"]);
+  });
+
+  it("a repeat ends the attempt before any verify request, and the next attempt is made", async () => {
+    const { db, courseId } = setup();
+    const integral = (n: number) => ({ setup: `Compute $\\int_0^${n} x^2 \\, dx$ over $0 \\le x \\le ${n}$.`, parts: [valuePart({ prompt: `Evaluate $\\int_0^${n} x^2 \\, dx$.` })] });
+    const earlier = [blockOf(integral(1))];
+    const fake = new FakeAskSeq([integral(1), integral(2), answer(2)]);
+    const produced = await produce(db, courseId, fake.ask, earlier);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["repeat", "served"]);
+    expect(produced.attempts[0]!.reasons).toEqual(["repeats an earlier block (similarity 1.00)"]);
+    expect(produced.attempts[0]!.verification).toBeNull();
+    expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate", "verify"]);
+  });
+
+  it("three discarded attempts give no block", async () => {
+    expect(MAX_ATTEMPTS).toBe(3);
+    const { db, courseId } = setup();
+    const withMaths = { setup: "A rod of length $L = 2 \\text{ m}$ and mass $M = 5 \\text{ kg}$.", parts: [valuePart()] };
+    const seen = [blockOf(withMaths)];
+    const fake = new FakeAskSeq([withMaths, withMaths, withMaths]);
+    const produced = await produce(db, courseId, fake.ask, seen);
+    expect(produced.served).toBeNull();
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["repeat", "repeat", "repeat"]);
+    expect(fake.requests.map((r) => r.step)).toEqual(["generate", "generate", "generate"]);
   });
 
   it("a generate reply that stopped early is an attempt, not an error", async () => {
@@ -112,7 +139,7 @@ describe("produceBlock", () => {
       return fake.ask(request);
     };
     const seen: string[] = [];
-    const run = produceBlock({ db, source, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask, onAttempt: (a) => seen.push(a.outcome) });
+    const run = produceBlock({ db, source, figure: null, difficulty: "exam", avoid: [], earlier: [], seed: 1, courseId, ask, onAttempt: (a) => seen.push(a.outcome) });
     await expect(run).rejects.toBeInstanceOf(OverCeiling);
     expect(seen).toEqual(["disagreed"]);
   });
@@ -120,10 +147,10 @@ describe("produceBlock", () => {
   it("a reply naming a part that does not exist discards the block without throwing", async () => {
     const { db, courseId } = setup();
     const wrongLabel = { ...answer(2), parts: [{ ...answer(2).parts[0]!, label: "z" }] };
-    const fake = new FakeAskSeq([good, wrongLabel, good, wrongLabel]);
+    const fake = new FakeAskSeq([good, wrongLabel, good, wrongLabel, good, wrongLabel]);
     const produced = await produce(db, courseId, fake.ask);
     expect(produced.served).toBeNull();
-    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed"]);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed", "disagreed"]);
   });
 
   it("records the judge's verdict on an expression part", async () => {
@@ -131,7 +158,7 @@ describe("produceBlock", () => {
     const expr = { setup: "s", parts: [valuePart({ kind: "expression", value: null, unit: "", tolerance: null, answer_text: "$2x$" })] };
     const reply = { parts: [{ ...answer(0).parts[0]!, value: null, answer_text: "$x+x$" }], figure_conflict: "" };
     const fake = new FakeAskSeq([expr, reply, { equivalent: true, reason: "same" }]);
-    const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask: fake.ask });
+    const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], earlier: [], seed: 1, courseId, ask: fake.ask });
     expect(produced.attempts[0]!.outcome).toBe("served");
     expect(produced.attempts[0]!.judged).toEqual([{ label: "a", key: "$2x$", answer: "$x+x$", equivalent: true }]);
   });
@@ -176,9 +203,9 @@ describe("produceBlock", () => {
       if (request.step === "judge") throw new ReplyNotJson("model reply to the judge step was not JSON");
       return request.step === "generate" ? expr : reply;
     };
-    const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], seed: 1, courseId, ask: notJson });
+    const produced = await produceBlock({ db, source: { ...source, kinds: ["expression"] }, figure: null, difficulty: "exam", avoid: [], earlier: [], seed: 1, courseId, ask: notJson });
     expect(produced.served).toBeNull();
-    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed"]);
+    expect(produced.attempts.map((a) => a.outcome)).toEqual(["disagreed", "disagreed", "disagreed"]);
     expect(produced.attempts[0]!.reasons).toEqual(["the judge's reply was not JSON"]);
   });
 
@@ -186,7 +213,7 @@ describe("produceBlock", () => {
     const { db, courseId } = setup();
     const figure = { id: 42, slots: [], imagePath: null } as unknown as StoredFigure;
     const fake = new FakeAskSeq([good, answer(2)]);
-    await expect(produceBlock({ db, source, figure, difficulty: "exam", avoid: [], seed: 1, courseId, ask: fake.ask })).rejects.toThrow("figure 42 has no image");
+    await expect(produceBlock({ db, source, figure, difficulty: "exam", avoid: [], earlier: [], seed: 1, courseId, ask: fake.ask })).rejects.toThrow("figure 42 has no image");
     expect(fake.requests).toHaveLength(0);
   });
 });

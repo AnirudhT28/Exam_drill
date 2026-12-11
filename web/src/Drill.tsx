@@ -1,0 +1,580 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { parseNumber } from "../../server/src/drill/number";
+import {
+  ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
+  type StudentPart,
+} from "./api";
+import { Feedback, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
+import { asMath, MathText, Scroller } from "./MathText";
+import { SkillMap } from "./SkillMap";
+import { money, SpendLimit } from "./SpendLimit";
+
+/** About how long a question takes to prepare when none is ready, in seconds. */
+const USUAL_SECONDS = 30;
+const POLL_MS = 1000;
+const NBSP = " ";
+
+type Screen =
+  | { kind: "loading" }
+  | { kind: "answering"; block: StudentBlock }
+  | { kind: "feedback"; block: StudentBlock; feedback: FeedbackData }
+  | { kind: "preparing"; topic: string; sinceSeconds: number }
+  | { kind: "failed"; reason: string; topic: string | null }
+  | { kind: "over ceiling" }
+  | { kind: "offline" }
+  | { kind: "server error" };
+
+const SERVER_ERROR = "Something went wrong on the server.";
+const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
+
+/** The running head of the page: a skip link, the course, where the student is, and the other view. */
+export function Bar({ course, status, skipTo, children }: { course: Course; status?: string; skipTo: string; children?: ReactNode }) {
+  return (
+    <>
+      <a className="skip" href={`#${skipTo}`}>Skip to the {skipTo === "question" ? "question" : "figures"}</a>
+      <header className="bar">
+        <span><strong>{course.name}</strong> <span className="course">exam drill</span></span>
+        <nav className="barright" aria-label="Views">
+          {status && <span>{status}</span>}
+          {children}
+        </nav>
+      </header>
+    </>
+  );
+}
+
+/** Wider than this (width over height), a figure is a grid of small pictures: it keeps its size and scrolls in its plate. */
+const WIDE = 1.6;
+
+/** A figure on its white plate. A wide figure scrolls inside the plate, never the page. */
+export function FigurePlate({ src, alt, lazy }: { src: string; alt: string; lazy?: boolean }) {
+  const [wide, setWide] = useState(false);
+  return (
+    <div className="mat">
+      <Scroller label={alt} className={wide ? "plate wide" : "plate"}>
+        <img
+          src={src} alt={alt} width={400} height={300} loading={lazy ? "lazy" : undefined}
+          onLoad={(e) => setWide(e.currentTarget.naturalWidth > WIDE * e.currentTarget.naturalHeight)}
+        />
+      </Scroller>
+    </div>
+  );
+}
+
+/** The line above the block: topic, question type and difficulty, separated by commas. */
+const quietLine = (block: StudentBlock) => [block.topic, block.type, `${block.difficulty} level`].filter((s) => s.trim() !== "").join(", ");
+
+const SIGNIFICANT = 6;
+
+/** How a number field's text is read, with up to 6 significant digits; null when it is empty or cannot be read. */
+function readingOf(text: string): { read: string } | { unread: true } | null {
+  if (text.trim() === "") return null;
+  const value = parseNumber(text);
+  return value === null ? { unread: true } : { read: String(Number(value.toPrecision(SIGNIFICANT))) };
+}
+
+/** The attributes every answer field shares: no capitals, corrections or suggestions from the browser. */
+const fieldProps = (label: string) => ({
+  id: `answer-${label}`, name: `answer-${label}`, autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false,
+});
+
+function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered: EnteredPart | undefined; onChange: (e: EnteredPart) => void }) {
+  const id = `answer-${part.label}`;
+  const name = <label className="alabel" htmlFor={id}>Answer<span className="sr"> to {letter(part.label)}</span></label>;
+  const grow = (el: HTMLTextAreaElement) => {
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  switch (part.kind) {
+    case "choice":
+      return (
+        <div className="answer choicerow" role="radiogroup" aria-labelledby={`prompt-${part.label}`}>
+          {part.choices.map((choice, i) => (
+            <label key={i} className="choice">
+              <input type="radio" id={`${id}-${i}`} name={id} checked={entered?.choice === i} onChange={() => onChange({ choice: i })} />
+              <MathText text={choice} />
+            </label>
+          ))}
+        </div>
+      );
+    case "value": {
+      const reading = readingOf(entered?.text ?? "");
+      return (
+        <div className="answer">
+          <div className="aline">
+            {name}
+            <input
+              {...fieldProps(part.label)} className="write" type="text" aria-describedby={reading ? `${id}-hint ${id}-read` : `${id}-hint`}
+              value={entered?.text ?? ""} onChange={(e) => onChange({ text: e.currentTarget.value })}
+            />
+            {part.unit.trim() !== "" && <span className="unit"><MathText text={part.unit} /></span>}
+          </div>
+          <p className="hint" id={`${id}-hint`}>Write π as pi. Fractions are fine.</p>
+          {reading && ("read" in reading
+            ? <p className="reading" id={`${id}-read`}>Read as <span className="readnum">{reading.read}</span></p>
+            : <p className="reading unread" id={`${id}-read`}>Can’t read this as a number. Use a decimal, a fraction like 3/4, or pi (128pi/3).</p>)}
+        </div>
+      );
+    }
+    case "expression": {
+      const text = entered?.text ?? "";
+      return (
+        <div className="answer">
+          <div className="aline">
+            {name}
+            <textarea
+              {...fieldProps(part.label)} className="write wide" rows={1} value={text}
+              onChange={(e) => {
+                grow(e.currentTarget);
+                onChange({ text: e.currentTarget.value });
+              }}
+            />
+          </div>
+          {text.trim() !== "" && (
+            <Scroller label="Preview of your formula" className="preview">
+              <span className="lab">Reads as</span><MathText text={asMath(text)} />
+            </Scroller>
+          )}
+        </div>
+      );
+    }
+    case "self_marked":
+      return (
+        <div className="answer">
+          {name}
+          <textarea
+            {...fieldProps(part.label)} className="writebox" rows={4} value={entered?.text ?? ""} aria-describedby={`${id}-hint`}
+            onChange={(e) => {
+              grow(e.currentTarget);
+              onChange({ text: e.currentTarget.value });
+            }}
+          />
+          <p className="hint" id={`${id}-hint`}>You mark this part yourself, against the model answer.</p>
+        </div>
+      );
+  }
+}
+
+const filled = (part: StudentPart, e: EnteredPart | undefined) => (part.kind === "choice" ? e?.choice !== undefined : (e?.text ?? "").trim() !== "");
+const needed = (part: StudentPart) => part.kind === "choice" || part.kind === "value";
+/** A number field with text that cannot be read as a number; it would be marked wrong, so it is not sent. */
+const unreadable = (part: StudentPart, e: EnteredPart | undefined) => part.kind === "value" && filled(part, e) && parseNumber(e?.text ?? "") === null;
+
+function answersFor(block: StudentBlock, entered: Entered): Answer[] {
+  return block.parts.map((part): Answer => {
+    const e = entered[part.label];
+    if (part.kind === "choice") return e?.choice === undefined ? { label: part.label } : { label: part.label, choice: e.choice };
+    if (part.kind === "self_marked") return { label: part.label, text: e?.text ?? "", selfMark: false };
+    return { label: part.label, text: e?.text ?? "" };
+  });
+}
+
+type Heading = RefObject<HTMLHeadingElement | null>;
+
+/** The heading, setup and figure of a block, set like the top of a printed question. */
+function BlockHead({ api, block, heading }: { api: Api; block: StudentBlock; heading: Heading }) {
+  // Nothing is known of what the figure shows before commit: its description could give the answer away.
+  const alt = "Figure for this question";
+  return (
+    <>
+      <h1 className="runhead" ref={heading} tabIndex={-1}>{quietLine(block)}</h1>
+      <div className="setup"><p><MathText text={block.setup} /></p></div>
+      {block.figure && (
+        <figure className="fig">
+          <FigurePlate src={api.figureUrl(block.figure.id)} alt={alt} />
+        </figure>
+      )}
+    </>
+  );
+}
+
+function Answering({ api, block, heading, entered, setEntered, onCommit, sending, problem, checkButton, limit }: {
+  api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
+  sending: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>; limit: ReactNode;
+}) {
+  const [askedEarly, setAskedEarly] = useState(false);
+  const missing = block.parts.filter((p) => needed(p) && !filled(p, entered[p.label]));
+  const unread = block.parts.filter((p) => unreadable(p, entered[p.label]));
+  const labels = (parts: StudentPart[]) => letters(parts.map((p) => p.label));
+  const note = askedEarly && missing.length + unread.length > 0
+    ? [
+      missing.length > 0 ? `Answer ${missing.length === 1 ? "part" : "parts"} ${labels(missing)} before checking.` : "",
+      unread.length === 1 ? `Part ${labels(unread)} can’t be read as a number.` : unread.length > 1 ? `Parts ${labels(unread)} can’t be read as numbers.` : "",
+    ].filter((s) => s !== "").join(" ")
+    : null;
+  const check = () => {
+    if (sending) return;
+    const stopped = block.parts.filter((p) => missing.includes(p) || unread.includes(p));
+    if (stopped.length > 0) {
+      setAskedEarly(true);
+      const first = stopped[0]!;
+      document.getElementById(first.kind === "choice" ? `answer-${first.label}-0` : `answer-${first.label}`)?.focus();
+      return;
+    }
+    onCommit();
+  };
+  return (
+    <>
+      <BlockHead api={api} block={block} heading={heading} />
+      <ol className="parts" role="list">
+        {block.parts.map((part) => (
+          <li className="part" key={part.label} aria-label={`Part ${letter(part.label)}`}>
+            <span className="letter">{letter(part.label)}</span>
+            <div className="body">
+              <p className="qtext" id={`prompt-${part.label}`}><MathText text={part.prompt} /></p>
+              <AnswerControl part={part} entered={entered[part.label]} onChange={(e) => setEntered({ ...entered, [part.label]: e })} />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="actions">
+        <button type="button" ref={checkButton} className="btn" aria-disabled={sending} aria-describedby={note ? "check-note" : undefined} onClick={check}>
+          Check answers
+        </button>
+        {sending && <span className="quiet small">Checking your answers…</span>}
+        {note && <span className="problem" id="check-note">{note}</span>}
+      </div>
+      {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+      {limit && <div className="actions-note">{limit}</div>}
+    </>
+  );
+}
+
+function Preparing({ topic, sinceSeconds, heading }: { topic: string; sinceSeconds: number; heading: Heading }) {
+  const filledShare = Math.min(1, sinceSeconds / USUAL_SECONDS);
+  return (
+    <>
+      <h1 className="runhead" ref={heading} tabIndex={-1}>Next: {topic}</h1>
+      <div className="waiting">
+        <p className="lead">Writing a question on {topic}, then solving it a second time to check the answer.</p>
+        <p className="explain">A question is shown only when both solutions agree. If they do not, it is thrown away.</p>
+        <div className="track" aria-hidden="true"><span style={{ width: `${filledShare * 100}%` }} /></div>
+        <p className="timing">
+          {sinceSeconds === 1 ? `1${NBSP}second` : `${sinceSeconds}${NBSP}seconds`} so far. This usually takes about {USUAL_SECONDS}.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** A state with no question: a headline, what it means, and what to do. */
+function Stop({ title, heading, children, form, actions }: {
+  title: string; heading: Heading; children: ReactNode; form?: ReactNode; actions: ReactNode;
+}) {
+  return (
+    <div className="waiting">
+      <h1 className="lead" ref={heading} tabIndex={-1}>{title}</h1>
+      <p className="explain">{children}</p>
+      {form}
+      <div className="actions">{actions}</div>
+    </div>
+  );
+}
+
+/** The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. */
+export function Drill({ api, course, nav }: { api: Api; course: Course; nav?: ReactNode }) {
+  const [screen, setScreen] = useState<Screen>({ kind: "loading" });
+  const [map, setMap] = useState<CourseMap | null>(null);
+  const [entered, setEntered] = useState<Entered>({});
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  /** The spend limit stopped a commit: the limit field shows under the note. */
+  const [limitStopped, setLimitStopped] = useState(false);
+  const [said, setSaid] = useState("");
+  const [shownIds, setShownIds] = useState<number[]>([]);
+  const lastTopic = useRef<string | null>(null);
+  const shownId = useRef<number | null>(null);
+  const preparing = useRef<string | null>(null);
+  const alive = useRef(true);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+
+  /** Writes into the page's one live region; the same words twice are still read out. */
+  const say = useCallback((words: string) => setSaid((old) => (old === words ? `${words}${NBSP}` : words)), []);
+
+  const loadMap = useCallback(async () => {
+    try {
+      const m = await api.map(course.id);
+      if (alive.current) setMap(m);
+      return m;
+    } catch {
+      return null;
+    }
+  }, [api, course.id]);
+
+  const show = useCallback((result: NextResult) => {
+    if (!alive.current) return;
+    if (result.state !== "preparing") preparing.current = null;
+    switch (result.state) {
+      case "block":
+        lastTopic.current = result.block.topic;
+        setShownIds((ids) => (ids.includes(result.block.questionId) ? ids : [...ids, result.block.questionId]));
+        // Typed answers stay while the same block is shown again, for instance after a failed commit.
+        if (shownId.current !== result.block.questionId) {
+          setEntered({});
+          setProblem(null);
+          setLimitStopped(false);
+          say(`New question: ${result.block.topic}.`);
+        }
+        shownId.current = result.block.questionId;
+        setScreen({ kind: "answering", block: result.block });
+        break;
+      case "preparing":
+        // Announced once per wait, not on every poll.
+        if (preparing.current !== result.topic) say(`Writing a question on ${result.topic}…`);
+        preparing.current = result.topic;
+        lastTopic.current = result.topic;
+        setScreen({ kind: "preparing", topic: result.topic, sinceSeconds: result.sinceSeconds });
+        break;
+      case "failed":
+        say(`No question this time. ${result.reason}`);
+        setScreen({ kind: "failed", reason: result.reason, topic: lastTopic.current });
+        lastTopic.current = null;
+        break;
+      case "over ceiling":
+        void loadMap();
+        say("This month’s spending limit is reached.");
+        setScreen({ kind: "over ceiling" });
+        break;
+    }
+  }, [loadMap, say]);
+
+  /** Shows what the server answered; the result, or null when it could not be had. */
+  const request = useCallback(async (call: () => Promise<NextResult>): Promise<NextResult | null> => {
+    try {
+      const result = await call();
+      show(result);
+      return result;
+    } catch (error) {
+      if (!alive.current) return null;
+      say(error instanceof ApiError ? SERVER_ERROR : "The drill server did not answer.");
+      setScreen({ kind: error instanceof ApiError ? "server error" : "offline" });
+      return null;
+    }
+  }, [show, say]);
+
+  const next = useCallback(() => request(() => api.next(course.id)), [request, api, course.id]);
+
+  /** A step the student asked for: the notes of the last screen go. */
+  const moveOn = (call: () => Promise<NextResult> = () => api.next(course.id)) => {
+    setProblem(null);
+    setLimitStopped(false);
+    void request(call);
+  };
+
+  /** The question was reported or replaced elsewhere: say so, and show what comes next. */
+  const closedElsewhere = async () => {
+    const result = await next();
+    if (!alive.current) return;
+    setProblem(`This question was closed in another tab. ${result?.state === "preparing" ? "The next one is being prepared." : "Here is the next one."}`);
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    void loadMap();
+    void next();
+    return () => {
+      alive.current = false;
+    };
+  }, [loadMap, next]);
+
+  // While a question is being prepared, ask again once a second; not while the tab is hidden.
+  useEffect(() => {
+    if (screen.kind !== "preparing") return;
+    const poll = () => {
+      if (document.hidden) document.addEventListener("visibilitychange", poll, { once: true });
+      else void next();
+    };
+    const timer = window.setTimeout(poll, POLL_MS);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [screen, next]);
+
+  // A new view takes the place of the one that held focus: focus goes to its heading, at the top of the page.
+  const view = screen.kind === "answering" || screen.kind === "feedback" ? `${screen.kind}:${screen.block.questionId}` : screen.kind;
+  useEffect(() => {
+    if (!heading.current) return;
+    heading.current.focus({ preventScroll: true });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [view]);
+
+  const current = screen.kind === "answering" || screen.kind === "feedback" ? screen.block.topic
+    : screen.kind === "preparing" ? screen.topic
+    : null;
+  useEffect(() => {
+    document.title = current && screen.kind !== "preparing" ? `${current}: exam drill` : screen.kind === "preparing" ? "Preparing a question: exam drill" : "Exam drill";
+  }, [current, screen.kind]);
+
+  const commit = async () => {
+    if (screen.kind !== "answering" || sending) return;
+    const { block } = screen;
+    const empty = block.parts.filter((p) => !needed(p) && !filled(p, entered[p.label]));
+    if (empty.length > 0) {
+      const which = empty.length === 1 ? `Part ${letters(empty.map((p) => p.label))} has` : `Parts ${letters(empty.map((p) => p.label))} have`;
+      if (!window.confirm(`${which} no answer and will be marked wrong. Check your answers anyway?`)) return;
+    }
+    setSending(true);
+    setProblem(null);
+    say("Checking your answers…");
+    try {
+      const result = await api.commit(course.id, block.questionId, answersFor(block, entered));
+      if (!alive.current) return;
+      if (result.state === "marked") {
+        say(`Marked. ${tally(result.feedback)}`);
+        setScreen({ kind: "feedback", block, feedback: result.feedback });
+        void loadMap();
+      } else if (result.state === "over ceiling") {
+        const m = await loadMap();
+        setProblem(
+          `This month’s spending limit is reached${m ? ` (${spentOf(m)})` : ""}, so a typed formula cannot be checked. Your answers are kept here; raise the limit to check them.`,
+        );
+        setLimitStopped(true);
+      } else {
+        await closedElsewhere();
+      }
+    } catch (error) {
+      if (alive.current) {
+        setProblem(error instanceof ApiError
+          ? `${SERVER_ERROR} Your answers are kept here; try again.`
+          : "Your answers could not be sent. They are kept here; check them again in a moment.");
+      }
+    } finally {
+      if (alive.current) setSending(false);
+    }
+  };
+
+  const selfMark = async (label: string, right: boolean) => {
+    if (screen.kind !== "feedback") return;
+    const { block } = screen;
+    const result = await api.selfMark(course.id, block.questionId, label, right);
+    if (!alive.current) return;
+    let feedback: FeedbackData;
+    if (result.state === "marked") {
+      feedback = result.feedback;
+      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(feedback)}`);
+    } else {
+      // Already marked, perhaps in another tab: the stored feedback comes back from a repeated commit.
+      const stored = await api.commit(course.id, block.questionId, answersFor(block, entered));
+      if (!alive.current) return;
+      if (stored.state !== "marked") {
+        if (stored.state === "not current") await closedElsewhere();
+        return;
+      }
+      feedback = stored.feedback;
+      setProblem(`Part ${letter(label)} was already marked.`);
+    }
+    setScreen((s) => (s.kind === "feedback" && s.block.questionId === feedback.questionId ? { ...s, feedback } : s));
+    void loadMap();
+  };
+
+  const report = async () => {
+    if (screen.kind !== "feedback") return;
+    try {
+      const { ok } = await api.report(course.id, screen.block.questionId);
+      if (!ok) {
+        setProblem("This question could not be reported. It may have been reported already.");
+        return;
+      }
+    } catch (error) {
+      setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
+      return;
+    }
+    void loadMap();
+    moveOn();
+  };
+
+  /** A new limit was saved: the map shows it, and the step it stopped is tried again. */
+  const limitSaved = (spend: Spend) => {
+    setMap((m) => (m ? { ...m, ...spend } : m));
+    if (screen.kind === "answering") {
+      setLimitStopped(false);
+      setProblem(`The monthly limit is now ${money(spend.ceiling)}. Check your answers again.`);
+      checkButton.current?.focus();
+    } else {
+      moveOn();
+    }
+  };
+
+  const tryAgain = <button type="button" className="btn" onClick={() => moveOn()}>Try again</button>;
+  let body: ReactNode;
+  switch (screen.kind) {
+    case "loading":
+      body = <h1 className="runhead" ref={heading} tabIndex={-1}>Loading…</h1>;
+      break;
+    case "answering":
+      body = (
+        <Answering
+          api={api} block={screen.block} heading={heading} entered={entered} setEntered={setEntered} onCommit={() => void commit()}
+          sending={sending} problem={problem} checkButton={checkButton}
+          limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
+        />
+      );
+      break;
+    case "feedback":
+      body = (
+        <>
+          <BlockHead api={api} block={screen.block} heading={heading} />
+          <Feedback block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()} />
+          {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+        </>
+      );
+      break;
+    case "preparing":
+      body = (
+        <>
+          <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} heading={heading} />
+          {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+        </>
+      );
+      break;
+    case "failed":
+      body = (
+        <Stop
+          title={screen.topic ? `No question on ${screen.topic} this time.` : "No question this time."} heading={heading}
+          actions={<>
+            <button type="button" className="btn secondary" onClick={() => moveOn()}>Try again</button>
+            <button type="button" className="btn" onClick={() => moveOn(() => api.skipTopic(course.id))}>Another topic</button>
+          </>}
+        >
+          {screen.reason}
+        </Stop>
+      );
+      break;
+    case "over ceiling":
+      body = (
+        <Stop
+          title="This month’s spending limit is reached, so no new question can be prepared." heading={heading}
+          form={<SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} />}
+          actions={<button type="button" className="btn secondary" onClick={() => moveOn()}>Try again</button>}
+        >
+          {map ? `${spentOf(map)}. ` : ""}
+          $1 of it is kept back for checking answers, so new questions stop $1 short of the limit. Raise the limit to go on now, or wait for next month.
+        </Stop>
+      );
+      break;
+    case "offline":
+      body = (
+        <Stop title="The drill server did not answer." heading={heading} actions={tryAgain}>
+          Check that it is still running (<code translate="no">npm start</code>), then try again.
+        </Stop>
+      );
+      break;
+    case "server error":
+      body = <Stop title={SERVER_ERROR} heading={heading} actions={tryAgain}>The question could not be loaded. Try again in a moment.</Stop>;
+      break;
+  }
+
+  return (
+    <section className="app" aria-label="Exam drill">
+      <Bar course={course} status={shownIds.length > 0 ? `Question ${shownIds.length} this session` : undefined} skipTo="question">{nav}</Bar>
+      <p className="sr" aria-live="polite">{said}</p>
+      <div className="layout">
+        <main className="paper" id="question" tabIndex={-1}><div className="measure">{body}</div></main>
+        <SkillMap map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"} />
+      </div>
+    </section>
+  );
+}

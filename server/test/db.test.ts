@@ -1,13 +1,17 @@
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
-  addPaper, addSpend, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
+  addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
+  lastFigureOfType, levelsOf, markServed, questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
+  setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
 } from "../src/db/records.js";
 import type { ExtractedQuestion } from "../src/types.js";
+import type { Block } from "../src/drill/block.js";
 import { tmpDir } from "./fixtures.js";
 
 function seed() {
@@ -263,5 +267,304 @@ describe("typeForGeneration", () => {
 
   it("returns null for an unknown type", () => {
     expect(typeForGeneration(openDb(":memory:"), 99)).toBeNull();
+  });
+});
+
+describe("migrations", () => {
+  const schemaSql = readFileSync(new URL("../src/db/schema.sql", import.meta.url), "utf8");
+
+  it("migrates a stage 1a database in place, keeps its rows, and does nothing on reopening", () => {
+    const path = join(tmpDir(), "old.db");
+    const old = new Database(path);
+    old.exec(schemaSql);
+    old.prepare("INSERT INTO course (id, name, created_at) VALUES (1, 'c', 't')").run();
+    old.exec(`INSERT INTO paper (id, course_id, stem, kind, sha256, pdf_path) VALUES (1, 1, 's', 'blank', 'h', 'p.pdf');
+      INSERT INTO source_question (id, paper_id, position, ref, first_number, setup) VALUES (1, 1, 0, '1', 1, 'x');
+      INSERT INTO figure (id, question_id, position, page, box_json, start_box_json, source, slots_json) VALUES (1, 1, 0, 1, '[0,0,1,1]', '[0,0,1,1]', 'region', '[]')`);
+    expect(old.pragma("user_version", { simple: true })).toBe(0);
+    old.close();
+
+    const db = openDb(path);
+    expect(db.pragma("user_version", { simple: true })).toBe(1);
+    expect(courseByName(db, "c")?.id).toBe(1);
+    expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
+    expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
+    db.close();
+
+    const again = openDb(path);
+    expect(again.pragma("user_version", { simple: true })).toBe(1);
+    expect(courseByName(again, "c")?.id).toBe(1);
+    again.close();
+  });
+
+  it("a migration that fails part way leaves the version and schema unchanged", () => {
+    const dir = tmpDir();
+    const migrations = join(dir, "migrations");
+    mkdirSync(migrations);
+    writeFileSync(join(migrations, "001-bad.sql"), "CREATE TABLE half_done (id INTEGER);\nALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    const path = join(dir, "bad.db");
+    expect(() => openDb(path, migrations)).toThrow();
+    const raw = new Database(path);
+    expect(raw.pragma("user_version", { simple: true })).toBe(0);
+    expect(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'half_done'").get()).toEqual({ n: 0 });
+    expect(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'course'").get()).toEqual({ n: 1 });
+    raw.close();
+  });
+
+  it("brings a fresh database to the current version", () => {
+    const db = openDb(":memory:");
+    expect(db.pragma("user_version", { simple: true })).toBe(1);
+    expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
+  });
+});
+
+function seedDrill() {
+  const db = openDb(":memory:");
+  const course = createCourse(db, "c1");
+  replaceMap(db, course.id, {
+    topics: [
+      { name: "T1", toolkit: ["k"], usualMistakes: ["m"], types: [{ name: "ty1", questionKeys: [] }] },
+      { name: "T2", toolkit: [], usualMistakes: [], types: [{ name: "ty2", questionKeys: [] }] },
+    ],
+  });
+  const map = mapOf(db, course.id);
+  return { db, course, t1: map.topics[0]!.id, t2: map.topics[1]!.id, ty1: map.topics[0]!.types[0]!.id, ty2: map.topics[1]!.types[0]!.id };
+}
+
+const block = (setup: string): Block => ({
+  setup, parts: [{ kind: "value", label: "a", prompt: "p", steps: ["s"], decidingStep: "s", answer: 1, unit: "", tolerance: 0.02 }],
+});
+const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n));
+
+describe("generated questions", () => {
+  function add(s: ReturnType<typeof seedDrill>, setup: string, n: number, topic = "t1" as "t1" | "t2") {
+    return addQuestion(s.db, {
+      courseId: s.course.id, topicId: s[topic], typeId: topic === "t1" ? s.ty1 : s.ty2, figureId: null,
+      difficulty: "exam", block: block(setup), secondsToProduce: 3.5, createdAt: at(n),
+    });
+  }
+
+  it("round-trips a question through its lifecycle", () => {
+    const s = seedDrill();
+    const id = add(s, "one", 1);
+    expect(questionById(s.db, id)).toEqual({
+      id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, figureId: null, difficulty: "exam", block: block("one"),
+      status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, secondsToProduce: 3.5,
+      answers: null, result: null,
+    });
+    expect(questionById(s.db, 999)).toBeNull();
+    expect(currentQuestion(s.db, s.course.id)).toBeNull();
+    expect(readyQuestions(s.db, s.course.id).map((q) => q.id)).toEqual([id]);
+
+    markServed(s.db, id, at(5));
+    expect(currentQuestion(s.db, s.course.id)).toMatchObject({ id, status: "served", servedAt: at(5).toISOString() });
+    expect(readyQuestions(s.db, s.course.id)).toEqual([]);
+
+    expect(commitQuestion(s.db, id, { a: 1 }, { correct: true }, at(9))).toBe(true);
+    expect(questionById(s.db, id)).toMatchObject({ status: "committed", answers: { a: 1 }, result: { correct: true }, committedAt: at(9).toISOString() });
+    expect(currentQuestion(s.db, s.course.id)).toBeNull();
+    expect(committedQuestionsOfTopic(s.db, s.course.id, s.t1).map((q) => q.id)).toEqual([id]);
+
+    setQuestionResult(s.db, id, { correct: false });
+    expect(questionById(s.db, id)?.result).toEqual({ correct: false });
+  });
+
+  it("commitQuestion refuses a ready or already committed question and changes nothing", () => {
+    const s = seedDrill();
+    const id = add(s, "one", 1);
+    expect(commitQuestion(s.db, id, { a: 2 }, { x: 1 }, at(2))).toBe(false);
+    expect(questionById(s.db, id)).toMatchObject({ status: "ready", answers: null, result: null, committedAt: null });
+    markServed(s.db, id, at(3));
+    expect(commitQuestion(s.db, id, { a: 1 }, { x: 1 }, at(4))).toBe(true);
+    expect(commitQuestion(s.db, id, { a: 9 }, { x: 9 }, at(5))).toBe(false);
+    expect(questionById(s.db, id)).toMatchObject({ answers: { a: 1 }, result: { x: 1 }, committedAt: at(4).toISOString() });
+    setQuestionResult(s.db, id, { x: 2 });
+    const ready = add(s, "two", 2);
+    setQuestionResult(s.db, ready, { x: 3 });
+    expect(questionById(s.db, ready)?.result).toBeNull();
+  });
+
+  it("reports a question and keeps it out of commit and the topic's committed list", () => {
+    const s = seedDrill();
+    const id = add(s, "one", 1);
+    markServed(s.db, id, at(2));
+    reportQuestion(s.db, id);
+    expect(questionById(s.db, id)?.status).toBe("reported");
+    expect(commitQuestion(s.db, id, {}, {}, at(3))).toBe(false);
+    expect(committedQuestionsOfTopic(s.db, s.course.id, s.t1)).toEqual([]);
+  });
+
+  it("currentQuestion returns the oldest of several served rows", () => {
+    const s = seedDrill();
+    const a = add(s, "a", 1);
+    const b = add(s, "b", 2);
+    markServed(s.db, b, at(3));
+    markServed(s.db, a, at(4));
+    expect(currentQuestion(s.db, s.course.id)?.id).toBe(a);
+  });
+
+  it("servedBlocksOfType lists shown blocks newest first and leaves out ready ones", () => {
+    const s = seedDrill();
+    const a = add(s, "a", 1);
+    const b = add(s, "b", 2);
+    const c = add(s, "c", 3);
+    add(s, "ready", 4);
+    add(s, "other type", 5, "t2");
+    markServed(s.db, a, at(10));
+    markServed(s.db, b, at(20));
+    markServed(s.db, c, at(15));
+    reportQuestion(s.db, c);
+    expect(servedBlocksOfType(s.db, s.course.id, s.ty1).map((b) => b.setup)).toEqual(["b", "c", "a"]);
+  });
+
+  it("lastTopics gives topic ids of the latest blocks, newest first, of any status", () => {
+    const s = seedDrill();
+    add(s, "a", 1, "t1");
+    add(s, "b", 2, "t2");
+    add(s, "c", 3, "t2");
+    expect(lastTopics(s.db, s.course.id, 2)).toEqual([s.t2, s.t2]);
+    expect(lastTopics(s.db, s.course.id, 10)).toEqual([s.t2, s.t2, s.t1]);
+    expect(lastTopics(s.db, 999, 3)).toEqual([]);
+  });
+
+  it("replaceMap refuses, changing nothing, while questions or levels exist, and replaces everything when told to discard", () => {
+    const s = seedDrill();
+    const newMap = { topics: [{ name: "N", toolkit: [], usualMistakes: [], types: [] }] };
+    add(s, "a", 1);
+    expect(() => replaceMap(s.db, s.course.id, newMap)).toThrow(DrillProgressExists);
+    expect(() => replaceMap(s.db, s.course.id, newMap)).toThrow("this course has drill progress; building a new topic map would delete it");
+    expect(mapOf(s.db, s.course.id).topics.map((t) => t.name)).toEqual(["T1", "T2"]);
+    expect(s.db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 1 });
+
+    replaceMap(s.db, s.course.id, newMap, { discardProgress: true });
+    expect(mapOf(s.db, s.course.id).topics.map((t) => t.name)).toEqual(["N"]);
+    expect(s.db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
+  });
+
+  it("replaceMap also refuses when only a level exists", () => {
+    const s = seedDrill();
+    setLevel(s.db, s.course.id, s.t1, 3, []);
+    expect(() => replaceMap(s.db, s.course.id, { topics: [] })).toThrow(DrillProgressExists);
+    replaceMap(s.db, s.course.id, { topics: [] }, { discardProgress: true });
+    expect(s.db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
+  });
+
+  it("deleting the course removes its questions and levels", () => {
+    const s = seedDrill();
+    add(s, "a", 1);
+    setLevel(s.db, s.course.id, s.t1, 3, []);
+    s.db.prepare("DELETE FROM course WHERE id = ?").run(s.course.id);
+    expect(s.db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
+    expect(s.db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("levels", () => {
+  it("levelsOf gives every topic, level 2 by default, and setLevel round-trips and overwrites", () => {
+    const s = seedDrill();
+    expect(levelsOf(s.db, s.course.id)).toEqual([
+      { topicId: s.t1, name: "T1", share: 0, level: 2, streak: [] },
+      { topicId: s.t2, name: "T2", share: 0, level: 2, streak: [] },
+    ]);
+    const streak = [{ evidence: "correct" as const, typeId: s.ty1, difficulty: "exam" as const }];
+    setLevel(s.db, s.course.id, s.t2, 4, streak);
+    setLevel(s.db, s.course.id, s.t1, 0, []);
+    setLevel(s.db, s.course.id, s.t2, 5, streak);
+    const levels = levelsOf(s.db, s.course.id);
+    expect(levels.map((l) => l.level)).toEqual([0, 5]);
+    expect(levels[1]!.streak).toEqual(streak);
+  });
+
+  it("levelsOf carries the exam share from the paper-weighted counts", () => {
+    const { db, course, paper } = seed();
+    replaceQuestions(db, paper.id, [{ ref: "1", firstNumber: 1, setup: "", parts: [], figures: [] }]);
+    replaceMap(db, course.id, {
+      topics: [{ name: "T", toolkit: [], usualMistakes: [], types: [{ name: "ty", questionKeys: ["p1:1"] }] }, { name: "U", toolkit: [], usualMistakes: [], types: [] }],
+    });
+    expect(levelsOf(db, course.id).map((l) => [l.name, l.share])).toEqual([["T", 1], ["U", 0]]);
+  });
+});
+
+describe("figure exclusion", () => {
+  function figureSeed() {
+    const { db, course, paper } = seed();
+    replaceQuestions(db, paper.id, [{
+      ref: "1", firstNumber: 1, setup: "",
+      figures: [
+        { page: 1, box: [0, 0, 1, 1], source: "region", slots: [] },
+        { page: 1, box: [0, 0, 1, 1], source: "region", slots: [] },
+        { page: 1, box: [0, 0, 1, 1], source: "region", slots: [] },
+      ],
+      parts: [],
+    }]);
+    replaceMap(db, course.id, { topics: [{ name: "T", toolkit: [], usualMistakes: [], types: [{ name: "ty", questionKeys: ["p1:1"] }] }] });
+    const ids = questionsOf(db, paper.id)[0]!.figures.map((f) => f.id) as [number, number, number];
+    ids.forEach((id) => updateFigure(db, id, { verdict: "ok", imagePath: `/f${id}.png` }));
+    return { db, course, ids, typeId: mapOf(db, course.id).topics[0]!.types[0]!.id };
+  }
+
+  it("an excluded figure is not offered for generation, and can be restored", () => {
+    const { db, ids, typeId } = figureSeed();
+    expect(typeForGeneration(db, typeId)?.figures.map((f) => f.id)).toEqual(ids);
+    setFigureExcluded(db, ids[0], true);
+    const source = typeForGeneration(db, typeId);
+    expect(source?.figures.map((f) => f.id)).toEqual([ids[1], ids[2]]);
+    expect(source?.needsFigure).toBe(true);
+    setFigureExcluded(db, ids[0], false);
+    expect(typeForGeneration(db, typeId)?.figures.map((f) => f.id)).toEqual(ids);
+  });
+
+  it("re-extracting a paper keeps exclusions by place and drops those whose place is gone", () => {
+    const { db, paper } = seed();
+    const fig = (page: number) => ({ page, box: [0, 0, 1, 1] as [number, number, number, number], source: "region" as const, slots: [] });
+    const build = (parts: ExtractedQuestion["parts"]): ExtractedQuestion[] => [{
+      ref: "1", firstNumber: 1, setup: "", figures: [fig(1), fig(1)], parts,
+    }];
+    const part = (label: string, figures = [fig(2)]) => ({ label, prompt: "p", kind: "value" as const, choices: [], points: null, figures });
+    replaceQuestions(db, paper.id, build([part("a"), part("b")]));
+    const before = questionsOf(db, paper.id)[0]!;
+    setFigureExcluded(db, before.figures[1]!.id, true);
+    setFigureExcluded(db, before.parts[1]!.figures[0]!.id, true);
+
+    replaceQuestions(db, paper.id, build([part("a"), part("b")]));
+    const same = questionsOf(db, paper.id)[0]!;
+    expect(same.figures.map((f) => f.excluded)).toEqual([false, true]);
+    expect(same.parts.map((p) => p.figures[0]!.excluded)).toEqual([false, true]);
+
+    replaceQuestions(db, paper.id, build([part("a")]));
+    const dropped = questionsOf(db, paper.id)[0]!;
+    expect(dropped.figures.map((f) => f.excluded)).toEqual([false, true]);
+    expect(dropped.parts.map((p) => p.figures[0]!.excluded)).toEqual([false]);
+    expect(db.prepare("SELECT count(*) AS n FROM figure WHERE excluded = 1").get()).toEqual({ n: 1 });
+  });
+
+  it("questionCount counts every status, and lastFigureOfType gives the newest question's figure of the type", () => {
+    const { db, course, ids, typeId } = figureSeed();
+    const topicId = mapOf(db, course.id).topics[0]!.id;
+    const q = (figureId: number | null, n: number) => addQuestion(db, {
+      courseId: course.id, topicId, typeId, figureId, difficulty: "exam", block: block(`b${n}`), secondsToProduce: 1, createdAt: at(n),
+    });
+    expect(questionCount(db, course.id)).toBe(0);
+    expect(lastFigureOfType(db, course.id, typeId)).toBeNull();
+    const first = q(ids[1], 1);
+    q(ids[0], 2);
+    q(null, 3);
+    markServed(db, first, at(4));
+    reportQuestion(db, first);
+    expect(questionCount(db, course.id)).toBe(3);
+    expect(questionCount(db, 999)).toBe(0);
+    expect(lastFigureOfType(db, course.id, typeId)).toBe(ids[0]);
+    expect(lastFigureOfType(db, course.id, typeId + 1)).toBeNull();
+  });
+
+  it("figuresForReview lists flagged verdicts first, then by id, with paper, question and exclusion", () => {
+    const { db, course, ids } = figureSeed();
+    updateFigure(db, ids[2], { verdict: "two_figures" });
+    setFigureExcluded(db, ids[1], true);
+    const list = figuresForReview(db, course.id);
+    expect(list.map((f) => f.id)).toEqual([ids[2], ids[0], ids[1]]);
+    expect(list[0]).toMatchObject({ paper: "p1", question: "1", excluded: false, verdict: "two_figures" });
+    expect(list[2]!.excluded).toBe(true);
+    expect(figuresForReview(db, 999)).toEqual([]);
   });
 });

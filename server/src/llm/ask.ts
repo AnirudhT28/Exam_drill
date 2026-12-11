@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "better-sqlite3";
-import { addSpend, getSetting, spentThisMonth } from "../db/records.js";
+import { addSpend, getSetting, setSetting, spentThisMonth } from "../db/records.js";
 import type { Effort } from "../types.js";
 
 export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge";
@@ -38,6 +38,37 @@ const HELD_BACK = 1;
 /** Likely cost in dollars of one request of each step, set aside while it is in flight. */
 const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01 };
 
+/** The monthly spend ceiling in dollars: the stored setting, $20 when none is stored. Throws when the setting is not a number. */
+export function ceilingOf(db: Database): number {
+  const setting = getSetting(db, "spend_ceiling", "20");
+  const ceiling = Number(setting);
+  if (setting.trim() === "" || !Number.isFinite(ceiling)) throw new Error(`setting spend_ceiling is not a number: "${setting}"`);
+  return ceiling;
+}
+
+/** Whether `value` can be the ceiling: a number of dollars from 1 to 500, to the cent. */
+export function isCeiling(value: unknown): value is number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || value > 500) return false;
+  const cents = value * 100;
+  return Math.abs(cents - Math.round(cents)) < 1e-6;
+}
+
+export function setCeiling(db: Database, dollars: number): void {
+  if (!isCeiling(dollars)) throw new Error("the ceiling is a number of dollars from 1 to 500, to the cent");
+  setSetting(db, "spend_ceiling", String(dollars));
+}
+
+/**
+ * The most this month's spend, with requests in flight, may reach once a request of this step is added. Grading a block
+ * already served is always paid for, so a judge request may use the whole ceiling; every other step stops $1 short of it.
+ */
+const limitFor = (step: Step, ceiling: number) => (step === "judge" ? ceiling : ceiling - HELD_BACK);
+
+/** Whether a request of this step would be allowed now, with `inFlight` dollars already set aside. */
+export function hasRoomFor(db: Database, step: Step, now: Date, inFlight = 0): boolean {
+  return spentThisMonth(db, now) + inFlight + LIKELY_COST[step] <= limitFor(step, ceilingOf(db));
+}
+
 /** The only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
 let client: Anthropic | null = null;
 export const sendToModel: Send = async (body) => {
@@ -66,15 +97,10 @@ export function makeAsk(db: Database, send: Send = sendToModel, now: () => Date 
   let setAside = 0;
   return async (request) => {
     const likely = LIKELY_COST[request.step];
-    const ceilingSetting = getSetting(db, "spend_ceiling", "20");
-    const ceiling = Number(ceilingSetting);
-    if (ceilingSetting.trim() === "" || !Number.isFinite(ceiling)) {
-      throw new Error(`setting spend_ceiling is not a number: "${ceilingSetting}"`);
-    }
-    const spent = spentThisMonth(db, now());
-    if (spent + setAside + likely > ceiling - HELD_BACK) {
+    if (!hasRoomFor(db, request.step, now(), setAside)) {
+      const held = request.step === "judge" ? "" : ` less $${HELD_BACK} held back`;
       throw new OverCeiling(
-        `spent $${spent.toFixed(2)} with $${setAside.toFixed(2)} in flight; a ${request.step} request could cost $${likely.toFixed(2)}; ceiling $${ceiling.toFixed(2)} less $${HELD_BACK} held back`,
+        `spent $${spentThisMonth(db, now()).toFixed(2)} with $${setAside.toFixed(2)} in flight; a ${request.step} request could cost $${likely.toFixed(2)}; ceiling $${ceilingOf(db).toFixed(2)}${held}`,
       );
     }
     setAside += likely; // synchronous with the check above, so concurrent requests cannot both pass

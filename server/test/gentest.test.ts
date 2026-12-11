@@ -45,12 +45,14 @@ function seedCourse(types: TypeSpec[]): { db: Db; courseId: number; typeIds: num
 const textOf = (request: AskRequest) => request.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
 const imagesOf = (request: AskRequest) => request.content.flatMap((c) => (c.type === "image" ? [c.path] : []));
 
+/** Choices other than the correct "$3$" carry the block's number, so different blocks do not share their maths. */
 function blockReply(setup: string) {
+  const n = /[0-9]+/.exec(setup)?.[0] ?? "0";
   return {
     setup,
     parts: [
       {
-        label: "a", prompt: "Pick one.", kind: "choice", choices: ["$1$", "$2$", "$3$", "$4$"], correct_choice: 3,
+        label: "a", prompt: "Pick one.", kind: "choice", choices: [`$${n}1$`, `$${n}2$`, "$3$", `$${n}4$`], correct_choice: 3,
         mistakes: ["MISTAKE-1", "MISTAKE-2", "", "MISTAKE-4"], value: null, unit: "", tolerance: null, answer_text: "",
         steps: ["STEP-SECRET"], deciding_step: "DECIDE-SECRET",
       },
@@ -101,7 +103,7 @@ function expectTotalsAddUp(report: GentestReport): void {
   expect(report.blocks).toBe(sum((t) => t.produced));
   expect(report.served).toBe(sum((t) => t.served));
   const d = report.discards;
-  expect(report.attempts).toBe(report.served + d.unparsable + d.failedChecks + d.disagreed + d.stoppedEarly);
+  expect(report.attempts).toBe(report.served + d.unparsable + d.failedChecks + d.repeat + d.disagreed + d.stoppedEarly);
 }
 
 const noRequest: Ask = async () => { throw new Error("no request expected"); };
@@ -152,8 +154,8 @@ describe("runGentest", () => {
     expect(generates.map(imagesOf)).toEqual([["/f/a.png"], ["/f/b.png"], ["/f/a.png"]]);
     expect(verifies.map(imagesOf)).toEqual([["/f/a.png"], ["/f/b.png"], ["/f/a.png"]]);
     expect(textOf(generates[0]!)).not.toContain("Setup number");
-    expect(textOf(generates[2]!)).toContain("  - Setup number 1.\n  - Setup number 2.");
-    expect(report).toMatchObject({ blocks: 3, served: 3, attempts: 3, discards: { unparsable: 0, failedChecks: 0, disagreed: 0, stoppedEarly: 0 } });
+    expect(textOf(generates[2]!)).toContain("  - Setup number 1. Pick one. Find $y$.\n  - Setup number 2. Pick one. Find $y$.");
+    expect(report).toMatchObject({ blocks: 3, served: 3, attempts: 3, discards: { unparsable: 0, failedChecks: 0, repeat: 0, disagreed: 0, stoppedEarly: 0 } });
     expect(report.types[0]).toMatchObject({ skipped: null, produced: 3, served: 3 });
 
     const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
@@ -182,7 +184,7 @@ describe("runGentest", () => {
     const planted = fake.requests.slice(4).map(textOf);
     for (const text of planted) {
       expect(text).not.toMatch(/^[A-Z]\. \$3\$$/m);
-      expect(text.match(/^[A-Z]\. \$[124]\$$/gm)).toHaveLength(3);
+      expect(text.match(/^[A-Z]\. \$(?!3\$)[0-9]+\$$/gm)).toHaveLength(3);
     }
     const run = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
     expect(run.plant).toHaveLength(2);
@@ -303,8 +305,31 @@ describe("runGentest", () => {
     };
     const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
     expect(report.types.map((t) => [t.name, t.produced, t.served])).toEqual([["good", 2, 2], ["wrong", 2, 0], ["garbled", 2, 2]]);
-    expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 10, discards: { unparsable: 2, failedChecks: 0, disagreed: 4, stoppedEarly: 0 } });
+    expect(report).toMatchObject({ blocks: 6, served: 4, attempts: 12, discards: { unparsable: 2, failedChecks: 0, repeat: 0, disagreed: 6, stoppedEarly: 0 } });
     expectTotalsAddUp(report);
+  });
+
+  it("gentest counts repeats and still satisfies attempts === served + sum of discards", async () => {
+    const { db, typeIds } = seedCourse([{ name: "good", refs: 1 }]);
+    const respond = responder();
+    // Generates, in order: integral A, integral A again (a repeat), integral B. The number leads so the choices follow it.
+    const integrals = [
+      "1. $\\iint_R xy^2 \\, dA$ with $0 \\le x \\le 3$",
+      "1. $\\iint_R xy^2 \\, dA$ with $0 \\le x \\le 3$",
+      "2. $\\int_0^3 e^{2t} \\, dt$ with $k = 7$",
+    ];
+    let made = 0;
+    const requests: AskRequest[] = [];
+    const ask: Ask = async (request) => {
+      requests.push(request);
+      const text = textOf(request);
+      return request.step === "generate" ? blockReply(`Compute ${integrals[made++]}.`) : respond(request.step, text);
+    };
+    const report = await runGentest(db, args(tmpDir(), { typeIds, perType: 2 }), ask);
+    expect(report).toMatchObject({ blocks: 2, served: 2, attempts: 3, discards: { repeat: 1, disagreed: 0 } });
+    expectTotalsAddUp(report);
+    // The repeat never reached the verifier: 3 generates and 2 verifies.
+    expect(requests.map((r) => r.step)).toEqual(["generate", "verify", "generate", "generate", "verify"]);
   });
 
   it("an error other than the ceiling stops the run, writes run.json and blocks.md with stopped error, then rethrows", async () => {
@@ -404,7 +429,7 @@ describe("runGentest", () => {
       expect(question).toContain("/f/a.png");
       expect(question).toContain(`Setup number ${i + 1}.`);
       expect(question).toContain("Pick one.");
-      expect(question).toMatch(/A\. \$1\$\s+B\. \$2\$\s+C\. \$3\$\s+D\. \$4\$/);
+      expect(question).toMatch(new RegExp(`A\\. \\$${i + 1}1\\$\\s+B\\. \\$${i + 1}2\\$\\s+C\\. \\$3\\$\\s+D\\. \\$${i + 1}4\\$`));
       expect(question).toContain("Find $y$.");
       for (const secret of ["STEP-SECRET", "DECIDE-SECRET", "MISTAKE-", "VALUE-STEP"]) expect(question).not.toContain(secret);
       for (const shown of ["C. $3$", "STEP-SECRET", "DECIDE-SECRET", "MISTAKE-1", "VALUE-STEP", "2"]) expect(key).toContain(shown);

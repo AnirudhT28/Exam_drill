@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GENERATE_VERSION, generateBlock } from "../src/drill/generate.js";
+import { GENERATE_VERSION, generateBlock, summaryOf } from "../src/drill/generate.js";
 import { BLOCK_SCHEMA } from "../src/drill/block.js";
 import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../src/types.js";
 import { FakeAskSeq } from "./fixtures.js";
@@ -14,7 +14,7 @@ const question = (n: number, parts: StoredPart[] = [part()]): StoredQuestion => 
 const figure = (over: Partial<StoredFigure> = {}): StoredFigure => ({
   id: 1, questionId: 1, partId: null, position: 0, page: 1, box: [0, 0, 1, 1], startBox: [0, 0, 1, 1], source: "region",
   slots: [], verdict: "ok", reason: null, imagePath: "/tmp/fig.png", printed: ["$5$ m", "$A$"], description: "A beam on two supports.",
-  marked: false, ...over,
+  marked: false, excluded: false, ...over,
 });
 const source = (over: Partial<GenerationSource> = {}): GenerationSource => ({
   typeId: 1, typeName: "Beams", topicName: "Statics", toolkit: ["sum of moments is zero"], usualMistakes: ["wrong sign"],
@@ -30,7 +30,7 @@ async function run(over: Partial<Parameters<typeof generateBlock>[0]> = {}) {
 describe("generateBlock", () => {
   it("is a versioned generate step with the block schema, returning the raw reply", async () => {
     const { request, reply } = await run();
-    expect(GENERATE_VERSION).toBe(1);
+    expect(GENERATE_VERSION).toBe(2);
     expect(request).toMatchObject({ step: "generate", courseId: 7, schema: BLOCK_SCHEMA, effort: "medium" });
     expect(reply).toEqual({ setup: "s", parts: [] });
   });
@@ -64,5 +64,19 @@ describe("generateBlock", () => {
     const { text } = await run({ difficulty: "stretch", avoid: ["a beam of length 5 m"] });
     for (const piece of ["Statics", "Beams", "sum of moments is zero", "wrong sign", "stretch", "a beam of length 5 m"]) expect(text).toContain(piece);
     expect((await run({ avoid: [] })).text).toContain("exam");
+  });
+
+  it("avoid entries are the setup and prompts, cut to 400 characters", () => {
+    const block = { setup: "Setup $a+b$.", parts: [
+      { label: "a", prompt: "First?", kind: "value" as const, answer: 1, unit: "", tolerance: 0.02, steps: ["SECRET"], decidingStep: "SECRET" },
+      { label: "b", prompt: "Second?", kind: "expression" as const, answer: "KEY", steps: ["SECRET"], decidingStep: "SECRET" },
+    ] };
+    expect(summaryOf(block)).toBe("Setup $a+b$. First? Second?");
+    expect(summaryOf({ ...block, setup: "x".repeat(500) })).toHaveLength(400);
+  });
+
+  it("the instructions tell the model to differ from every question already asked", async () => {
+    const { text } = await run();
+    expect(text).toContain("The list of questions already asked shows what this student has seen: use a different function, region, curve or set of numbers from every one of them, not the same one reworded.");
   });
 });

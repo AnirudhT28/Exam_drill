@@ -4,14 +4,15 @@ import { openDb } from "./db/open.js";
 import { courseByName } from "./db/records.js";
 import { exportSpikeShape } from "./ingest/export.js";
 import { ingestCourse } from "./ingest/pipeline.js";
-import { makeAsk } from "./llm/ask.js";
+import { isCeiling, makeAsk, setCeiling } from "./llm/ask.js";
 import { folderNameOf, runGentest } from "./measure/gentest.js";
 
 const USAGE = `\
 usage:
   npm run ingest -- --course "<name>" <blank.pdf>... [--pair <blank.pdf>=<solution.pdf>]... [--data <dir>]
   npm run export -- --course "<name>" --out <file> [--data <dir>]
-  npm run gentest -- --course "<name>" [--types 6] [--per-type 4] [--type-ids 3,7,9] [--plant] [--out <dir>] [--data <dir>]`;
+  npm run gentest -- --course "<name>" [--types 6] [--per-type 4] [--type-ids 3,7,9] [--plant] [--out <dir>] [--data <dir>]
+  npm run ceiling -- <dollars> [--data <dir>]`;
 
 type Args = {
   course: string | null; data: string; out: string | null; pairs: Array<{ blank: string; solution: string }>; files: string[];
@@ -54,8 +55,35 @@ function parse(argv: string[]): Args {
   return args;
 }
 
+/** `ceiling <dollars> [--data <dir>]`: sets the monthly spend limit. */
+function ceiling(argv: string[]): number {
+  let data = "data";
+  const amounts: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--data") {
+      const next = argv[++i];
+      if (next === undefined) throw new UsageError("--data needs a value");
+      data = next;
+    } else if (arg.startsWith("--")) throw new UsageError(`unknown option ${arg}`);
+    else amounts.push(arg);
+  }
+  if (amounts.length !== 1) throw new UsageError("give the monthly spend limit in dollars, once");
+  const text = amounts[0]!;
+  const dollars = Number(text);
+  if (!/^\d+(\.\d{1,2})?$/.test(text) || !isCeiling(dollars)) {
+    throw new UsageError(`the limit takes dollars from 1 to 500, to the cent, got "${text}"`);
+  }
+  const dataDir = resolve(data);
+  mkdirSync(dataDir, { recursive: true });
+  setCeiling(openDb(join(dataDir, "exam-drill.sqlite")), dollars);
+  console.log(`monthly spend limit: $${dollars.toFixed(2)}`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === "ceiling") return ceiling(rest);
   const args = parse(rest);
   if (args.course === null) throw new UsageError("--course is required");
   const dataDir = resolve(args.data);
