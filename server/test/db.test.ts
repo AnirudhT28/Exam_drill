@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
   addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
-  lastFigureOfType, levelsOf, markServed, questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
+  lastFigureOfType, levelsOf, markServed, focusOf, questionsOfCourse, setFocus, skipQuestion, questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
   setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
@@ -285,14 +285,14 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(1);
+    expect(db.pragma("user_version", { simple: true })).toBe(2);
     expect(courseByName(db, "c")?.id).toBe(1);
     expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
     db.close();
 
     const again = openDb(path);
-    expect(again.pragma("user_version", { simple: true })).toBe(1);
+    expect(again.pragma("user_version", { simple: true })).toBe(2);
     expect(courseByName(again, "c")?.id).toBe(1);
     again.close();
   });
@@ -313,8 +313,32 @@ describe("migrations", () => {
 
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
-    expect(db.pragma("user_version", { simple: true })).toBe(1);
+    expect(db.pragma("user_version", { simple: true })).toBe(2);
     expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT count(*) AS n FROM course_focus").get()).toEqual({ n: 0 });
+  });
+
+  it("migrates a version-1 database with drill progress: questions and levels are kept, none is skipped or requested", () => {
+    const path = join(tmpDir(), "v1.db");
+    const old = new Database(path);
+    old.exec(schemaSql);
+    old.exec(readFileSync(new URL("../src/db/migrations/001-drill.sql", import.meta.url), "utf8"));
+    old.pragma("user_version = 1");
+    old.exec(`INSERT INTO course (id, name, created_at) VALUES (1, 'c', 't');
+      INSERT INTO topic (id, course_id, name, toolkit_json, usual_mistakes_json) VALUES (1, 1, 'T', '[]', '[]');
+      INSERT INTO question_type (id, topic_id, name) VALUES (1, 1, 'ty');
+      INSERT INTO question (id, course_id, topic_id, type_id, difficulty, block_json, status, created_at, served_at, seconds_to_produce)
+        VALUES (1, 1, 1, 1, 'exam', '{"setup":"s","parts":[]}', 'served', 't1', 't2', 4), (2, 1, 1, 1, 'easy', '{"setup":"r","parts":[]}', 'ready', 't3', NULL, 5);
+      INSERT INTO topic_level (course_id, topic_id, level, streak_json) VALUES (1, 1, 3, '[]')`);
+    old.close();
+
+    const db = openDb(path);
+    expect(db.pragma("user_version", { simple: true })).toBe(2);
+    expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, block: { setup: "s" } });
+    expect(questionById(db, 2)).toMatchObject({ status: "ready", skippedAt: null, requested: false });
+    expect(levelsOf(db, 1)[0]).toMatchObject({ level: 3 });
+    expect(focusOf(db, 1)).toEqual([]);
+    db.close();
   });
 });
 
@@ -349,8 +373,8 @@ describe("generated questions", () => {
     const id = add(s, "one", 1);
     expect(questionById(s.db, id)).toEqual({
       id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, figureId: null, difficulty: "exam", block: block("one"),
-      status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, secondsToProduce: 3.5,
-      answers: null, result: null,
+      status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false,
+      secondsToProduce: 3.5, answers: null, result: null,
     });
     expect(questionById(s.db, 999)).toBeNull();
     expect(currentQuestion(s.db, s.course.id)).toBeNull();
@@ -447,6 +471,58 @@ describe("generated questions", () => {
     expect(() => replaceMap(s.db, s.course.id, { topics: [] })).toThrow(DrillProgressExists);
     replaceMap(s.db, s.course.id, { topics: [] }, { discardProgress: true });
     expect(s.db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
+  });
+
+  it("skipQuestion puts a served question back to ready with the time it was skipped, and refuses any other status", () => {
+    const s = seedDrill();
+    const id = add(s, "one", 1);
+    expect(skipQuestion(s.db, id, at(2))).toBe(false);
+    expect(questionById(s.db, id)).toMatchObject({ status: "ready", skippedAt: null });
+    markServed(s.db, id, at(3));
+    expect(skipQuestion(s.db, id, at(4))).toBe(true);
+    expect(questionById(s.db, id)).toMatchObject({ status: "ready", skippedAt: at(4).toISOString(), servedAt: at(3).toISOString() });
+    expect(skipQuestion(s.db, id, at(5))).toBe(false);
+    // Still a ready question; the session decides what is served.
+    expect(readyQuestions(s.db, s.course.id).map((q) => q.id)).toEqual([id]);
+    markServed(s.db, id, at(6));
+    expect(commitQuestion(s.db, id, [], {}, at(7))).toBe(true);
+    expect(skipQuestion(s.db, id, at(8))).toBe(false);
+    expect(questionById(s.db, id)?.status).toBe("committed");
+  });
+
+  it("addQuestion stores whether the block was asked for", () => {
+    const s = seedDrill();
+    const id = addQuestion(s.db, {
+      courseId: s.course.id, topicId: s.t1, typeId: s.ty1, figureId: null, difficulty: "exam", block: block("asked"), secondsToProduce: 1,
+      createdAt: at(1), requested: true,
+    });
+    expect(questionById(s.db, id)?.requested).toBe(true);
+    expect(questionById(s.db, add(s, "plain", 2))?.requested).toBe(false);
+  });
+
+  it("questionsOfCourse lists every question of the course, of every status, newest first", () => {
+    const s = seedDrill();
+    const a = add(s, "a", 1);
+    const b = add(s, "b", 2, "t2");
+    const c = add(s, "c", 3);
+    markServed(s.db, a, at(4));
+    reportQuestion(s.db, a);
+    markServed(s.db, b, at(5));
+    expect(questionsOfCourse(s.db, s.course.id).map((q) => [q.id, q.status])).toEqual([[c, "ready"], [b, "served"], [a, "reported"]]);
+    expect(questionsOfCourse(s.db, 999)).toEqual([]);
+  });
+
+  it("the focus is stored per course, replaced as a whole, and cleared by an empty list", () => {
+    const s = seedDrill();
+    const other = createCourse(s.db, "c2");
+    expect(focusOf(s.db, s.course.id)).toEqual([]);
+    setFocus(s.db, s.course.id, [s.t2, s.t1, s.t2]);
+    expect(focusOf(s.db, s.course.id)).toEqual([s.t1, s.t2]);
+    expect(focusOf(s.db, other.id)).toEqual([]);
+    setFocus(s.db, s.course.id, [s.t2]);
+    expect(focusOf(s.db, s.course.id)).toEqual([s.t2]);
+    setFocus(s.db, s.course.id, []);
+    expect(focusOf(s.db, s.course.id)).toEqual([]);
   });
 
   it("deleting the course removes its questions and levels", () => {

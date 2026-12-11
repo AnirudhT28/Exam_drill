@@ -406,7 +406,8 @@ function questionRow(r: Row): QuestionRow {
   return {
     id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
-    createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, secondsToProduce: r.seconds_to_produce,
+    createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1,
+    secondsToProduce: r.seconds_to_produce,
     answers: parse<unknown>(r.answers_json), result: parse<unknown>(r.result_json),
   };
 }
@@ -416,13 +417,16 @@ export function addQuestion(
   db: Db,
   row: {
     courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
-    block: Block; secondsToProduce: number; createdAt: Date;
+    block: Block; secondsToProduce: number; createdAt: Date; requested?: boolean;
   },
 ): number {
   const info = db.prepare(
-    `INSERT INTO question (course_id, topic_id, type_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce)
-     VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?)`,
-  ).run(row.courseId, row.topicId, row.typeId, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce);
+    `INSERT INTO question (course_id, topic_id, type_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce, requested)
+     VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`,
+  ).run(
+    row.courseId, row.topicId, row.typeId, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce,
+    row.requested === true ? 1 : 0,
+  );
   return Number(info.lastInsertRowid);
 }
 
@@ -444,6 +448,16 @@ export function readyQuestions(db: Db, courseId: number): QuestionRow[] {
 
 export function markServed(db: Db, id: number, at: Date): void {
   db.prepare("UPDATE question SET status = 'served', served_at = ? WHERE id = ?").run(at.toISOString(), id);
+}
+
+/** Puts a served block back to ready, noting when it was skipped; false (and no change) from any other status. */
+export function skipQuestion(db: Db, id: number, at: Date): boolean {
+  return db.prepare("UPDATE question SET status = 'ready', skipped_at = ? WHERE id = ? AND status = 'served'").run(at.toISOString(), id).changes === 1;
+}
+
+/** Every generated question of the course, of any status, newest first. */
+export function questionsOfCourse(db: Db, courseId: number): QuestionRow[] {
+  return (db.prepare("SELECT * FROM question WHERE course_id = ? ORDER BY created_at DESC, id DESC").all(courseId) as Row[]).map(questionRow);
 }
 
 /** Commits a served block with its answers and result; false (and no change) from any other status. */
@@ -522,6 +536,22 @@ export function setLevel(db: Db, courseId: number, topicId: number, level: numbe
     `INSERT INTO topic_level (course_id, topic_id, level, streak_json) VALUES (?, ?, ?, ?)
      ON CONFLICT (course_id, topic_id) DO UPDATE SET level = excluded.level, streak_json = excluded.streak_json`,
   ).run(courseId, topicId, level, json(streak));
+}
+
+// ---- focus ----
+
+/** The topics the student chose to drill, by id; empty means every topic. */
+export function focusOf(db: Db, courseId: number): number[] {
+  return (db.prepare("SELECT topic_id FROM course_focus WHERE course_id = ? ORDER BY topic_id").all(courseId) as Row[]).map((r) => r.topic_id as number);
+}
+
+/** Replaces the course's focus; an empty list clears it. */
+export function setFocus(db: Db, courseId: number, topicIds: number[]): void {
+  db.transaction(() => {
+    db.prepare("DELETE FROM course_focus WHERE course_id = ?").run(courseId);
+    const insert = db.prepare("INSERT OR IGNORE INTO course_focus (course_id, topic_id) VALUES (?, ?)");
+    for (const topicId of topicIds) insert.run(courseId, topicId);
+  })();
 }
 
 // ---- figure review ----

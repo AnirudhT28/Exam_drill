@@ -36,5 +36,9 @@ export type QuestionStatus = "ready" | "served" | "committed" | "reported";
 export type QuestionRow = {
   id: number; courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
   block: Block; status: QuestionStatus; createdAt: string; servedAt: string | null; committedAt: string | null;
+  /** When the student last skipped it; a skipped ready question is only opened by choice. */
+  skippedAt: string | null;
+  /** Produced because the student asked for its question type. */
+  requested: boolean;
   secondsToProduce: number; answers: unknown | null; result: unknown | null;
 };
