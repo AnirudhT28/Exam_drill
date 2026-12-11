@@ -31,7 +31,7 @@ describe("questions view", () => {
     await shown();
     await waitFor(() => expect(document.activeElement).toBe(heading()));
     const topics = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(topics).toEqual(["Flux, Stokes and Divergence", "Multiple integrals"]);
+    expect(topics).toEqual(["Prepare a set for later", "Flux, Stokes and Divergence", "Multiple integrals"]);
     expect(screen.getAllByText("Level 2 of 5")).toHaveLength(2);
     expect(screen.getByText("15% of the exam")).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Focus on Multiple integrals" })).toHaveProperty("checked", false);

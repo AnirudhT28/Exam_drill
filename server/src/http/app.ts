@@ -7,6 +7,7 @@ import {
 } from "../db/records.js";
 import type { Answer } from "../drill/grade.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
+import { LIKELY_EACH, SET_MAX, type Sets } from "../drill/sets.js";
 import { isCeiling, OverCeiling, setCeiling, type Ask } from "../llm/ask.js";
 
 export type AppOptions = {
@@ -15,6 +16,8 @@ export type AppOptions = {
   port?: number;
   /** Figure images are served only from inside this folder; when absent the check is skipped. */
   dataDir?: string;
+  /** Prepares sets of questions at half price; when absent the set routes answer 404. */
+  sets?: Sets;
 };
 
 const LOCAL_NAMES = new Set(["127.0.0.1", "localhost"]);
@@ -211,6 +214,25 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     const result = session.request(id, integerField(await bodyOf(c), "typeId"));
     if ("error" in result) throw new BadBody("typeId must name a question type of this course that is not excluded and can be generated");
     return c.json(forPage(result));
+  });
+
+  const setOf = (sets: Sets, id: number) => ({ set: sets.status(id), max: SET_MAX, fits: sets.fits(), likelyEach: LIKELY_EACH });
+
+  /** The newest set of questions prepared at half price, and how many a new one may hold. */
+  api.get("/courses/:id/set", (c) => {
+    const id = courseOf(c);
+    return id === null || !opts.sets ? notFound(c) : c.json(setOf(opts.sets, id));
+  });
+
+  /** Sends up to `count` questions to be written and checked at half price; they are ready within a day, usually within hours. */
+  api.post("/courses/:id/set", async (c) => {
+    const id = courseOf(c);
+    if (id === null || !opts.sets) return notFound(c);
+    const count = integerField(await bodyOf(c), "count");
+    if (count < 1 || count > SET_MAX) throw new BadBody(`count must be from 1 to ${SET_MAX}`);
+    const result = await opts.sets.start(id, count);
+    if (!("error" in result)) return c.json(setOf(opts.sets, id));
+    return c.json({ ...result, ...setOf(opts.sets, id) }, result.error === "over ceiling" ? 402 : 409);
   });
 
   api.post("/courses/:id/next", (c) => {

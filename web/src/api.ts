@@ -56,11 +56,20 @@ export type ListedQuestion = {
 };
 export type ListedType = {
   typeId: number; name: string; canGenerate: boolean;
-  why: "excluded" | "no reference questions" | "no usable figure" | "could not produce a question just now" | null;
+  why: "excluded" | "no reference questions" | "no usable figure" | "every figure used" | "could not produce a question just now" | null;
   questions: ListedQuestion[];
 };
 export type ListedTopic = { topicId: number; name: string; level: number; share: number; focused: boolean; types: ListedType[] };
 export type QuestionList = { topics: ListedTopic[]; preparing: { typeId: number; topicId: number } | null };
+
+/** A set of questions prepared ahead at half price. `planned` is how many it is writing; `dropped` did not pass. */
+export type SetStatus = {
+  id: number; stage: "writing" | "checking" | "done" | "stopped"; asked: number; planned: number; ready: number; dropped: number;
+  startedAt: string; finishedAt: string | null;
+};
+/** The newest set, the most questions a set may hold, how many the spend limit leaves room for, and the likely dollars for each. */
+export type SetInfo = { set: SetStatus | null; max: number; fits: number; likelyEach: number };
+export type StartSetResult = { state: "started" | "already preparing" | "nothing to prepare" | "over ceiling"; info: SetInfo };
 
 export type Spend = { ceiling: number; spentThisMonth: number };
 
@@ -79,6 +88,10 @@ export interface Api {
   open(courseId: number, questionId: number): Promise<OpenResult>;
   /** Asks for a new question of one type; it is prepared next and comes after the one being answered. */
   request(courseId: number, typeId: number): Promise<NextResult>;
+  /** The set of questions being prepared ahead, or the last one. */
+  set(courseId: number): Promise<SetInfo>;
+  /** Sends `count` questions to be prepared ahead at half price. */
+  startSet(courseId: number, count: number): Promise<StartSetResult>;
   commit(courseId: number, questionId: number, answers: Answer[]): Promise<CommitResult>;
   selfMark(courseId: number, questionId: number, label: string, right: boolean): Promise<SelfMarkResult>;
   report(courseId: number, questionId: number): Promise<{ ok: boolean }>;
@@ -123,6 +136,12 @@ export const httpApi: Api = {
     return r.json;
   },
   request: async (id, typeId) => (await call<NextResult>("POST", `/courses/${id}/request`, { typeId })).json,
+  set: async (id) => (await call<SetInfo>("GET", `/courses/${id}/set`)).json,
+  async startSet(id, count) {
+    const r = await call<SetInfo & { error?: StartSetResult["state"] }>("POST", `/courses/${id}/set`, { count }, [402, 409]);
+    const { error, ...info } = r.json;
+    return { state: error ?? "started", info };
+  },
   async commit(id, questionId, answers) {
     const r = await call<Feedback>("POST", `/courses/${id}/commit`, { questionId, answers }, [402, 409]);
     if (r.status === 402) return { state: "over ceiling" };

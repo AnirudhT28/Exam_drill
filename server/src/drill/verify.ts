@@ -1,4 +1,4 @@
-import type { Ask, Content } from "../llm/ask.js";
+import type { Ask, AskRequest, Content } from "../llm/ask.js";
 import { normalLabel } from "../ingest/labels.js";
 import type { Block, Part } from "./block.js";
 import { judgeEquivalent } from "./judge.js";
@@ -114,17 +114,20 @@ function showPart(part: Part, order: number[]): string {
   return lines.join("\n");
 }
 
-/** A second, independent request solves the block from what a student would see: no key, steps or mistakes. */
-export async function verifyBlock(args: { block: Block; figurePath: string | null; seed: number; courseId: number; ask: Ask }): Promise<Verification> {
-  const { block, figurePath, seed, courseId, ask } = args;
+/** The request that solves the block from what a student would see (no key, steps or mistakes), and the shown order of each part's choices. */
+export function verifyRequest(args: { block: Block; figurePath: string | null; seed: number; courseId: number }): { request: AskRequest; order: number[][] } {
+  const { block, figurePath, seed, courseId } = args;
   const order = block.parts.map((part, i) => (part.kind === "choice" ? shuffled(part.choices.length, seed, i) : []));
   const text = [INSTRUCTIONS, `Setup: ${block.setup}`, ...block.parts.map((p, i) => showPart(p, order[i] ?? []))].join("\n\n");
   const content: Content = [];
   if (figurePath) content.push({ type: "image", path: figurePath });
   content.push({ type: "text", text });
-  const reply = (await ask({ step: "verify", courseId, content, schema: VERIFY_SCHEMA })) as {
-    parts?: Array<Record<string, unknown>>; figure_conflict?: unknown;
-  } | null;
+  return { request: { step: "verify", courseId, content, schema: VERIFY_SCHEMA }, order };
+}
+
+/** The verifier's reply as a Verification; a malformed reply gives missing fields, which `compareBlock` reports. */
+export function readVerification(raw: unknown, order: number[][]): Verification {
+  const reply = raw as { parts?: Array<Record<string, unknown>>; figure_conflict?: unknown } | null;
   const parts = Array.isArray(reply?.parts) ? reply.parts : [];
   return {
     parts: parts.map((p) => ({
@@ -135,6 +138,12 @@ export async function verifyBlock(args: { block: Block; figurePath: string | nul
     figureConflict: typeof reply?.figure_conflict === "string" ? reply.figure_conflict : "",
     order,
   };
+}
+
+/** A second, independent request solves the block from what a student would see: no key, steps or mistakes. */
+export async function verifyBlock(args: { block: Block; figurePath: string | null; seed: number; courseId: number; ask: Ask }): Promise<Verification> {
+  const { request, order } = verifyRequest(args);
+  return readVerification(await args.ask(request), order);
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

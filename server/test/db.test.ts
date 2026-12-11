@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
   addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
-  lastFigureOfType, levelsOf, markServed, focusOf, questionsOfCourse, setFocus, skipQuestion, questionById, questionCount, readyQuestions, reportQuestion, servedBlocksOfType, setFigureExcluded, setLevel,
+  figureUses, markFigureUsedUp, usedUpFigures, blocksOfType, levelsOf, markServed, focusOf, questionsOfCourse, setFocus, skipQuestion, questionById, questionCount, readyQuestions, reportQuestion, setFigureExcluded, setLevel,
   setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
@@ -285,14 +285,14 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(2);
+    expect(db.pragma("user_version", { simple: true })).toBe(3);
     expect(courseByName(db, "c")?.id).toBe(1);
     expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
     db.close();
 
     const again = openDb(path);
-    expect(again.pragma("user_version", { simple: true })).toBe(2);
+    expect(again.pragma("user_version", { simple: true })).toBe(3);
     expect(courseByName(again, "c")?.id).toBe(1);
     again.close();
   });
@@ -313,7 +313,7 @@ describe("migrations", () => {
 
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
-    expect(db.pragma("user_version", { simple: true })).toBe(2);
+    expect(db.pragma("user_version", { simple: true })).toBe(3);
     expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM course_focus").get()).toEqual({ n: 0 });
   });
@@ -333,7 +333,7 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(2);
+    expect(db.pragma("user_version", { simple: true })).toBe(3);
     expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, block: { setup: "s" } });
     expect(questionById(db, 2)).toMatchObject({ status: "ready", skippedAt: null, requested: false });
     expect(levelsOf(db, 1)[0]).toMatchObject({ level: 3 });
@@ -425,20 +425,6 @@ describe("generated questions", () => {
     markServed(s.db, b, at(3));
     markServed(s.db, a, at(4));
     expect(currentQuestion(s.db, s.course.id)?.id).toBe(a);
-  });
-
-  it("servedBlocksOfType lists shown blocks newest first and leaves out ready ones", () => {
-    const s = seedDrill();
-    const a = add(s, "a", 1);
-    const b = add(s, "b", 2);
-    const c = add(s, "c", 3);
-    add(s, "ready", 4);
-    add(s, "other type", 5, "t2");
-    markServed(s.db, a, at(10));
-    markServed(s.db, b, at(20));
-    markServed(s.db, c, at(15));
-    reportQuestion(s.db, c);
-    expect(servedBlocksOfType(s.db, s.course.id, s.ty1).map((b) => b.setup)).toEqual(["b", "c", "a"]);
   });
 
   it("lastTopics gives topic ids of the latest blocks, newest first, of any status", () => {
@@ -614,14 +600,14 @@ describe("figure exclusion", () => {
     expect(db.prepare("SELECT count(*) AS n FROM figure WHERE excluded = 1").get()).toEqual({ n: 1 });
   });
 
-  it("questionCount counts every status, and lastFigureOfType gives the newest question's figure of the type", () => {
+  it("questionCount counts every status; figureUses counts a type's questions per figure; a used-up figure is remembered", () => {
     const { db, course, ids, typeId } = figureSeed();
     const topicId = mapOf(db, course.id).topics[0]!.id;
     const q = (figureId: number | null, n: number) => addQuestion(db, {
       courseId: course.id, topicId, typeId, figureId, difficulty: "exam", block: block(`b${n}`), secondsToProduce: 1, createdAt: at(n),
     });
     expect(questionCount(db, course.id)).toBe(0);
-    expect(lastFigureOfType(db, course.id, typeId)).toBeNull();
+    expect(figureUses(db, course.id, typeId).size).toBe(0);
     const first = q(ids[1], 1);
     q(ids[0], 2);
     q(null, 3);
@@ -629,8 +615,14 @@ describe("figure exclusion", () => {
     reportQuestion(db, first);
     expect(questionCount(db, course.id)).toBe(3);
     expect(questionCount(db, 999)).toBe(0);
-    expect(lastFigureOfType(db, course.id, typeId)).toBe(ids[0]);
-    expect(lastFigureOfType(db, course.id, typeId + 1)).toBeNull();
+    q(ids[0], 5);
+    expect([...figureUses(db, course.id, typeId)].sort()).toEqual([[ids[0], 2], [ids[1], 1]].sort());
+    expect(figureUses(db, course.id, typeId + 1).size).toBe(0);
+    expect(blocksOfType(db, course.id, typeId).map((b) => b.setup)).toEqual(["b5", "b3", "b2", "b1"]);
+    expect(usedUpFigures(db, typeId).size).toBe(0);
+    markFigureUsedUp(db, typeId, ids[0]!);
+    markFigureUsedUp(db, typeId, ids[0]!);
+    expect([...usedUpFigures(db, typeId)]).toEqual([ids[0]]);
   });
 
   it("figuresForReview lists flagged verdicts first, then by id, with paper, question and exclusion", () => {

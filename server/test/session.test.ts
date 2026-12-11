@@ -72,6 +72,9 @@ class DrillAsk {
   maxInFlight = 0;
   overCeiling = false;
   failTypes = new Set<string>();
+  /** Types whose next generated block is a copy of the type's last one. */
+  repeatTypes = new Set<string>();
+  private last = new Map<string, unknown>();
   /** Types whose verifier answers part b with another value. */
   disagreeTypes = new Set<string>();
   error: Error | null = null;
@@ -118,12 +121,13 @@ class DrillAsk {
     const topic = /^Topic: (.*)$/m.exec(text)![1]!;
     const type = /^Question type: (.*)$/m.exec(text)![1]!;
     if (this.failTypes.has(type)) return { setup: "s", parts: [] };
+    if (this.repeatTypes.has(type) && this.last.has(type)) return structuredClone(this.last.get(type));
     const n = ++this.made;
     const value = 10 + n;
     const setup = `${topic} block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`;
     this.keys.set(setup, { value, disagree: this.disagreeTypes.has(type) });
     const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
-    return {
+    const reply = {
       setup,
       parts: [
         {
@@ -136,6 +140,8 @@ class DrillAsk {
         },
       ],
     };
+    this.last.set(type, reply);
+    return structuredClone(reply);
   }
 
   private verify(text: string): unknown {
@@ -531,6 +537,29 @@ describe("drill session", () => {
     }
     const [f1, f2] = w.figureIds;
     expect(shown).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }, { id: f2 }]);
+  });
+
+  it("a repeat on a used figure costs one request: the figure is used up, nothing is reported, and the type ends when no figure is left", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }], 2);
+    const s = await started(w);
+    await s.session.idle();
+    const [f1, f2] = w.figureIds;
+    expect([s.first.figure, ...readyQuestions(w.db, w.courseId).map((q) => ({ id: q.figureId }))]).toEqual([{ id: f1 }, { id: f2 }, { id: f1 }]);
+    // From now on every new block of the type copies the last one.
+    s.fake.repeatTypes.add("ty1");
+    const before = s.fake.generated.length;
+    await answer(s, (id) => right(w.db, id));
+    await answer(s, (id) => right(w.db, id));
+    // Two requests in all: one repeat on each figure, no retries on a figure that has nothing new to give.
+    expect(s.fake.generated.length - before).toBe(2);
+    expect(s.session.questions(w.courseId).topics[0]!.types[0]).toMatchObject({ canGenerate: false, why: "every figure used" });
+    // The block already prepared is still served.
+    expect(s.session.next(w.courseId).state).toBe("block");
+    // A restart does not pay for the same discovery again.
+    const again = makeSession(w.db, s.fake.ask, s.now);
+    again.next(w.courseId);
+    await again.idle();
+    expect(s.fake.generated.length - before).toBe(2);
   });
 
   it("before commit, nothing of the figure's description leaves the session", async () => {

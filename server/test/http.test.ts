@@ -14,6 +14,7 @@ import {
 } from "../src/db/records.js";
 import { makeSession } from "../src/drill/session.js";
 import type { Feedback, NextResult } from "../src/drill/session.js";
+import type { SetStatus, Sets, StartResult } from "../src/drill/sets.js";
 import { makeApp } from "../src/http/app.js";
 import { makeAsk, OverCeiling, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
@@ -88,7 +89,7 @@ async function world(imagePath: string | null = "/fig.png") {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-function setup(w: World, fake = new FakeDrill(), opts: { webDir?: string; port?: number; dataDir?: string } = {}) {
+function setup(w: World, fake = new FakeDrill(), opts: { webDir?: string; port?: number; dataDir?: string; sets?: Sets } = {}) {
   const logs: string[] = [];
   const app = makeApp(w.db, fake.ask, { ...opts, log: (line) => logs.push(line) });
   const call = async (method: string, path: string, body?: unknown) => {
@@ -714,6 +715,71 @@ describe("http api", () => {
       expect(t2.types.map((t: { name: string; canGenerate: boolean; why: string | null }) => [t.name, t.canGenerate, t.why]))
         .toEqual([["ty2", true, null], ["ty2 none", false, "no reference questions"]]);
       expect(r.json.preparing === null || typeof r.json.preparing.typeId === "number").toBe(true);
+    });
+  });
+
+  describe("sets prepared ahead", () => {
+    const status: SetStatus = { id: 1, stage: "writing", asked: 5, planned: 4, ready: 0, dropped: 0, startedAt: "2026-12-11T20:00:00.000Z", finishedAt: null };
+    function fakeSets(result: StartResult) {
+      const asked: Array<[number, number]> = [];
+      let current: SetStatus | null = null;
+      const sets: Sets = {
+        fits: () => 7,
+        status: () => current,
+        tick: async () => {},
+        start: async (courseId, count) => {
+          asked.push([courseId, count]);
+          if (!("error" in result)) current = result;
+          return result;
+        },
+      };
+      return { sets, asked };
+    }
+
+    it("GET gives the newest set with the limits; POST starts one and returns the same shape", async () => {
+      const w = await world();
+      const f = fakeSets(status);
+      const s = setup(w, new FakeDrill(), { sets: f.sets });
+      const before = await s.call("GET", `/courses/${w.courseId}/set`);
+      expect(before.status).toBe(200);
+      expect(before.json).toEqual({ set: null, max: 40, fits: 7, likelyEach: 0.06 });
+      const made = await s.call("POST", `/courses/${w.courseId}/set`, { count: 5 });
+      expect(made.status).toBe(200);
+      expect(made.json).toEqual({ set: status, max: 40, fits: 7, likelyEach: 0.06 });
+      expect(f.asked).toEqual([[w.courseId, 5]]);
+      expect((await s.call("GET", `/courses/${w.courseId}/set`)).json.set).toEqual(status);
+    });
+
+    it("a count that is not a whole number from 1 to 40 is 400 and starts nothing", async () => {
+      const w = await world();
+      const f = fakeSets(status);
+      const s = setup(w, new FakeDrill(), { sets: f.sets });
+      for (const count of [0, 41, 2.5, "5", null, undefined]) {
+        expect((await s.call("POST", `/courses/${w.courseId}/set`, { count })).status).toBe(400);
+      }
+      expect(f.asked).toEqual([]);
+    });
+
+    it("a refusal keeps its reason: 402 with what fits for the spend limit, 409 for the others", async () => {
+      const w = await world();
+      const over = await setup(w, new FakeDrill(), { sets: fakeSets({ error: "over ceiling", fits: 3 }).sets }).call("POST", `/courses/${w.courseId}/set`, { count: 9 });
+      expect(over.status).toBe(402);
+      expect(over.json).toEqual({ error: "over ceiling", set: null, max: 40, fits: 7, likelyEach: 0.06 });
+      for (const error of ["already preparing", "nothing to prepare"] as const) {
+        const r = await setup(w, new FakeDrill(), { sets: fakeSets({ error }).sets }).call("POST", `/courses/${w.courseId}/set`, { count: 9 });
+        expect(r.status).toBe(409);
+        expect(r.json.error).toBe(error);
+      }
+    });
+
+    it("an unknown course, or a server started without sets, is 404", async () => {
+      const w = await world();
+      const withSets = setup(w, new FakeDrill(), { sets: fakeSets(status).sets });
+      expect((await withSets.call("GET", "/courses/999/set")).status).toBe(404);
+      expect((await withSets.call("POST", "/courses/999/set", { count: 3 })).status).toBe(404);
+      const without = setup(w);
+      expect((await without.call("GET", `/courses/${w.courseId}/set`)).status).toBe(404);
+      expect((await without.call("POST", `/courses/${w.courseId}/set`, { count: 3 })).status).toBe(404);
     });
   });
 });

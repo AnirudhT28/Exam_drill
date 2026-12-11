@@ -6,6 +6,7 @@ import {
 import { BlockHead } from "./Drill";
 import { Feedback, letter, tally } from "./Feedback";
 import { MathText } from "./MathText";
+import { PrepareSet } from "./PrepareSet";
 import { drilling, FocusBox, FocusLine, percent } from "./SkillMap";
 
 const MAX_LEVEL = 5;
@@ -17,6 +18,7 @@ const WHY: Record<NonNullable<ListedType["why"]>, string> = {
   excluded: "This type is excluded.",
   "no reference questions": "No past-paper questions of this type.",
   "no usable figure": "No usable figure for this type.",
+  "every figure used": "Every figure of this type already has a question. Another on the same figures would repeat one.",
   "could not produce a question just now": "No question of this type could be prepared just now. It can be tried again after the drill server restarts.",
 };
 
@@ -173,6 +175,11 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
     document.documentElement.scrollTop = 0;
   }, [view]);
 
+  const setReady = useCallback((words: string) => {
+    say(words);
+    void load();
+  }, [say, load]);
+
   const failure = (error: unknown, what: string) =>
     setProblem(error instanceof ApiError ? `Something went wrong on the server. ${what}` : `The drill server did not answer. ${what}`);
 
@@ -281,6 +288,7 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
         {failed && <p className="problem" role="alert">The questions could not be loaded. Reload the page to try again.</p>}
         {list === null && !failed && <p className="quiet">Loading the questions…</p>}
         {list && <FocusLine focus={focus} onFocus={(ids) => void changeFocus(ids)} problem={focusProblem} />}
+        {list && usable && <PrepareSet api={api} courseId={course.id} focused={focus.length} onReady={setReady} />}
         {problem && <p className="problem" role="alert">{problem}</p>}
         {list && !usable && <p>No question type in this course can produce a question.</p>}
         {list?.topics.map((t) => (

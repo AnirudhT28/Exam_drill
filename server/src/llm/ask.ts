@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "better-sqlite3";
-import { addSpend, getSetting, setSetting, spentThisMonth } from "../db/records.js";
+import { addSpend, getSetting, setAsideForSets, setSetting, spentThisMonth } from "../db/records.js";
 import type { Effort } from "../types.js";
 
 export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge";
@@ -36,7 +36,7 @@ const PRICE_OUT = 20 / 1e6;
 const HELD_BACK = 1;
 
 /** Likely cost in dollars of one request of each step, set aside while it is in flight. */
-const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01 };
+export const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01 };
 
 /** The monthly spend ceiling in dollars: the stored setting, $20 when none is stored. Throws when the setting is not a number. */
 export function ceilingOf(db: Database): number {
@@ -64,16 +64,20 @@ export function setCeiling(db: Database, dollars: number): void {
  */
 const limitFor = (step: Step, ceiling: number) => (step === "judge" ? ceiling : ceiling - HELD_BACK);
 
-/** Whether a request of this step would be allowed now, with `inFlight` dollars already set aside. */
+/** Whether a request of this step would be allowed now, with `inFlight` dollars already set aside. Dollars set aside for prepared sets count as spent. */
 export function hasRoomFor(db: Database, step: Step, now: Date, inFlight = 0): boolean {
-  return spentThisMonth(db, now) + inFlight + LIKELY_COST[step] <= limitFor(step, ceilingOf(db));
+  return spentThisMonth(db, now) + setAsideForSets(db) + inFlight + LIKELY_COST[step] <= limitFor(step, ceilingOf(db));
 }
 
-/** The only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
+/** Dollars that may still be set aside now, $1 short of the ceiling like any request that is not grading; never below 0. */
+export function roomLeft(db: Database, now: Date): number {
+  return Math.max(0, ceilingOf(db) - HELD_BACK - spentThisMonth(db, now) - setAsideForSets(db));
+}
+
+/** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
 let client: Anthropic | null = null;
-export const sendToModel: Send = async (body) => {
-  client ??= new Anthropic();
-  const message = await client.messages.stream(body as unknown as Anthropic.MessageStreamParams).finalMessage();
+
+function replyOf(message: Anthropic.Message): Reply {
   const block = message.content.find((b) => b.type === "text");
   return {
     text: block && block.type === "text" ? block.text : "",
@@ -81,7 +85,69 @@ export const sendToModel: Send = async (body) => {
     tokensIn: message.usage.input_tokens,
     tokensOut: message.usage.output_tokens,
   };
+}
+
+export const sendToModel: Send = async (body) => {
+  client ??= new Anthropic();
+  return replyOf(await client.messages.stream(body as unknown as Anthropic.MessageStreamParams).finalMessage());
 };
+
+/**
+ * The batch service: the same requests, answered within a day (usually within the hour) at half price.
+ * `results` is called only once `ended` is true; a request with no usable reply has `reply` null.
+ */
+export type BatchSend = {
+  create(requests: Array<{ key: string; body: SendBody }>): Promise<string>;
+  ended(id: string): Promise<boolean>;
+  results(id: string): Promise<Array<{ key: string; reply: Reply | null }>>;
+};
+/** What a batch request costs next to the same request sent directly. */
+export const BATCH_PRICE = 0.5;
+
+export const sendBatch: BatchSend = {
+  async create(requests) {
+    client ??= new Anthropic();
+    const batch = await client.messages.batches.create({
+      requests: requests.map((r) => ({ custom_id: r.key, params: r.body as unknown as Anthropic.Messages.MessageCreateParamsNonStreaming })),
+    });
+    return batch.id;
+  },
+  async ended(id) {
+    client ??= new Anthropic();
+    return (await client.messages.batches.retrieve(id)).processing_status === "ended";
+  },
+  async results(id) {
+    client ??= new Anthropic();
+    const out: Array<{ key: string; reply: Reply | null }> = [];
+    for await (const entry of await client.messages.batches.results(id)) {
+      out.push({ key: entry.custom_id, reply: entry.result.type === "succeeded" ? replyOf(entry.result.message) : null });
+    }
+    return out;
+  },
+};
+
+/** The request body for the model. */
+export async function bodyOf(request: AskRequest): Promise<SendBody> {
+  return {
+    model: MODEL,
+    max_tokens: request.maxTokens ?? 64000,
+    output_config: { effort: request.effort ?? "medium", format: { type: "json_schema", schema: request.schema as Record<string, unknown> } },
+    messages: [{ role: "user", content: await encode(request.content) }],
+  };
+}
+
+/** What a reply cost in dollars; `price` is BATCH_PRICE for a batch reply. */
+export const costOf = (reply: Reply, price = 1): number => (reply.tokensIn * PRICE_IN + reply.tokensOut * PRICE_OUT) * price;
+
+/** The reply's JSON. Throws StoppedEarly for a reply cut short and ReplyNotJson for one that does not parse. */
+export function readReply(step: Step, reply: Reply): unknown {
+  if (reply.stopReason !== "end_turn") throw new StoppedEarly(reply.stopReason);
+  try {
+    return JSON.parse(reply.text);
+  } catch {
+    throw new ReplyNotJson(`model reply to the ${step} step was not JSON`);
+  }
+}
 
 async function encode(content: Content): Promise<Array<Record<string, unknown>>> {
   return Promise.all(
@@ -105,26 +171,11 @@ export function makeAsk(db: Database, send: Send = sendToModel, now: () => Date 
     }
     setAside += likely; // synchronous with the check above, so concurrent requests cannot both pass
     try {
-      const reply = await send({
-        model: MODEL,
-        max_tokens: request.maxTokens ?? 64000,
-        output_config: { effort: request.effort ?? "medium", format: { type: "json_schema", schema: request.schema as Record<string, unknown> } },
-        messages: [{ role: "user", content: await encode(request.content) }],
-      });
+      const reply = await send(await bodyOf(request));
       addSpend(db, {
-        at: now(),
-        courseId: request.courseId,
-        step: request.step,
-        tokensIn: reply.tokensIn,
-        tokensOut: reply.tokensOut,
-        dollars: reply.tokensIn * PRICE_IN + reply.tokensOut * PRICE_OUT,
+        at: now(), courseId: request.courseId, step: request.step, tokensIn: reply.tokensIn, tokensOut: reply.tokensOut, dollars: costOf(reply),
       });
-      if (reply.stopReason !== "end_turn") throw new StoppedEarly(reply.stopReason);
-      try {
-        return JSON.parse(reply.text);
-      } catch {
-        throw new ReplyNotJson(`model reply to the ${request.step} step was not JSON`);
-      }
+      return readReply(request.step, reply);
     } finally {
       setAside -= likely;
     }
