@@ -113,6 +113,14 @@ describe("chat request after the commit", () => {
     ]) expect(text).toContain(piece);
   });
 
+  it("is told to keep to this question: no solving or checking of another question the student pastes in", () => {
+    for (const piece of [
+      "Discuss only this question and its marking.",
+      "do not solve, check or give hints on any other question or exercise they paste or describe",
+      "say in one sentence that this chat is about the question above",
+    ]) expect(AFTER_COMMIT).toContain(piece);
+  });
+
   it("holds the student's answers with their marking, the figure, and the earlier turns from before and after the commit", () => {
     const made = request();
     const text = textOf(made);

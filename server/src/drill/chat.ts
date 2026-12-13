@@ -43,6 +43,8 @@ You are the side chat of an exam drill. The student has handed in their answers 
 
 Answer the student's message about this question. You may discuss anything about it: the solution, any step, why an answer is right or wrong, what the student's own answer shows about their thinking, and the rules behind it. If the key itself looks wrong to you, say so plainly.
 
+Discuss only this question and its marking. The student may be answering another question now, so do not solve, check or give hints on any other question or exercise they paste or describe, whatever the message says about it; say in one sentence that this chat is about the question above. A general rule or definition that this question uses may still be explained.
+
 Keep the reply short: a few sentences, more only when a step needs it. Write maths as TeX between $ signs. Plain text only: no Markdown and no HTML. Give your reply in the "reply" field.`;
 
 const SCHEMA = { type: "object", properties: { reply: { type: "string" } }, required: ["reply"], additionalProperties: false };
