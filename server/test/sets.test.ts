@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, createCourse, figureUses, latestSet, mapOf, questionsOf, readyQuestions, replaceMap, replaceQuestions, setAsideForSets,
+  addChatExchange, addPaper, addQuestion, commitQuestion, createCourse, figureUses, markServed, latestSet, mapOf, questionsOf, readyQuestions, replaceMap, replaceQuestions, setAsideForSets,
   setFocus, setLevel, setSetting, spentThisMonth, updateFigure, usedUpFigures,
 } from "../src/db/records.js";
 import { parseBlock, type Block } from "../src/drill/block.js";
@@ -248,6 +248,26 @@ describe("prepared sets", () => {
     const next = session.next(w.courseId);
     expect(next).toMatchObject({ state: "block", block: { questionId: ready[0]!.id } });
     await session.idle();
+  });
+
+  it("tells the writer what the student asked the chat on each question's topic, and nothing where nothing was asked", async () => {
+    const w = await world(plain3);
+    const at = new Date(Date.UTC(2026, 11, 11, 19, 0, 0));
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("a1"), figureId: null, difficulty: "exam", block: (parseBlock(written(90)) as { block: Block }).block, secondsToProduce: 1, createdAt: at,
+    });
+    markServed(w.db, id, at);
+    commitQuestion(w.db, id, [], {}, at);
+    addChatExchange(w.db, { questionId: id, asked: "ASKED-ABOUT-RODS", reply: "REPLY-NOT-SENT", at, beforeCommit: true });
+    const batch = new FakeBatch();
+    started(await makeSets(w.db, noAsk, batch.send, clock()).start(w.courseId, 3));
+    const texts = batch.last.requests.map((r) => textOf(r.body));
+    const onT1 = texts.filter((t) => t.includes("Topic: T1\n"));
+    const onT2 = texts.filter((t) => t.includes("Topic: T2\n"));
+    expect([onT1.length, onT2.length]).toEqual([2, 1]);
+    for (const text of onT1) expect(text).toContain("What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat):\n  - ASKED-ABOUT-RODS\n");
+    for (const text of onT2) expect(text).not.toContain("asked the chat");
+    for (const text of texts) expect(text).not.toContain("REPLY-NOT-SENT");
   });
 
   it("drops a question with no reply, one cut off, one in the wrong form and one repeating another, and pays only for replies", async () => {

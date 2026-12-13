@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Box, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Box, ChatExchange, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -580,6 +580,35 @@ export function committedSince(db: Db, courseId: number, questionId: number, exc
        AND (q.committed_at > m.committed_at OR (q.committed_at = m.committed_at AND q.id > m.id))
        AND (? IS NULL OR q.topic_id != ?)`,
   ).get(questionId, courseId, exceptTopicId, exceptTopicId) as { n: number }).n;
+}
+
+// ---- side chat ----
+
+/** Stores one exchange of the side chat with its question. */
+export function addChatExchange(db: Db, row: { questionId: number; asked: string; reply: string; at: Date; beforeCommit: boolean }): void {
+  db.prepare("INSERT INTO chat_exchange (question_id, asked, reply, at, before_commit) VALUES (?, ?, ?, ?, ?)")
+    .run(row.questionId, row.asked, row.reply, row.at.toISOString(), row.beforeCommit ? 1 : 0);
+}
+
+/** The side-chat exchanges of one question, oldest first. */
+export function chatOf(db: Db, questionId: number): ChatExchange[] {
+  return (db.prepare("SELECT asked, reply, at, before_commit FROM chat_exchange WHERE question_id = ? ORDER BY id").all(questionId) as Row[])
+    .map((r) => ({ asked: r.asked, reply: r.reply, at: r.at, beforeCommit: r.before_commit === 1 }));
+}
+
+/**
+ * What the student typed into the side chat on the last `blocks` committed blocks of the topic that have any chat, newest
+ * first. Reported blocks are left out.
+ */
+export function chatQuestionsOfTopic(db: Db, courseId: number, topicId: number, blocks: number): string[] {
+  return (db.prepare(
+    `SELECT e.asked AS asked FROM chat_exchange e JOIN question q ON q.id = e.question_id
+     WHERE q.id IN (
+       SELECT b.id FROM question b
+       WHERE b.course_id = ? AND b.topic_id = ? AND b.status = 'committed' AND EXISTS (SELECT 1 FROM chat_exchange x WHERE x.question_id = b.id)
+       ORDER BY b.committed_at DESC, b.id DESC LIMIT ?)
+     ORDER BY q.committed_at DESC, q.id DESC, e.id DESC`,
+  ).all(courseId, topicId, blocks) as Row[]).map((r) => r.asked as string);
 }
 
 const DEFAULT_LEVEL = 2;

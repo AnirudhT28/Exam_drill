@@ -10,6 +10,7 @@ import {
 } from "../llm/ask.js";
 import type { GenerationSource, SetItem, SetRow, SetStage, StoredFigure } from "../types.js";
 import { parseBlock, type Block } from "./block.js";
+import { recentChatQuestions } from "./chat.js";
 import { checkBlock } from "./checks.js";
 import { chooseMaterial, plainSource } from "./figures.js";
 import { generateRequest, summaryOf } from "./generate.js";
@@ -332,7 +333,9 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
         const avoid = blocksOfType(db, courseId, item.typeId).map(summaryOf).reverse();
         requests.push({
           key: item.key,
-          body: await bodyOf(generateRequest({ source: material.source, figure: material.figure, difficulty: item.difficulty, avoid, courseId })),
+          body: await bodyOf(generateRequest({
+            source: material.source, figure: material.figure, difficulty: item.difficulty, avoid, courseId, asked: recentChatQuestions(db, courseId, item.topicId),
+          })),
         });
       }
       const remoteId = await batch.create(requests);

@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/drill/produce.js", async (importOriginal) => {
@@ -11,8 +13,8 @@ vi.mock("../src/drill/grade.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, commitQuestion, createCourse, focusOf, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
-  readyQuestions, replaceMap, replaceQuestions, reportQuestion, retestsOf, setFigureExcluded, setLevel, setSetting, setTypeExcluded, updateFigure,
+  addPaper, addQuestion, chatOf, commitQuestion, createCourse, focusOf, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
+  readyQuestions, replaceMap, replaceQuestions, reportQuestion, retestsOf, setFigureExcluded, setLevel, setPartAnswers, setSetting, setTypeExcluded, updateFigure,
 } from "../src/db/records.js";
 import type { Block, Part } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
@@ -21,8 +23,9 @@ import { produceBlock } from "../src/drill/produce.js";
 import {
   hintUse, makeSession, needsRetest, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock, withHint,
 } from "../src/drill/session.js";
-import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
+import { OverCeiling, ReplyNotJson, StoppedEarly, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
+import { makePng, tmpDir } from "./fixtures.js";
 
 type TopicSpec = { name: string; types: string[] };
 
@@ -78,6 +81,8 @@ class DrillAsk {
   /** Types whose verifier answers part b with another value. */
   disagreeTypes = new Set<string>();
   error: Error | null = null;
+  /** What a chat request is answered with: thrown when it is an Error. */
+  chatReply: unknown = { reply: "CHAT-REPLY" };
   private holding = false;
   private gate: Array<() => void> = [];
   private keys = new Map<string, { value: number; disagree: boolean }>();
@@ -88,6 +93,9 @@ class DrillAsk {
   }
   get generated(): AskRequest[] {
     return this.sent.filter((r) => r.step === "generate");
+  }
+  get chats(): AskRequest[] {
+    return this.sent.filter((r) => r.step === "chat");
   }
   hold(): void {
     this.holding = true;
@@ -111,6 +119,10 @@ class DrillAsk {
       const text = textOf(request);
       if (request.step === "generate") return this.generate(text);
       if (request.step === "verify") return this.verify(text);
+      if (request.step === "chat") {
+        if (this.chatReply instanceof Error) throw this.chatReply;
+        return this.chatReply;
+      }
       throw new Error(`unexpected ${request.step} request`);
     } finally {
       this.inFlight--;
@@ -291,7 +303,7 @@ describe("drill session", () => {
         { label: "a", kind: "choice", prompt: "Which is right?", choices: ["$3$", "$5$", "$7$"], unit: "", hints: { shown: [], left: 4 } },
         { label: "b", kind: "value", prompt: "Find the length.", choices: [], unit: "m", hints: { shown: [], left: 4 } },
       ],
-      retest: false,
+      retest: false, chat: [],
     });
   });
 
@@ -1684,5 +1696,260 @@ describe("hints", () => {
     release();
     expect(feedbackOf(await committing)).not.toHaveProperty("hint");
     await s.session.idle();
+  });
+});
+
+describe("side chat", () => {
+  const KEY_WORDS = /correct choice|correct answer|model answer|worked steps|deciding step|mistake|tolerance|official/i;
+  const said = (r: Awaited<ReturnType<ReturnType<typeof makeSession>["chat"]>>) => {
+    if ("error" in r) throw new Error(`expected a reply, got ${r.error}`);
+    return r;
+  };
+  const one = [{ name: "T1", types: ["ty1", "ty1b"] }];
+  const streakOf = (w: { db: Db; courseId: number }) => levelsOf(w.db, w.courseId).find((l) => l.name === "T1")!.streak;
+
+  it("before the commit the request holds what the student sees and nothing of the key, the hints or the references' answers", async () => {
+    const w = world(undefined, 1);
+    const file = join(tmpDir(), "fig.png");
+    writeFileSync(file, await makePng(8, 8, [[1, 1, 4, 4]]));
+    for (const id of w.figureIds) updateFigure(w.db, id, { imagePath: file });
+    w.db.transaction(() => {
+      for (const part of questionsOf(w.db, 1).flatMap((q) => q.parts)) setPartAnswers(w.db, part.id, { officialAnswer: "SECRET-OFFICIAL", officialSteps: ["SECRET-OFFICIAL-STEP"] });
+    })();
+    const s = await started(w);
+    const id = s.first.questionId;
+    expect(s.first.chat).toEqual([]);
+    // Every hint of part (a) is on the page; none of them goes to the chat.
+    for (let i = 0; i < 4; i++) s.session.hint(s.courseId, id, "a");
+    const result = said(await s.session.chat(s.courseId, id, "What does length mean here?"));
+    expect(result).toEqual({
+      reply: "CHAT-REPLY",
+      exchanges: [{ role: "student", text: "What does length mean here?", beforeCommit: true }, { role: "tutor", text: "CHAT-REPLY", beforeCommit: true }],
+    });
+    expect(JSON.stringify(result)).not.toMatch(/SECRET|HINT-/);
+    const request = s.fake.chats[0]!;
+    expect(request).toMatchObject({ step: "chat", courseId: s.courseId, effort: "low", maxTokens: 2000 });
+    expect(request.content[0]).toEqual({ type: "image", path: file });
+    const text = textOf(request);
+    const row = questionById(s.db, id)!;
+    for (const piece of [row.block.setup, "Which is right?", "$3$", "$5$", "$7$", "Find the length.", "answered in m", "What does length mean here?"]) expect(text).toContain(piece);
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("HINT-");
+    expect(text).not.toMatch(KEY_WORDS);
+    expect(text).not.toContain(String(valueOf(s.db, id)));
+    for (const part of row.block.parts) {
+      for (const secret of [...part.steps, part.decidingStep, ...(part.hints ?? [])]) expect(text).not.toContain(secret);
+    }
+  });
+
+  it("after the commit the request holds the key, the steps, the mistakes and the student's marked answers", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    await s.session.commit(s.courseId, id, wrong);
+    const result = said(await s.session.chat(s.courseId, id, "Why is $3$ wrong?"));
+    expect(result.exchanges).toEqual([{ role: "student", text: "Why is $3$ wrong?", beforeCommit: false }, { role: "tutor", text: "CHAT-REPLY", beforeCommit: false }]);
+    const text = textOf(s.fake.chats[0]!);
+    for (const piece of [
+      "SECRET-STEP-1", "SECRET-DECIDING-1", "SECRET-MISTAKE-1-1", "SECRET-MISTAKE-1-3", "Correct choice: 2. $5$", `Correct answer: ${valueOf(s.db, id)} m`,
+      "The student answered: $3$", "Marked: wrong", "Why is $3$ wrong?",
+    ]) expect(text).toContain(piece);
+    await s.session.idle();
+  });
+
+  it("a message before the commit counts as help: the level rule takes it as a hint and the type is retested", async () => {
+    const s = await started(world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }]));
+    said(await s.session.chat(s.courseId, s.first.questionId, "What is a rod?"));
+    const a = await answer(s, (id) => right(s.db, id));
+    expect(a.feedback).toMatchObject({ evidence: "correct", retestQueued: true, chat: true });
+    expect(a.feedback).not.toHaveProperty("hint");
+    expect(retestsOf(s.db, s.courseId).map((r) => r.typeId)).toEqual([s.typeId("ty1")]);
+    expect(streakOf(s)).toEqual([{ evidence: "correct", typeId: s.typeId("ty1"), difficulty: "exam", hint: true }]);
+    expect(withHint(questionById(s.db, a.block.questionId)!.result)).toBe(true);
+    expect([withHint({ chat: true }), withHint({ chat: false }), withHint({ hint: { rung: 2, label: "a" }, chat: true })]).toEqual([true, false, true]);
+  });
+
+  /** Serves a hand-made block of the type on T1, sends a chat message before or after committing the right answer. */
+  async function chatted(w: ReturnType<typeof byHand>, typeName: string, setup: string, when: "before" | "after" | "never") {
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId(typeName), figureId: null, difficulty: "exam",
+      block: { setup, parts: [pickRight] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    if (when === "before") said(await w.session.chat(w.courseId, id, `asked on ${setup}`));
+    const feedback = feedbackOf(await w.session.commit(w.courseId, id, picked(1)));
+    if (when === "after") said(await w.session.chat(w.courseId, id, `asked on ${setup}`));
+    await w.session.idle();
+    return { id, feedback };
+  }
+
+  it("two correct blocks that both asked the chat first do not raise the level; a hint and a chat on one block are both reported", async () => {
+    const w = byHand(world(one));
+    await chatted(w, "ty1", "one", "before");
+    expect((await chatted(w, "ty1b", "two", "before")).feedback.level).toEqual({ topic: "T1", before: 2, after: 2 });
+    expect((await chatted(w, "ty1", "three", "never")).feedback.level).toEqual({ topic: "T1", before: 2, after: 3 });
+    // A report replays the level from the stored results, which keep the chat flag.
+    const helped = ["look", "kind", "rule", "first step"];
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("ty1"), figureId: null, difficulty: "exam",
+      block: { setup: "four", parts: [{ ...pickRight, hints: helped }] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    w.session.hint(w.courseId, id, "a");
+    said(await w.session.chat(w.courseId, id, "and this?"));
+    expect(feedbackOf(await w.session.commit(w.courseId, id, picked(1)))).toMatchObject({ hint: { rung: 1, label: "a" }, chat: true, retestQueued: true });
+    await w.session.idle();
+  });
+
+  it("a message after the commit changes nothing: no retest, the same stored result, the same level and streak", async () => {
+    const w = byHand(world(one));
+    const done = await chatted(w, "ty1", "one", "after");
+    expect(done.feedback).toMatchObject({ evidence: "correct", retestQueued: false });
+    expect(done.feedback).not.toHaveProperty("chat");
+    expect(questionById(w.db, done.id)!.result).toEqual(done.feedback);
+    expect(retestsOf(w.db, w.courseId)).toEqual([]);
+    expect(streakOf(w)).toEqual([{ evidence: "correct", typeId: w.typeId("ty1"), difficulty: "exam" }]);
+    expect(chatOf(w.db, done.id).map((e) => e.beforeCommit)).toEqual([false]);
+    // Asked after the commit on both blocks, the level still goes up as for two blocks answered alone.
+    expect((await chatted(w, "ty1b", "two", "after")).feedback.level).toEqual({ topic: "T1", before: 2, after: 3 });
+  });
+
+  it("the chat belongs to its block: shown again by next, open and a new session, and empty on another block", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    said(await s.session.chat(s.courseId, id, "first"));
+    s.fake.chatReply = { reply: "SECOND-REPLY" };
+    said(await s.session.chat(s.courseId, id, "second"));
+    const turns = [
+      { role: "student", text: "first", beforeCommit: true }, { role: "tutor", text: "CHAT-REPLY", beforeCommit: true },
+      { role: "student", text: "second", beforeCommit: true }, { role: "tutor", text: "SECOND-REPLY", beforeCommit: true },
+    ];
+    expect(blockOf(s.session.next(s.courseId)).chat).toEqual(turns);
+    // The second request carried the first exchange.
+    expect(textOf(s.fake.chats[1]!)).toContain("Student: first\nYou: CHAT-REPLY");
+    const again = makeSession(s.db, s.fake.ask, s.now);
+    expect(blockOf(again.next(s.courseId)).chat).toEqual(turns);
+    await again.commit(s.courseId, id, right(s.db, id));
+    said(await again.chat(s.courseId, id, "third"));
+    const after = [...turns, { role: "student", text: "third", beforeCommit: false }, { role: "tutor", text: "SECOND-REPLY", beforeCommit: false }];
+    expect(again.open(s.courseId, id)).toMatchObject({ state: "done", block: { questionId: id, chat: after } });
+    const next = blockOf(again.next(s.courseId));
+    expect(next.questionId).not.toBe(id);
+    expect(next.chat).toEqual([]);
+    await again.idle();
+  });
+
+  it("only the last six turns of the block's chat go with a message", async () => {
+    const s = await started();
+    for (let i = 1; i <= 5; i++) said(await s.session.chat(s.courseId, s.first.questionId, `MESSAGE-${i}`));
+    const text = textOf(s.fake.chats[4]!);
+    expect(text).not.toContain("MESSAGE-1");
+    for (const i of [2, 3, 4, 5]) expect(text).toContain(`MESSAGE-${i}`);
+  });
+
+  it("only a block being answered or committed can be asked about, in its own course", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    const ready = readyQuestions(s.db, s.courseId)[0]!.id;
+    for (const [courseId, questionId] of [[s.courseId, ready], [s.courseId + 1, id], [s.courseId, 9999]] as const) {
+      expect(await s.session.chat(courseId, questionId, "hello")).toEqual({ error: "not allowed" });
+    }
+    await s.session.commit(s.courseId, id, right(s.db, id));
+    s.session.report(s.courseId, id);
+    expect(await s.session.chat(s.courseId, id, "hello")).toEqual({ error: "not allowed" });
+    expect(s.fake.chats).toEqual([]);
+    await s.session.idle();
+  });
+
+  it("one message at a time per block, and none while its answers are being graded", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    s.fake.hold();
+    const first = s.session.chat(s.courseId, id, "first");
+    expect(await s.session.chat(s.courseId, id, "second")).toEqual({ error: "busy" });
+    s.fake.release();
+    said(await first);
+    expect(chatOf(s.db, id).map((e) => e.asked)).toEqual(["first"]);
+
+    let release = () => {};
+    vi.mocked(gradeBlock).mockImplementationOnce(async (args) => {
+      await new Promise<void>((go) => (release = go));
+      return (await vi.importActual<typeof import("../src/drill/grade.js")>("../src/drill/grade.js")).gradeBlock(args);
+    });
+    const committing = s.session.commit(s.courseId, id, right(s.db, id));
+    expect(await s.session.chat(s.courseId, id, "during")).toEqual({ error: "busy" });
+    release();
+    await committing;
+    said(await s.session.chat(s.courseId, id, "after"));
+    await s.session.idle();
+  });
+
+  it("over the spend ceiling, or with a reply that is cut short, not JSON or empty, nothing is stored and nothing counts", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    s.fake.overCeiling = true;
+    expect(await s.session.chat(s.courseId, id, "hello")).toEqual({ error: "over ceiling" });
+    s.fake.overCeiling = false;
+    for (const bad of [new StoppedEarly("max_tokens"), new ReplyNotJson("not JSON"), { reply: "  " }, { answer: "x" }]) {
+      s.fake.chatReply = bad;
+      expect(await s.session.chat(s.courseId, id, "hello")).toEqual({ error: "bad reply" });
+    }
+    s.fake.chatReply = new Error("network down");
+    await expect(s.session.chat(s.courseId, id, "hello")).rejects.toThrow("network down");
+    expect(chatOf(s.db, id)).toEqual([]);
+    // Failed messages are no help, and the block can be asked about again.
+    s.fake.chatReply = { reply: "fine" };
+    const a = await answer(s, (q) => right(s.db, q));
+    expect(a.feedback).not.toHaveProperty("chat");
+    expect(a.feedback.retestQueued).toBe(false);
+    said(await s.session.chat(s.courseId, id, "hello"));
+  });
+
+  it("a commit that overtakes a message: the reply is kept as sent before the commit, and the graded block is not changed", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    await s.session.idle();
+    s.fake.hold();
+    const asking = s.session.chat(s.courseId, id, "too late");
+    const feedback = feedbackOf(await s.session.commit(s.courseId, id, right(s.db, id)));
+    expect(feedback).toMatchObject({ evidence: "correct", retestQueued: false });
+    expect(feedback).not.toHaveProperty("chat");
+    s.fake.release();
+    expect(said(await asking).exchanges).toEqual([{ role: "student", text: "too late", beforeCommit: true }, { role: "tutor", text: "CHAT-REPLY", beforeCommit: true }]);
+    // The request was the one without the key.
+    expect(textOf(s.fake.chats[0]!)).not.toContain("SECRET");
+    await s.session.idle();
+    expect(questionById(s.db, id)!.result).toEqual(feedback);
+    expect(retestsOf(s.db, s.courseId)).toEqual([]);
+    expect(streakOf(s)).toEqual([{ evidence: "correct", typeId: s.typeId("ty1"), difficulty: "exam" }]);
+  });
+
+  it("the writer of the next block on the topic is told what the student asked, and the writer of another topic is not", async () => {
+    const w = world();
+    const fake = new DrillAsk();
+    const session = makeSession(w.db, fake.ask, clock());
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("ty1"), figureId: null, difficulty: "exam",
+      block: { setup: "by hand", parts: [pickRight] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    said(await session.chat(w.courseId, id, "What is\n a flux integral?"));
+    await session.commit(w.courseId, id, picked(1));
+    said(await session.chat(w.courseId, id, "Why the minus sign?"));
+    await session.idle();
+    for (let i = 0; i < 4; i++) {
+      const block = blockOf(session.next(w.courseId));
+      await session.commit(w.courseId, block.questionId, right(w.db, block.questionId));
+      await session.idle();
+    }
+    const heading = "What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat):";
+    const of = (topic: string) => fake.generated.map(textOf).filter((t) => t.includes(`Topic: ${topic}\n`));
+    expect(of("T1").length).toBeGreaterThan(0);
+    expect(of("T2").length).toBeGreaterThan(0);
+    // The first T1 block was planned at the commit, before the second message; later ones have both, the newest first.
+    for (const text of of("T1")) expect(text).toContain(`${heading}\n`);
+    expect(of("T1")[0]).toContain(`${heading}\n  - What is a flux integral?\n\nDifficulty:`);
+    expect(of("T1").length).toBeGreaterThan(1);
+    expect(of("T1").at(-1)).toContain(`${heading}\n  - Why the minus sign?\n  - What is a flux integral?\n\nDifficulty:`);
+    for (const text of of("T2")) expect(text).not.toContain("asked the chat");
   });
 });

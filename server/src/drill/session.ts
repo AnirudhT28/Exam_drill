@@ -1,13 +1,15 @@
+import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, blocksOfType, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
+  addChatExchange, addQuestion, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
   figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, questionById, questionCount, questionsOfCourse,
   queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
-import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
+import { hasRoomFor, OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
+import { chatReplyOf, chatRequestAfterCommit, chatRequestBeforeCommit, recentChatQuestions, turnsOf, type ChatTurn } from "./chat.js";
 import { chooseMaterial, type Material } from "./figures.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
@@ -30,6 +32,8 @@ export type StudentBlock = {
   parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string; hints: ShownHints }>;
   /** Whether the block is served as a retest: a new question of a type the student got something wrong on earlier. */
   retest: boolean;
+  /** The block's side chat so far, oldest first; empty on a block nothing was asked about. */
+  chat: ChatTurn[];
 };
 export type Feedback = {
   questionId: number; evidence: Evidence;
@@ -45,7 +49,13 @@ export type Feedback = {
   retestQueued?: boolean;
   /** The deepest hint rung shown before the commit; rung 3 or 4 makes the block one answered with a hint. Absent when none was shown. */
   hint?: HintUse;
+  /** True when the student asked the side chat before the commit, which makes the block one answered with a hint. Absent otherwise. */
+  chat?: true;
 };
+/** The reply to a chat message, and the block's whole chat with it. */
+export type ChatResult = { reply: string; exchanges: ChatTurn[] };
+/** Why a chat message got no reply. Nothing is stored for any of these. */
+export type ChatRefused = { error: "not allowed" | "busy" | "over ceiling" | "bad reply" };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
   | { state: "preparing"; topic: string; sinceSeconds: number }
@@ -92,6 +102,11 @@ export type Session = {
    * part with no hints, or with all of them shown, gives what is shown and `more: false`. Makes no model request.
    */
   hint(courseId: number, questionId: number, label: string): HintResult | NotCurrent | BadLabel;
+  /**
+   * One message to the side chat about a block that is being answered or is committed; one at a time per block. Before the
+   * commit the request holds only what the student sees, and the stored exchange counts as help at the commit.
+   */
+  chat(courseId: number, questionId: number, message: string): Promise<ChatResult | ChatRefused>;
   /** After a failure: the next block is prepared on another topic. */
   skipTopic(courseId: number): void;
   /** Puts the served, uncommitted block back as skipped (no evidence, no cost) and returns what comes next. */
@@ -140,6 +155,8 @@ type Plan = {
   seed: number;
   /** Whether a stored question of the type was already written on the figure. */
   figureUsedBefore: boolean;
+  /** What the student asked the side chat on recent blocks of the topic. */
+  asked: string[];
 };
 
 /** A question type the student asked for. */
@@ -164,6 +181,8 @@ type CourseState = {
   skip: number | null;
   /** Commits being graded, by question id, so a repeated commit waits for the first. */
   commits: Map<number, Promise<Feedback | NotCurrent>>;
+  /** Questions with a chat message waiting for its reply. */
+  chats: Set<number>;
 };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.stack ?? error.message : String(error));
@@ -243,10 +262,14 @@ export function hintUse(block: Block, hintsShown: Record<string, number>): HintU
   return deepest;
 }
 
-/** Whether a stored result says its block was answered with a hint: rung 3 or 4 was shown. False for results stored before hints. */
+/**
+ * Whether a stored result says its block was answered with a hint: rung 3 or 4 was shown, or the side chat was asked before
+ * the commit. False for results stored before hints. This is the one place that says what counts as help.
+ */
 export function withHint(result: unknown): boolean {
-  const rung = (result as { hint?: { rung?: unknown } } | null)?.hint?.rung;
-  return typeof rung === "number" && rung >= HELP_RUNG;
+  const stored = result as { hint?: { rung?: unknown }; chat?: unknown } | null;
+  const rung = stored?.hint?.rung;
+  return stored?.chat === true || (typeof rung === "number" && rung >= HELP_RUNG);
 }
 
 function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: boolean; reason: string }): Feedback["parts"][number] {
@@ -337,7 +360,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (!c) {
       c = {
         running: null, preparing: null, request: null, requestFailure: null, failure: null, failedTopicId: null, overCeiling: false,
-        failedTypes: new Set(), skip: null, commits: new Map(),
+        failedTypes: new Set(), skip: null, commits: new Map(), chats: new Set(),
       };
       courses.set(courseId, c);
     }
@@ -366,7 +389,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
       figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup,
       parts: row.block.parts.map((part) => studentPart(part, row.hintsShown[part.label] ?? 0)),
-      retest: row.retest,
+      retest: row.retest, chat: turnsOf(chatOf(db, row.id)),
     };
   }
 
@@ -378,6 +401,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       topicId, topicName, source: material.source, figure: material.figure, difficulty: difficultyFor(level), earlier,
       seed: questionCount(db, courseId) + source.typeId,
       figureUsedBefore: material.figure !== null && (figureUses(db, courseId, source.typeId).get(material.figure.id) ?? 0) > 0,
+      asked: recentChatQuestions(db, courseId, topicId),
     };
   }
 
@@ -543,7 +567,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       try {
         const produced = await produceBlock({
           db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
-          seed: p.seed, courseId, ask, figureUsedBefore: p.figureUsedBefore,
+          seed: p.seed, courseId, ask, figureUsedBefore: p.figureUsedBefore, ...(p.asked.length > 0 ? { asked: p.asked } : {}),
         });
         c.overCeiling = false;
         if (produced.served) {
@@ -712,7 +736,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return { state: "preparing", topic: preparing.topic, sinceSeconds: secondsSince(preparing.since) };
   }
 
-  async function grade(courseId: number, question: QuestionRow, answers: Answer[]): Promise<Feedback | NotCurrent> {
+  /**
+   * `askedChat` is whether a chat exchange sent before the commit was stored when the commit arrived. It is read then, not
+   * after grading: a reply that lands while the answers are being graded came too late to help with them.
+   */
+  async function grade(courseId: number, question: QuestionRow, answers: Answer[], askedChat: boolean): Promise<Feedback | NotCurrent> {
     const graded = await gradeBlock({ block: question.block, answers, courseId, ask });
     const result = db.transaction((): Feedback | NotCurrent => {
       // Read again: the question may have been committed or reported while it was being graded.
@@ -723,7 +751,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const before = topic?.level ?? START_LEVEL;
       // No rung is shown while a commit is being graded (see `hint`), so the fresh row has every rung the student saw.
       const used = hintUse(fresh.block, fresh.hintsShown);
-      const helped = withHint({ hint: used });
+      const helped = withHint({ hint: used, chat: askedChat });
       const moved = applyEvidence(
         { level: before, streak: topic?.streak ?? [] },
         { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty, ...(helped ? { hint: true } : {}) },
@@ -732,7 +760,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const parts = question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!));
       const feedback: Feedback = {
         questionId: question.id, evidence: graded.evidence, parts, level: { topic: topic?.name ?? "", before, after: moved.level },
-        retestQueued: applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}),
+        retestQueued: applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}), ...(askedChat ? { chat: true as const } : {}),
       };
       commitQuestion(db, question.id, answers, feedback, now());
       setLevel(db, courseId, question.topicId, moved.level, moved.streak);
@@ -750,7 +778,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (pending) return pending;
     if (question.status === "committed") return question.result as Feedback;
     if (question.status !== "served") return NOT_CURRENT;
-    const grading = grade(courseId, question, answers);
+    const grading = grade(courseId, question, answers, chatOf(db, questionId).some((e) => e.beforeCommit));
     c.commits.set(questionId, grading);
     try {
       return await grading;
@@ -834,6 +862,50 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (count === null) return NOT_CURRENT;
     const shown = shownHints(part, count);
     return { label, ...shown, more: shown.left > 0 };
+  }
+
+  /** The figure's image file when the block has a figure and the file is there. */
+  function figurePathOf(row: QuestionRow): string | null {
+    const path = row.figureId === null ? null : figureFile(db, row.figureId)?.imagePath ?? null;
+    return path !== null && existsSync(path) ? path : null;
+  }
+
+  async function chat(courseId: number, questionId: number, message: string): Promise<ChatResult | ChatRefused> {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || (question.status !== "served" && question.status !== "committed")) return { error: "not allowed" };
+    // One message at a time, and none while the block's answers are being graded: the block is between the two states.
+    if (c.chats.has(questionId) || c.commits.has(questionId)) return { error: "busy" };
+    const beforeCommit = question.status === "served";
+    const common = {
+      figurePath: figurePathOf(question), toolkit: typeForGeneration(db, question.typeId)?.toolkit ?? [], earlier: chatOf(db, questionId), message, courseId,
+    };
+    const view = studentBlock(question);
+    // Two builders, chosen by the stored status alone. The one for a block not yet committed is given the student's view
+    // and never the stored block.
+    const request = beforeCommit
+      ? chatRequestBeforeCommit({ ...common, block: view })
+      : chatRequestAfterCommit({ ...common, topic: view.topic, type: view.type, block: question.block, feedback: question.result as Feedback });
+    c.chats.add(questionId);
+    try {
+      let reply: string | null;
+      try {
+        reply = chatReplyOf(await ask(request));
+      } catch (error) {
+        if (error instanceof OverCeiling) return { error: "over ceiling" };
+        if (error instanceof StoppedEarly || error instanceof ReplyNotJson) return { error: "bad reply" };
+        throw error;
+      }
+      if (reply === null) return { error: "bad reply" };
+      if (questionById(db, questionId) === null) return { error: "not allowed" };
+      // The student may have committed while the reply was on its way. The reply was built without the key, so it is safe
+      // to show. It is stored as sent before the commit, because it was; but the block is already graded, and its evidence,
+      // level and retest stay as they were: `commit` counts only the exchanges stored when it arrived.
+      addChatExchange(db, { questionId, asked: message, reply, at: now(), beforeCommit });
+      return { reply, exchanges: turnsOf(chatOf(db, questionId)) };
+    } finally {
+      c.chats.delete(questionId);
+    }
   }
 
   function skipTopic(courseId: number): void {
@@ -940,5 +1012,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, selfMark, hint, skipTopic, skip, setFocus, open, request, questions, idle };
+  return { next, commit, report, selfMark, hint, chat, skipTopic, skip, setFocus, open, request, questions, idle };
 }

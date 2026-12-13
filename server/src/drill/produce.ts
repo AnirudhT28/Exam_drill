@@ -30,6 +30,8 @@ type Args = {
   db: Db; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; earlier: Block[]; seed: number; courseId: number; ask: Ask;
   /** Whether a stored question of this type was already written on the figure. */
   figureUsedBefore?: boolean;
+  /** What the student asked the side chat on recent blocks of the topic, for the writer; see `generateRequest`. */
+  asked?: string[];
   onAttempt?: (attempt: Attempt) => void;
 };
 
@@ -38,7 +40,7 @@ type Args = {
  * JSON, ends the attempt; only other errors propagate.
  */
 async function attempt(args: Args): Promise<Attempt> {
-  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask } = args;
+  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask, asked } = args;
   const started = Date.now();
   const result: Attempt = { outcome: "served", reasons: [], block: null, verification: null, judged: [], seconds: 0 };
   const end = (outcome: Outcome, reasons: string[]): Attempt => {
@@ -50,7 +52,7 @@ async function attempt(args: Args): Promise<Attempt> {
   // The request a ReplyNotJson came from.
   let stage: "generate" | "verify" | "judge" = "generate";
   try {
-    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask }));
+    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask, ...(asked ? { asked } : {}) }));
     if ("problems" in parsed) return end("unparsable", parsed.problems);
     const block = parsed.block;
     result.block = block;

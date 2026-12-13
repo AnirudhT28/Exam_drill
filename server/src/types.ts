@@ -50,6 +50,9 @@ export type QuestionRow = {
   secondsToProduce: number; answers: unknown | null; result: unknown | null;
 };
 
+/** One exchange of the side chat on a question: what the student typed, the reply, when, and whether it was sent before the commit. */
+export type ChatExchange = { asked: string; reply: string; at: string; beforeCommit: boolean };
+
 /** A question type waiting on the retest queue, with its topic and the block that put it there. */
 export type Retest = { typeId: number; topicId: number; questionId: number };
 

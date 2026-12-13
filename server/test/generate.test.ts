@@ -84,6 +84,16 @@ describe("generateBlock", () => {
     expect(summaryOf({ ...block, setup: "x".repeat(500) })).toHaveLength(400);
   });
 
+  it("recent chat questions go in under their own heading, one per line; with none the request is the same as without the argument", async () => {
+    const heading = "What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat):";
+    const plain = (await run()).text;
+    expect(plain).not.toContain("asked the chat");
+    expect((await run({ asked: [] })).text).toBe(plain);
+    const { text } = await run({ asked: ["Why is the sign\nnegative?", "What is a moment?"] });
+    expect(text).toContain(`${heading}\n  - Why is the sign negative?\n  - What is a moment?\n\nDifficulty: exam`);
+    expect(text.replace(`${heading}\n  - Why is the sign negative?\n  - What is a moment?\n\n`, "")).toBe(plain);
+  });
+
   it("the instructions tell the model to differ from every question already asked", async () => {
     const { text } = await run();
     expect(text).toContain("The list of questions already asked shows what this student has seen: use a different function, region, curve or set of numbers from every one of them, not the same one reworded.");

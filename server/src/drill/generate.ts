@@ -45,11 +45,17 @@ export function summaryOf(block: Block): string {
 
 const list = (items: string[]) => (items.length === 0 ? "  (none)" : items.map((i) => `  - ${i}`).join("\n"));
 
-type GenerateArgs = { source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number };
+type GenerateArgs = {
+  source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number;
+  /** What the student typed into the side chat on recent blocks of this topic, newest first; absent or empty adds nothing. */
+  asked?: string[];
+};
+
+const ASKED = "What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat)";
 
 /** The request for one new block of the source's question type. */
 export function generateRequest(args: GenerateArgs): AskRequest {
-  const { source, figure, difficulty, avoid, courseId } = args;
+  const { source, figure, difficulty, avoid, courseId, asked = [] } = args;
   const sections = [INSTRUCTIONS];
   if (figure) {
     sections.push(WITH_FIGURE);
@@ -69,6 +75,7 @@ export function generateRequest(args: GenerateArgs): AskRequest {
   if (figure) {
     sections.push(`Printed on the figure:\n${list(figure.printed ?? [])}\nWhat the figure shows: ${figure.description ?? ""}`);
   }
+  if (asked.length > 0) sections.push(`${ASKED}:\n${list(asked.map((a) => a.replace(/\s+/g, " ").trim()))}`);
   sections.push(`Difficulty: ${difficulty}`, `Questions already asked, which you must not repeat:\n${list(avoid)}`);
 
   const content: Content = [];

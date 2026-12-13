@@ -9,14 +9,14 @@ vi.mock("../src/drill/session.js", async (importOriginal) => {
 
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, addSpend, commitQuestion, createCourse, focusOf, getSetting, mapOf, markServed, questionById, questionsOf, replaceMap,
+  addPaper, addQuestion, addSpend, chatOf, commitQuestion, createCourse, focusOf, getSetting, mapOf, markServed, questionById, questionsOf, questionsOfCourse, replaceMap,
   replaceQuestions, reportQuestion, setSetting, updateFigure,
 } from "../src/db/records.js";
 import { makeSession } from "../src/drill/session.js";
 import type { Feedback, NextResult } from "../src/drill/session.js";
 import type { SetStatus, Sets, StartResult } from "../src/drill/sets.js";
 import { makeApp } from "../src/http/app.js";
-import { makeAsk, OverCeiling, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
+import { makeAsk, OverCeiling, StoppedEarly, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
 import { makePng, tmpDir } from "./fixtures.js";
 
@@ -27,12 +27,23 @@ class FakeDrill {
   overCeiling = false;
   asked = 0;
   failGenerate = false;
+  /** Every chat request's text, and what the next one is answered with (thrown when it is an Error). */
+  chats: string[] = [];
+  chatReply: unknown = { reply: "CHAT-REPLY with $x^2$" };
+  /** While set, a chat request waits for it. */
+  chatGate: Promise<void> | null = null;
   private made = 0;
   private keys = new Map<string, number>();
   ask: Ask = async (request) => {
     this.asked++;
     if (this.overCeiling) throw new OverCeiling("over");
     const text = textOf(request);
+    if (request.step === "chat") {
+      this.chats.push(text);
+      if (this.chatGate) await this.chatGate;
+      if (this.chatReply instanceof Error) throw this.chatReply;
+      return this.chatReply;
+    }
     if (request.step === "generate" && this.failGenerate) return { setup: "SECRET-SETUP", parts: [] };
     if (request.step === "generate") {
       const n = ++this.made;
@@ -213,6 +224,145 @@ describe("http api", () => {
     const after = await s.call("POST", path, { questionId: id, label: "a" });
     expect([after.status, after.json]).toEqual([409, { error: "not current" }]);
     expect(after.text).not.toContain("HINT-");
+  });
+
+  describe("side chat", () => {
+    const rightAnswers = (w: World, id: number) => {
+      const value = (questionById(w.db, id)!.block.parts[1] as { answer: number }).answer;
+      return { questionId: id, answers: [{ label: "a", choice: 1 }, { label: "b", text: String(value) }] };
+    };
+
+    it("answers a message about the question being answered with the reply and the whole chat, and nothing from the key", async () => {
+      const w = await world();
+      const s = setup(w);
+      const shown = await block(s.call, w.courseId);
+      const id = shown.json.block.questionId as number;
+      expect(shown.json.block.chat).toEqual([]);
+      const path = `/courses/${w.courseId}/chat`;
+      const one = await s.call("POST", path, { questionId: id, message: "  What is a rod?  " });
+      expect(one.status).toBe(200);
+      expect(one.json).toEqual({
+        reply: "CHAT-REPLY with $x^2$",
+        exchanges: [{ role: "student", text: "What is a rod?", beforeCommit: true }, { role: "tutor", text: "CHAT-REPLY with $x^2$", beforeCommit: true }],
+      });
+      const two = await s.call("POST", path, { questionId: id, message: "And a length?" });
+      expect(two.json.exchanges.map((t: { text: string }) => t.text)).toEqual(["What is a rod?", "CHAT-REPLY with $x^2$", "And a length?", "CHAT-REPLY with $x^2$"]);
+      const again = await s.call("POST", `/courses/${w.courseId}/next`);
+      expect(again.json.block.chat).toEqual(two.json.exchanges);
+      for (const r of [one, two, again]) {
+        expect(r.text).not.toMatch(/SECRET|HINT-/);
+        for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance"]) expect(r.text).not.toContain(`"${name}"`);
+      }
+      // What was sent for them held no key either.
+      expect(s.fake.chats).toHaveLength(2);
+      for (const text of s.fake.chats) expect(text).not.toMatch(/SECRET|HINT-/);
+      expect(s.fake.chats[1]).toContain("Student: What is a rod?");
+    });
+
+    it("a message before the commit makes the question one answered with help; the chat survives a restart and is read back with the marking", async () => {
+      const w = await world();
+      const s = setup(w);
+      const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+      await s.call("POST", `/courses/${w.courseId}/chat`, { questionId: id, message: "before" });
+      const done = await s.call("POST", `/courses/${w.courseId}/commit`, rightAnswers(w, id));
+      expect(done.json).toMatchObject({ evidence: "correct", chat: true, retestQueued: true });
+      const after = await s.call("POST", `/courses/${w.courseId}/chat`, { questionId: id, message: "after" });
+      expect(after.status).toBe(200);
+      expect(s.fake.chats[1]).toContain("SECRET-STEP-1");
+      // A new server on the same database.
+      const restarted = setup(w, s.fake);
+      const opened = await restarted.call("POST", `/courses/${w.courseId}/open`, { questionId: id });
+      expect(opened.json).toMatchObject({ state: "done", feedback: { chat: true } });
+      expect(opened.json.block.chat).toEqual([
+        { role: "student", text: "before", beforeCommit: true }, { role: "tutor", text: "CHAT-REPLY with $x^2$", beforeCommit: true },
+        { role: "student", text: "after", beforeCommit: false }, { role: "tutor", text: "CHAT-REPLY with $x^2$", beforeCommit: false },
+      ]);
+      const more = await restarted.call("POST", `/courses/${w.courseId}/chat`, { questionId: id, message: "once more" });
+      expect(more.json.exchanges).toHaveLength(6);
+    });
+
+    it("refuses a malformed body with 400, an unknown course with 404 and a question that cannot be asked about with 409", async () => {
+      const w = await world();
+      const s = setup(w);
+      const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+      await (vi.mocked(makeSession).mock.results.at(-1)!.value as ReturnType<typeof makeSession>).idle();
+      const path = `/courses/${w.courseId}/chat`;
+      for (const body of [{ questionId: id }, { questionId: id, message: "   " }, { questionId: id, message: 7 }, { questionId: id, message: "x".repeat(1001) }, { questionId: "1", message: "hello" }, { message: "hello" }]) {
+        expect((await s.call("POST", path, body)).status).toBe(400);
+      }
+      expect((await s.call("POST", path, { questionId: id, message: ` ${"x".repeat(1000)} ` })).status).toBe(200);
+      expect((await s.call("POST", "/courses/999/chat", { questionId: id, message: "hello" })).status).toBe(404);
+      const ready = questionsOfCourse(w.db, w.courseId).find((q) => q.status === "ready")!.id;
+      for (const questionId of [ready, id + 999]) {
+        const r = await s.call("POST", path, { questionId, message: "hello" });
+        expect([r.status, r.json]).toEqual([409, { error: "not allowed" }]);
+      }
+      reportQuestion(w.db, id);
+      expect((await s.call("POST", path, { questionId: id, message: "hello" })).status).toBe(409);
+      expect(s.fake.chats).toHaveLength(1);
+    });
+
+    it("a second message while the first is on its way is 409, and only the first is stored", async () => {
+      const w = await world();
+      const s = setup(w);
+      const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+      let open = () => {};
+      s.fake.chatGate = new Promise<void>((go) => (open = go));
+      const path = `/courses/${w.courseId}/chat`;
+      const first = s.call("POST", path, { questionId: id, message: "first" });
+      const second = await s.call("POST", path, { questionId: id, message: "second" });
+      expect([second.status, second.json]).toEqual([409, { error: "busy" }]);
+      open();
+      expect((await first).status).toBe(200);
+      expect(chatOf(w.db, id).map((e) => e.asked)).toEqual(["first"]);
+    });
+
+    it("over the spend ceiling is 402, a reply cut short or without text is 502 with a fixed error, and neither stores or counts anything", async () => {
+      const w = await world();
+      const s = setup(w);
+      const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+      await (vi.mocked(makeSession).mock.results.at(-1)!.value as ReturnType<typeof makeSession>).idle();
+      const path = `/courses/${w.courseId}/chat`;
+      s.fake.overCeiling = true;
+      const over = await s.call("POST", path, { questionId: id, message: "hello" });
+      expect([over.status, over.json]).toEqual([402, { error: "over ceiling" }]);
+      s.fake.overCeiling = false;
+      for (const bad of [new StoppedEarly("max_tokens"), { reply: "" }, { text: "SECRET-SHAPED" }]) {
+        s.fake.chatReply = bad;
+        const r = await s.call("POST", path, { questionId: id, message: "hello" });
+        expect([r.status, r.json]).toEqual([502, { error: "the chat gave no usable reply" }]);
+      }
+      s.fake.chatReply = new Error("SECRET network detail");
+      const broken = await s.call("POST", path, { questionId: id, message: "hello" });
+      expect([broken.status, broken.json]).toEqual([500, { error: "something went wrong" }]);
+      expect(chatOf(w.db, id)).toEqual([]);
+      const done = await s.call("POST", `/courses/${w.courseId}/commit`, rightAnswers(w, id));
+      expect(done.json).toMatchObject({ evidence: "correct", retestQueued: false });
+      expect(done.json).not.toHaveProperty("chat");
+    });
+
+    it("the real spend ceiling stops a chat request $1 short, and a chat request is recorded as spend", async () => {
+      const w = await world();
+      const replies: Send = async () => ({ text: JSON.stringify({ reply: "fine" }), stopReason: "end_turn", tokensIn: 1000, tokensOut: 100, });
+      const id = addQuestion(w.db, {
+        courseId: w.courseId, topicId: w.topicId, typeId: w.typeId, figureId: null, difficulty: "exam",
+        block: { setup: "s", parts: [{ kind: "value", label: "a", prompt: "p", answer: 1, unit: "", tolerance: 0.02, steps: ["s"], decidingStep: "s" }] },
+        secondsToProduce: 1, createdAt: new Date(),
+      });
+      markServed(w.db, id, new Date());
+      const logs: string[] = [];
+      const app = makeApp(w.db, makeAsk(w.db, replies), { log: (line) => logs.push(line) });
+      const send = () => app.request(`/api/courses/${w.courseId}/chat`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: id, message: "hello" }),
+      });
+      addSpend(w.db, { at: new Date(), courseId: w.courseId, step: "generate", tokensIn: 0, tokensOut: 0, dollars: 18.96 });
+      expect((await send()).status).toBe(200);
+      expect(w.db.prepare("SELECT step, dollars FROM spend ORDER BY id DESC LIMIT 1").get()).toEqual({ step: "chat", dollars: 1000 * 4 / 1e6 + 100 * 20 / 1e6 });
+      addSpend(w.db, { at: new Date(), courseId: w.courseId, step: "generate", tokensIn: 0, tokensOut: 0, dollars: 0.03 });
+      const over = await send();
+      expect([over.status, await over.json()]).toEqual([402, { error: "over ceiling" }]);
+      expect(chatOf(w.db, id)).toHaveLength(1);
+    });
   });
 
   it("commit gives feedback, twice with identical bodies", async () => {

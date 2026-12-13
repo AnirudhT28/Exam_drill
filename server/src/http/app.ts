@@ -5,6 +5,7 @@ import type { Db } from "../db/open.js";
 import {
   courseById, courseSummaries, figureFile, figuresForReview, focusOf, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
 } from "../db/records.js";
+import { CHAT_MAX_MESSAGE } from "../drill/chat.js";
 import type { Answer } from "../drill/grade.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
 import { LIKELY_EACH, SET_MAX, type Sets } from "../drill/sets.js";
@@ -45,6 +46,7 @@ function isLocalOrigin(origin: string, port: number | undefined): boolean {
 }
 
 const FAILED_REASON = "The question could not be prepared.";
+const CHAT_FAILED = "the chat gave no usable reply";
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
@@ -275,6 +277,24 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     const result = session.hint(id, questionId, body.label);
     if (!("error" in result)) return c.json(result);
     if (result.error === "bad label") throw new BadBody("label must name a part of the question");
+    return c.json(result, 409);
+  });
+
+  /**
+   * One message to the side chat about a question, answered with the reply and the question's whole chat. Before the
+   * question is committed the model is shown only what the student sees, and the message counts as help.
+   */
+  api.post("/courses/:id/chat", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (message === "" || message.length > CHAT_MAX_MESSAGE) throw new BadBody(`message must be a non-empty string of at most ${CHAT_MAX_MESSAGE} characters`);
+    const result = await session.chat(id, questionId, message);
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "over ceiling") return c.json(result, 402);
+    if (result.error === "bad reply") return c.json({ error: CHAT_FAILED }, 502);
     return c.json(result, 409);
   });
 
