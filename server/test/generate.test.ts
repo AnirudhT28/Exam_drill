@@ -30,9 +30,18 @@ async function run(over: Partial<Parameters<typeof generateBlock>[0]> = {}) {
 describe("generateBlock", () => {
   it("is a versioned generate step with the block schema, returning the raw reply", async () => {
     const { request, reply } = await run();
-    expect(GENERATE_VERSION).toBe(2);
+    expect(GENERATE_VERSION).toBe(3);
     expect(request).toMatchObject({ step: "generate", courseId: 7, schema: BLOCK_SCHEMA, effort: "medium" });
     expect(reply).toEqual({ setup: "s", parts: [] });
+  });
+
+  it("asks for four hints per part that never state the answer, the fourth being only the first step", async () => {
+    const { text } = await run();
+    expect(text).toContain("hints is exactly four hints for the part");
+    for (const rung of ["(1) where to look", "(2) what kind of problem this is, without naming a rule", "(3) the rule the part needs, by name", "(4) the first step of the solution, and only the first step"]) {
+      expect(text).toContain(rung);
+    }
+    expect(text).toContain("No hint may state the answer, say which choice is correct, or rule a choice out.");
   });
 
   it("the request shows the figure image first, at most 3 references, and their official answers", async () => {

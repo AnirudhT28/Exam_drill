@@ -3,7 +3,7 @@ import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from 
 import { BLOCK_SCHEMA, type Block, type Difficulty } from "./block.js";
 
 /** Bump when the instructions or schema change in a way that should redo stored blocks. */
-export const GENERATE_VERSION = 2;
+export const GENERATE_VERSION = 3;
 
 const MAX_REFERENCES = 3;
 
@@ -17,6 +17,7 @@ Write one new exam question block of the question type described below, for a st
 - A value part has one number as its answer, in the unit you state, and a relative tolerance (0.02 unless the question needs another).
 - An expression part has a formula or short answer in answer_text. A self_marked part has the model solution in answer_text.
 - steps is the worked solution, one step per entry. deciding_step is the one step that settles the answer.
+- hints is exactly four hints for the part, in this order, each one or two sentences, each giving a little more than the one before: (1) where to look: which given, or which feature of the figure, matters; (2) what kind of problem this is, without naming a rule; (3) the rule the part needs, by name; (4) the first step of the solution, and only the first step. No hint may state the answer, say which choice is correct, or rule a choice out. The student reads the hints before answering, so they follow the same rules as the prompt.
 - Write maths as TeX between $ signs, and write every number the same way throughout.
 - Difficulty: easy means one rule applied directly; exam means the level of the references; stretch means one step beyond them.
 `;

@@ -262,6 +262,22 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     }
   });
 
+  /**
+   * The next hint rung of one part of the question being answered, with the rungs already shown on it. Only those: the
+   * rungs not yet asked for, and everything in the key, stay on the server.
+   */
+  api.post("/courses/:id/hint", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    if (typeof body.label !== "string") throw new BadBody("label must be a string");
+    const result = session.hint(id, questionId, body.label);
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "bad label") throw new BadBody("label must name a part of the question");
+    return c.json(result, 409);
+  });
+
   api.post("/courses/:id/report", async (c) => {
     const id = courseOf(c);
     if (id === null) return notFound(c);

@@ -2,12 +2,12 @@ import type { Db } from "../db/open.js";
 import {
   addQuestion, blocksOfType, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
   figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, questionById, questionCount, questionsOfCourse,
-  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, skipQuestion, typeForGeneration,
+  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
 import type { Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
-import type { Block, Difficulty, Part } from "./block.js";
+import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
 import { chooseMaterial, type Material } from "./figures.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
@@ -15,13 +15,19 @@ import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
+/** The hint rungs of one part the student has been shown, in order, and how many more can be asked for (0 when the part has none). */
+export type ShownHints = { shown: string[]; left: number };
+/** What asking for a hint gives: every rung shown so far on the part, and whether another can be asked for. */
+export type HintResult = ShownHints & { label: string; more: boolean };
+/** The deepest hint rung (1 to 4) the student was shown on a block, and the first part it was shown on. */
+export type HintUse = { rung: number; label: string };
 /**
  * What the student sees of a block before committing it: nothing from its key. The figure is its id only: its description
- * can name what each panel shows, which may give the answer away.
+ * can name what each panel shows, which may give the answer away. Of the hints, only the rungs already asked for.
  */
 export type StudentBlock = {
   questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
-  parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string }>;
+  parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string; hints: ShownHints }>;
   /** Whether the block is served as a retest: a new question of a type the student got something wrong on earlier. */
   retest: boolean;
 };
@@ -37,6 +43,8 @@ export type Feedback = {
   level: { topic: string; before: number; after: number };
   /** Whether this block put its question type on the retest queue. Absent from feedback stored before retests. */
   retestQueued?: boolean;
+  /** The deepest hint rung shown before the commit; rung 3 or 4 makes the block one answered with a hint. Absent when none was shown. */
+  hint?: HintUse;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -68,6 +76,7 @@ type NotCurrent = { error: "not current" };
 type NotAllowed = { error: "not allowed" };
 type NotFound = { error: "not found" };
 type BadType = { error: "bad type" };
+type BadLabel = { error: "bad label" };
 export type Session = {
   /** The block to show now, or why there is none. Never waits on a model request and never throws for a model failure. */
   next(courseId: number): NextResult;
@@ -78,6 +87,11 @@ export type Session = {
    * replays the topic's level. A repeated call returns the stored feedback unchanged.
    */
   selfMark(courseId: number, questionId: number, label: string, right: boolean): Feedback | NotAllowed;
+  /**
+   * Shows the next hint rung of one part of the block being answered and returns every rung shown so far on that part. A
+   * part with no hints, or with all of them shown, gives what is shown and `more: false`. Makes no model request.
+   */
+  hint(courseId: number, questionId: number, label: string): HintResult | NotCurrent | BadLabel;
   /** After a failure: the next block is prepared on another topic. */
   skipTopic(courseId: number): void;
   /** Puts the served, uncommitted block back as skipped (no evidence, no cost) and returns what comes next. */
@@ -113,6 +127,7 @@ const NOT_CURRENT: NotCurrent = { error: "not current" };
 const NOT_ALLOWED: NotAllowed = { error: "not allowed" };
 const NOT_FOUND: NotFound = { error: "not found" };
 const BAD_TYPE: BadType = { error: "bad type" };
+const BAD_LABEL: BadLabel = { error: "bad label" };
 const PREVIEW = 140;
 /** No preview is longer than this, whatever formula it starts with. */
 const PREVIEW_MAX = 200;
@@ -202,12 +217,36 @@ export function valueText(value: number, unit: string): string {
   return unit.trim() === "" ? text : `${text} ${unit}`;
 }
 
-function studentPart(part: Part): StudentBlock["parts"][number] {
+/** The first `count` hint rungs of the part and how many are left; nothing of the rungs not yet asked for. */
+function shownHints(part: Part, count: number): ShownHints {
+  const hints = part.hints ?? [];
+  const shown = hints.slice(0, Math.max(0, count));
+  return { shown, left: hints.length - shown.length };
+}
+
+function studentPart(part: Part, hintsShown: number): StudentBlock["parts"][number] {
   return {
     label: part.label, kind: part.kind, prompt: part.prompt,
     choices: part.kind === "choice" ? [...part.choices] : [],
     unit: part.kind === "value" ? part.unit : "",
+    hints: shownHints(part, hintsShown),
   };
+}
+
+/** The deepest hint rung shown on the block and the first part it was shown on; null when no rung was shown. */
+export function hintUse(block: Block, hintsShown: Record<string, number>): HintUse | null {
+  let deepest: HintUse | null = null;
+  for (const part of block.parts) {
+    const rung = shownHints(part, hintsShown[part.label] ?? 0).shown.length;
+    if (rung > (deepest?.rung ?? 0)) deepest = { rung, label: part.label };
+  }
+  return deepest;
+}
+
+/** Whether a stored result says its block was answered with a hint: rung 3 or 4 was shown. False for results stored before hints. */
+export function withHint(result: unknown): boolean {
+  const rung = (result as { hint?: { rung?: unknown } } | null)?.hint?.rung;
+  return typeof rung === "number" && rung >= HELP_RUNG;
 }
 
 function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: boolean; reason: string }): Feedback["parts"][number] {
@@ -235,12 +274,13 @@ function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: b
 }
 
 /**
- * Whether a committed block puts its question type on the retest queue: any part marked wrong. Not counted as wrong: a part
- * that could not be graded, and a self-marked part the student has not marked yet (their mark decides it, see `selfMark`).
- * This is the one place the rule lives; "answered with a hint" is to be added here.
+ * Whether a committed block puts its question type on the retest queue: any part marked wrong, or the block was answered
+ * with a hint (`hint`: rung 3 or 4 was shown), even when every part is right. Not counted as wrong: a part that could not
+ * be graded, and a self-marked part the student has not marked yet (their mark decides it, see `selfMark`).
+ * This is the one place the rule lives.
  */
-export function needsRetest(parts: Array<{ right: boolean; reason: string; selfMarked?: boolean }>): boolean {
-  return parts.some((p) => !p.right && p.reason !== NOT_GRADED && p.selfMarked !== false);
+export function needsRetest(parts: Array<{ right: boolean; reason: string; selfMarked?: boolean }>, hint = false): boolean {
+  return hint || parts.some((p) => !p.right && p.reason !== NOT_GRADED && p.selfMarked !== false);
 }
 
 const isEvidence = (v: unknown): v is Evidence => v === "correct" || v === "miss" || v === "neutral";
@@ -324,7 +364,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const name = namesOf(row.courseId).get(row.typeId);
     return {
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
-      figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
+      figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup,
+      parts: row.block.parts.map((part) => studentPart(part, row.hintsShown[part.label] ?? 0)),
       retest: row.retest,
     };
   }
@@ -428,8 +469,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   }
 
   /** Puts the block's type on the queue or takes off the retest the block caused, by `needsRetest`; returns which. */
-  function applyRetestRule(question: QuestionRow, parts: Feedback["parts"]): boolean {
-    const queued = needsRetest(parts);
+  function applyRetestRule(question: QuestionRow, parts: Feedback["parts"], hint: boolean): boolean {
+    const queued = needsRetest(parts, hint);
     if (queued) queueRetest(db, question.courseId, question.typeId, question.id);
     else dropRetestCausedBy(db, question.id);
     return queued;
@@ -680,15 +721,18 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (fresh?.status !== "served") return NOT_CURRENT;
       const topic = levelsOf(db, courseId).find((l) => l.topicId === question.topicId);
       const before = topic?.level ?? START_LEVEL;
+      // No rung is shown while a commit is being graded (see `hint`), so the fresh row has every rung the student saw.
+      const used = hintUse(fresh.block, fresh.hintsShown);
+      const helped = withHint({ hint: used });
       const moved = applyEvidence(
         { level: before, streak: topic?.streak ?? [] },
-        { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty },
+        { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty, ...(helped ? { hint: true } : {}) },
         singleType(courseId, question.topicId),
       );
       const parts = question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!));
       const feedback: Feedback = {
         questionId: question.id, evidence: graded.evidence, parts, level: { topic: topic?.name ?? "", before, after: moved.level },
-        retestQueued: applyRetestRule(question, parts),
+        retestQueued: applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}),
       };
       commitQuestion(db, question.id, answers, feedback, now());
       setLevel(db, courseId, question.topicId, moved.level, moved.streak);
@@ -727,7 +771,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const evidence = (row.result as { evidence?: unknown } | null)?.evidence;
       if (!isEvidence(evidence)) continue;
       const before = state.level;
-      state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty }, topic);
+      state = applyEvidence(state, { evidence, typeId: row.typeId, difficulty: row.difficulty, ...(withHint(row.result) ? { hint: true } : {}) }, topic);
       if (row.id === around) found = { before, after: state.level };
     }
     setLevel(db, courseId, topicId, state.level, state.streak);
@@ -769,13 +813,27 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       // Stored before the replay, which reads each block's evidence from its stored result.
       setQuestionResult(db, questionId, { ...stored, evidence, parts });
       const { before, after } = recomputeLevel(courseId, question.topicId, questionId);
-      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after }, retestQueued: applyRetestRule(question, parts) };
+      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after }, retestQueued: applyRetestRule(question, parts, withHint(stored)) };
       setQuestionResult(db, questionId, feedback);
       return feedback;
     })();
     // A retest that has just been queued gets its block prepared.
     if (c.failure === null) fill(courseId);
     return result;
+  }
+
+  function hint(courseId: number, questionId: number, label: string): HintResult | NotCurrent | BadLabel {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    // Not while its answers are being graded: the commit stores the rungs shown, and none may be added behind it.
+    if (!question || question.courseId !== courseId || question.status !== "served" || c.commits.has(questionId)) return NOT_CURRENT;
+    const part = question.block.parts.find((p) => p.label === label);
+    if (!part) return BAD_LABEL;
+    const rungs = part.hints?.length ?? 0;
+    const count = rungs === 0 ? 0 : showNextHint(db, questionId, label, rungs);
+    if (count === null) return NOT_CURRENT;
+    const shown = shownHints(part, count);
+    return { label, ...shown, more: shown.left > 0 };
   }
 
   function skipTopic(courseId: number): void {
@@ -882,5 +940,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, selfMark, skipTopic, skip, setFocus, open, request, questions, idle };
+  return { next, commit, report, selfMark, hint, skipTopic, skip, setFocus, open, request, questions, idle };
 }

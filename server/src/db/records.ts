@@ -408,7 +408,7 @@ function questionRow(r: Row): QuestionRow {
     id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
     createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1, retest: r.retest === 1,
-    secondsToProduce: r.seconds_to_produce,
+    hintsShown: JSON.parse(r.hints_json) as Record<string, number>, secondsToProduce: r.seconds_to_produce,
     answers: parse<unknown>(r.answers_json), result: parse<unknown>(r.result_json),
   };
 }
@@ -454,6 +454,22 @@ export function markServed(db: Db, id: number, at: Date): void {
 /** Puts a served block back to ready, noting when it was skipped; false (and no change) from any other status. */
 export function skipQuestion(db: Db, id: number, at: Date): boolean {
   return db.prepare("UPDATE question SET status = 'ready', skipped_at = ? WHERE id = ? AND status = 'served'").run(at.toISOString(), id).changes === 1;
+}
+
+/**
+ * Shows one more hint rung on part `label` of a served block, up to `rungs`, and returns how many are now shown on it; null
+ * (and no change) when the block is not being answered. The count is read and written in one step, so two calls never
+ * show the same rung twice or skip one.
+ */
+export function showNextHint(db: Db, id: number, label: string, rungs: number): number | null {
+  return db.transaction((): number | null => {
+    const row = db.prepare("SELECT hints_json FROM question WHERE id = ? AND status = 'served'").get(id) as { hints_json: string } | undefined;
+    if (!row) return null;
+    const shown = JSON.parse(row.hints_json) as Record<string, number>;
+    const count = Math.min(rungs, (shown[label] ?? 0) + 1);
+    db.prepare("UPDATE question SET hints_json = ? WHERE id = ?").run(json({ ...shown, [label]: count }), id);
+    return count;
+  })();
 }
 
 /** Every generated question of the course, of any status, newest first. */

@@ -33,7 +33,8 @@ export type GenerationSource = {
 };
 
 export type Evidence = "correct" | "miss" | "neutral";
-export type StreakEntry = { evidence: Evidence; typeId: number; difficulty: Difficulty };
+/** One block in a topic's recent evidence. `hint` is true when it was answered after hint rung 3 or 4; absent means no hint. */
+export type StreakEntry = { evidence: Evidence; typeId: number; difficulty: Difficulty; hint?: boolean };
 export type QuestionStatus = "ready" | "served" | "committed" | "reported";
 export type QuestionRow = {
   id: number; courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
@@ -44,6 +45,8 @@ export type QuestionRow = {
   requested: boolean;
   /** Served as a retest of a question type the student got something wrong on. */
   retest: boolean;
+  /** How many hint rungs have been shown on each part, by part label; a part not named has had none. */
+  hintsShown: Record<string, number>;
   secondsToProduce: number; answers: unknown | null; result: unknown | null;
 };
 

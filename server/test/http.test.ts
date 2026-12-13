@@ -38,7 +38,7 @@ class FakeDrill {
       const n = ++this.made;
       const setup = `Block ${n}: a rod of length $L = ${100 + n}$ m.`;
       this.keys.set(setup, 10 + n);
-      const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
+      const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}`, hints: [1, 2, 3, 4].map((rung) => `HINT-${n}-${rung}`) };
       return {
         setup,
         parts: [
@@ -144,6 +144,75 @@ describe("http api", () => {
     expect(shown.text).not.toContain("description");
     const again = await s.call("POST", `/courses/${w.courseId}/next`);
     expect(again.json.block.questionId).toBe(shown.json.block.questionId);
+  });
+
+  it("hint shows one rung per call for the question being answered, and never anything from the key", async () => {
+    const w = await world();
+    const s = setup(w);
+    const shown = await block(s.call, w.courseId);
+    const id = shown.json.block.questionId as number;
+    expect(shown.text).not.toContain("HINT-");
+    expect(shown.json.block.parts.map((p: { hints: unknown }) => p.hints)).toEqual([{ shown: [], left: 4 }, { shown: [], left: 4 }]);
+    await (vi.mocked(makeSession).mock.results.at(-1)!.value as ReturnType<typeof makeSession>).idle();
+    const asked = s.fake.asked;
+    const path = `/courses/${w.courseId}/hint`;
+    const replies = [];
+    for (let i = 0; i < 5; i++) replies.push(await s.call("POST", path, { questionId: id, label: "a" }));
+    expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(replies.map((r) => r.json)).toEqual([
+      { label: "a", shown: ["HINT-1-1"], left: 3, more: true },
+      { label: "a", shown: ["HINT-1-1", "HINT-1-2"], left: 2, more: true },
+      { label: "a", shown: ["HINT-1-1", "HINT-1-2", "HINT-1-3"], left: 1, more: true },
+      { label: "a", shown: ["HINT-1-1", "HINT-1-2", "HINT-1-3", "HINT-1-4"], left: 0, more: false },
+      { label: "a", shown: ["HINT-1-1", "HINT-1-2", "HINT-1-3", "HINT-1-4"], left: 0, more: false },
+    ]);
+    // A hint is read from the stored question: no model request.
+    expect(s.fake.asked).toBe(asked);
+    const row = questionById(w.db, id)!;
+    for (const r of replies) {
+      expect(r.text).not.toContain("SECRET");
+      for (const part of row.block.parts) for (const secret of [...part.steps, part.decidingStep]) expect(r.text).not.toContain(secret);
+      for (const name of ["correct", "answer", "steps", "decidingStep", "mistakes", "tolerance", "hints"]) expect(r.text).not.toContain(`"${name}"`);
+    }
+    // The block shown again carries the rungs asked for and nothing of part b's.
+    const again = await s.call("POST", `/courses/${w.courseId}/next`);
+    expect(again.json.block.parts.map((p: { hints: unknown }) => p.hints)).toEqual([
+      { shown: ["HINT-1-1", "HINT-1-2", "HINT-1-3", "HINT-1-4"], left: 0 }, { shown: [], left: 4 },
+    ]);
+    expect(again.text).not.toContain("SECRET");
+  });
+
+  it("two hint requests at once show two rungs, in order, with none skipped", async () => {
+    const w = await world();
+    const s = setup(w);
+    const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+    const body = { questionId: id, label: "b" };
+    const both = await Promise.all([1, 2, 3].map(() => s.call("POST", `/courses/${w.courseId}/hint`, body)));
+    expect(both.map((r) => r.json.shown.length).sort()).toEqual([1, 2, 3]);
+    expect(questionById(w.db, id)!.hintsShown).toEqual({ b: 3 });
+    expect((await s.call("POST", `/courses/${w.courseId}/hint`, body)).json).toMatchObject({ shown: ["HINT-1-1", "HINT-1-2", "HINT-1-3", "HINT-1-4"], more: false });
+  });
+
+  it("hint refuses a question that is not being answered, an unknown part and a malformed body", async () => {
+    const w = await world();
+    const s = setup(w);
+    const id = (await block(s.call, w.courseId)).json.block.questionId as number;
+    const path = `/courses/${w.courseId}/hint`;
+    expect((await s.call("POST", path, { questionId: id, label: "z" })).status).toBe(400);
+    expect((await s.call("POST", path, { questionId: id })).status).toBe(400);
+    expect((await s.call("POST", path, { questionId: "1", label: "a" })).status).toBe(400);
+    expect((await s.call("POST", `/courses/999/hint`, { questionId: id, label: "a" })).status).toBe(404);
+    const other = await s.call("POST", path, { questionId: id + 999, label: "a" });
+    expect([other.status, other.json]).toEqual([409, { error: "not current" }]);
+    await s.call("POST", path, { questionId: id, label: "a" });
+    await s.call("POST", path, { questionId: id, label: "a" });
+    await s.call("POST", path, { questionId: id, label: "a" });
+    const value = (questionById(w.db, id)!.block.parts[1] as { answer: number }).answer;
+    const done = await s.call("POST", `/courses/${w.courseId}/commit`, { questionId: id, answers: [{ label: "a", choice: 1 }, { label: "b", text: String(value) }] });
+    expect(done.json).toMatchObject({ evidence: "correct", hint: { rung: 3, label: "a" }, retestQueued: true });
+    const after = await s.call("POST", path, { questionId: id, label: "a" });
+    expect([after.status, after.json]).toEqual([409, { error: "not current" }]);
+    expect(after.text).not.toContain("HINT-");
   });
 
   it("commit gives feedback, twice with identical bodies", async () => {

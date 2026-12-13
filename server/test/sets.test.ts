@@ -58,7 +58,7 @@ const reply = (json: unknown, over: Partial<Reply> = {}): Reply => ({ text: JSON
 const HALF = (1000 * 4 + 1000 * 20) / 1e6 / 2;
 
 function written(n: number, over: { setup?: string } = {}) {
-  const base = { steps: ["s"], deciding_step: "s" };
+  const base = { steps: ["s"], deciding_step: "s", hints: ["h1", "h2", "h3", "h4"] };
   return {
     setup: over.setup ?? `Block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`,
     parts: [
@@ -284,6 +284,31 @@ describe("prepared sets", () => {
     expect(readyQuestions(w.db, w.courseId)).toHaveLength(0);
     expect(spentThisMonth(w.db, now())).toBeCloseTo(6 * HALF);
     expect(lines[lines.length - 1]).toMatch(/^set 1: 0 of 6 questions ready; not kept: /);
+  });
+
+  it("drops a question written without hints, or with a hint that fails a check, like any other format failure", async () => {
+    const w = await world(plain3);
+    const batch = new FakeBatch();
+    const sets = makeSets(w.db, noAsk, batch.send, clock());
+    started(await sets.start(w.courseId, 3));
+    const without = (n: number) => {
+      const block = written(n);
+      return { ...block, parts: block.parts.map(({ hints: _hints, ...part }) => part) };
+    };
+    const short = (n: number) => {
+      const block = written(n);
+      return { ...block, parts: block.parts.map((part) => ({ ...part, hints: ["h1", "h2", "h3"] })) };
+    };
+    batch.write = (key, _text, n) => ({ q1: reply(without(n)), q2: reply(short(n)), q3: reply(written(n)) })[key]!;
+    batch.end();
+    await sets.tick();
+    const items = latestSet(w.db, w.courseId)!.items;
+    expect(items.map((i) => i.state)).toEqual(["dropped", "dropped", "checking"]);
+    expect(items[0]!.why).toBe(items[1]!.why);
+    expect(items[0]!.why).not.toBeNull();
+    expect(batch.last.requests.map((r) => r.key)).toEqual(["q3"]);
+    // The check request carries no hint.
+    expect(JSON.stringify(batch.last.requests[0]!.body)).not.toMatch(/"h[1-4]"|\bh[1-4]\b/);
   });
 
   it("finishes without a second batch when nothing written passes", async () => {

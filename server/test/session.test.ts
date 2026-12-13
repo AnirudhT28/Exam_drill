@@ -19,7 +19,7 @@ import { summaryOf } from "../src/drill/generate.js";
 import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
 import {
-  makeSession, needsRetest, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
+  hintUse, makeSession, needsRetest, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock, withHint,
 } from "../src/drill/session.js";
 import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
@@ -126,7 +126,7 @@ class DrillAsk {
     const value = 10 + n;
     const setup = `${topic} block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`;
     this.keys.set(setup, { value, disagree: this.disagreeTypes.has(type) });
-    const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}` };
+    const base = { steps: [`SECRET-STEP-${n}`], deciding_step: `SECRET-DECIDING-${n}`, hints: [1, 2, 3, 4].map((rung) => `HINT-${n}-${rung}`) };
     const reply = {
       setup,
       parts: [
@@ -288,8 +288,8 @@ describe("drill session", () => {
     expect(s.first).toEqual({
       questionId: row.id, topic: "T1", type: "ty1", difficulty: "exam", figure: null, setup: row.block.setup,
       parts: [
-        { label: "a", kind: "choice", prompt: "Which is right?", choices: ["$3$", "$5$", "$7$"], unit: "" },
-        { label: "b", kind: "value", prompt: "Find the length.", choices: [], unit: "m" },
+        { label: "a", kind: "choice", prompt: "Which is right?", choices: ["$3$", "$5$", "$7$"], unit: "", hints: { shown: [], left: 4 } },
+        { label: "b", kind: "value", prompt: "Find the length.", choices: [], unit: "m", hints: { shown: [], left: 4 } },
       ],
       retest: false,
     });
@@ -1467,5 +1467,222 @@ describe("retests after a miss", () => {
       expect(waiting(s)).toEqual([s.typeId("ty2")]);
       await s.session.idle();
     });
+  });});
+
+describe("hints", () => {
+  const three = [{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }];
+  const rungs = (n: number, upTo: number) => Array.from({ length: upTo }, (_, i) => `HINT-${n}-${i + 1}`);
+  const numberOf = (db: Db, questionId: number) => Number(/block (\d+)/.exec(questionById(db, questionId)!.block.setup)![1]);
+  const hinted = (label: string, hints?: string[]): Part => ({ ...pickRight, label, ...(hints ? { hints } : {}) });
+  type Started = Awaited<ReturnType<typeof started>>;
+  /** Asks for `count` rungs on part `label` of the block being answered. */
+  const ask = (s: Started, questionId: number, label: string, count: number) => {
+    for (let i = 0; i < count; i++) s.session.hint(s.courseId, questionId, label);
+  };
+
+  it("each ask shows the next rung of that part only, with the ones before it, and makes no request", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    const n = numberOf(s.db, id);
+    const sent = s.fake.sent.length;
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ label: "a", shown: rungs(n, 1), left: 3, more: true });
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ label: "a", shown: rungs(n, 2), left: 2, more: true });
+    expect(s.session.hint(s.courseId, id, "b")).toEqual({ label: "b", shown: rungs(n, 1), left: 3, more: true });
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ label: "a", shown: rungs(n, 3), left: 1, more: true });
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ label: "a", shown: rungs(n, 4), left: 0, more: false });
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ label: "a", shown: rungs(n, 4), left: 0, more: false });
+    expect(s.fake.sent).toHaveLength(sent);
+    expect(questionById(s.db, id)?.hintsShown).toEqual({ a: 4, b: 1 });
+  });
+
+  it("the block carries the rungs shown and how many are left, and nothing of the others, also in a new session", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    const n = numberOf(s.db, id);
+    expect(JSON.stringify(s.first)).not.toContain("HINT-");
+    ask(s, id, "b", 2);
+    const again = makeSession(s.db, new DrillAsk().ask, clock());
+    for (const session of [s.session, again]) {
+      const block = blockOf(session.next(s.courseId));
+      expect(block.parts.map((p) => p.hints)).toEqual([{ shown: [], left: 4 }, { shown: rungs(n, 2), left: 2 }]);
+      expect(JSON.stringify(block)).not.toContain(`HINT-${n}-3`);
+      expect(JSON.stringify(block)).not.toContain("SECRET");
+    }
+    expect(again.hint(s.courseId, id, "b")).toMatchObject({ shown: rungs(n, 3), left: 1 });
+  });
+
+  it("only the block being answered gives hints, and only for its own parts", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    const ready = readyQuestions(s.db, s.courseId)[0]!.id;
+    expect(s.session.hint(s.courseId, id, "z")).toEqual({ error: "bad label" });
+    expect(s.session.hint(s.courseId, ready, "a")).toEqual({ error: "not current" });
+    expect(s.session.hint(s.courseId + 1, id, "a")).toEqual({ error: "not current" });
+    expect(s.session.hint(s.courseId, 9999, "a")).toEqual({ error: "not current" });
+    await s.session.commit(s.courseId, id, wrong);
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ error: "not current" });
+    expect(questionById(s.db, ready)?.hintsShown).toEqual({});
+    expect(questionById(s.db, id)?.hintsShown).toEqual({});
+    await s.session.idle();
+  });
+
+  it("a part with no hints, as on a question stored before them, gives none", async () => {
+    const w = byHand(world());
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("ty1"), figureId: null, difficulty: "exam",
+      block: { setup: "old", parts: [pickRight] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    expect(blockOf(w.session.next(w.courseId)).parts[0]!.hints).toEqual({ shown: [], left: 0 });
+    expect(w.session.hint(w.courseId, id, "a")).toEqual({ label: "a", shown: [], left: 0, more: false });
+    expect(questionById(w.db, id)?.hintsShown).toEqual({});
+    const feedback = feedbackOf(await w.session.commit(w.courseId, id, picked(1)));
+    expect(feedback).not.toHaveProperty("hint");
+    expect(feedback.retestQueued).toBe(false);
+  });
+
+  it("a skipped block keeps its rungs when it is opened again", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    const n = numberOf(s.db, id);
+    ask(s, id, "a", 3);
+    s.session.skip(s.courseId, id);
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ error: "not current" });
+    const opened = s.session.open(s.courseId, id);
+    expect(opened).toMatchObject({ state: "block", block: { questionId: id, parts: [{ hints: { shown: rungs(n, 3), left: 1 } }, { hints: { shown: [], left: 4 } }] } });
+    const done = feedbackOf(await s.session.commit(s.courseId, id, right(s.db, id)));
+    expect(done.hint).toEqual({ rung: 3, label: "a" });
+    await s.session.idle();
+  });
+
+  it("rungs 1 and 2 are free: the deepest is stored, and nothing else changes", async () => {
+    const s = await started(world(three));
+    ask(s, s.first.questionId, "b", 2);
+    ask(s, s.first.questionId, "a", 1);
+    const a = await answer(s, (id) => right(s.db, id));
+    expect(a.feedback).toMatchObject({ evidence: "correct", retestQueued: false, hint: { rung: 2, label: "b" } });
+    expect(questionById(s.db, a.block.questionId)?.result).toEqual(a.feedback);
+    expect(retestsOf(s.db, s.courseId)).toEqual([]);
+    expect(levelsOf(s.db, s.courseId).find((l) => l.name === "T1")?.streak).toEqual([{ evidence: "correct", typeId: s.typeId("ty1"), difficulty: "exam" }]);
+    const plain = await answer(s, (id) => right(s.db, id));
+    expect(plain.feedback).not.toHaveProperty("hint");
+  });
+
+  it("the retest rule takes the hint: a block answered with one needs a retest whatever its parts", () => {
+    const part = (right: boolean) => ({ right, reason: "r" });
+    expect(needsRetest([part(true)], false)).toBe(false);
+    expect(needsRetest([part(true)], true)).toBe(true);
+    expect(needsRetest([part(false)], true)).toBe(true);
+    expect(hintUse({ setup: "s", parts: [hinted("a", ["1", "2", "3", "4"]), hinted("b", ["1", "2", "3", "4"]), hinted("c")] }, { a: 2, b: 2, c: 3, z: 4 }))
+      .toEqual({ rung: 2, label: "a" });
+    expect(hintUse({ setup: "s", parts: [hinted("a", ["1", "2"])] }, { a: 4 })).toEqual({ rung: 2, label: "a" });
+    expect(hintUse({ setup: "s", parts: [hinted("a", ["1", "2", "3", "4"])] }, {})).toBeNull();
+    expect([withHint({ hint: { rung: 2, label: "a" } }), withHint({ hint: { rung: 3, label: "a" } }), withHint({}), withHint(null)]).toEqual([false, true, false, false]);
+  });
+
+  it("a block answered right after rung 3 queues a retest of its type, which comes back as a new block", async () => {
+    const s = await started(world(three));
+    ask(s, s.first.questionId, "a", 3);
+    const a = await answer(s, (id) => right(s.db, id));
+    expect(a.feedback).toMatchObject({ evidence: "correct", retestQueued: true, hint: { rung: 3, label: "a" } });
+    expect(retestsOf(s.db, s.courseId).map((r) => r.typeId)).toEqual([s.typeId("ty1")]);
+    expect(levelsOf(s.db, s.courseId).find((l) => l.name === "T1")?.streak).toEqual([
+      { evidence: "correct", typeId: s.typeId("ty1"), difficulty: "exam", hint: true },
+    ]);
+    let retest: StudentBlock | null = null;
+    for (let i = 0; i < 8 && retest === null; i++) {
+      const block = blockOf(s.session.next(s.courseId));
+      if (block.retest) retest = block;
+      else await answer(s, (id) => right(s.db, id));
+    }
+    expect(retest).toMatchObject({ type: "ty1", retest: true });
+    expect(retest!.questionId).not.toBe(a.block.questionId);
+    // Answered without a hint, the retest queues nothing.
+    const done = await answer(s, (id) => right(s.db, id));
+    expect(done.feedback).toMatchObject({ retestQueued: false });
+    expect(done.feedback).not.toHaveProperty("hint");
+    expect(retestsOf(s.db, s.courseId)).toEqual([]);
+  });
+
+  const helped = ["look", "kind", "rule", "first step"];
+  /** Serves a hand-made one-part block of the type on T1, shows `shown` rungs, and commits the right answer. */
+  async function byHandWith(w: ReturnType<typeof byHand>, typeName: string, setup: string, shown: number) {
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId(typeName), figureId: null, difficulty: "exam",
+      block: { setup, parts: [hinted("a", helped)] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    for (let i = 0; i < shown; i++) w.session.hint(w.courseId, id, "a");
+    const feedback = feedbackOf(await w.session.commit(w.courseId, id, picked(1)));
+    await w.session.idle();
+    return { id, feedback };
+  }
+  const levelOfT1 = (w: ReturnType<typeof byHand>) => levelsOf(w.db, w.courseId).find((l) => l.name === "T1")!.level;
+
+  it("two correct blocks go up when at most one used a hint, and not when both did", async () => {
+    const one = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+    await byHandWith(one, "ty1", "one", 4);
+    expect((await byHandWith(one, "ty1b", "two", 2)).feedback.level).toEqual({ topic: "T1", before: 2, after: 3 });
+
+    const both = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+    await byHandWith(both, "ty1", "one", 3);
+    expect((await byHandWith(both, "ty1b", "two", 3)).feedback.level).toEqual({ topic: "T1", before: 2, after: 2 });
+    expect((await byHandWith(both, "ty1", "three", 0)).feedback.level).toEqual({ topic: "T1", before: 2, after: 3 });
+  });
+
+  it("moving to level 4 needs both blocks without a hint", async () => {
+    const w = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+    setLevel(w.db, w.courseId, w.topicId("T1"), 3, []);
+    await byHandWith(w, "ty1", "one", 0);
+    expect((await byHandWith(w, "ty1b", "two", 3)).feedback.level.after).toBe(3);
+    expect((await byHandWith(w, "ty1b", "three", 0)).feedback.level.after).toBe(4);
+  });
+
+  it("a report replays the level with each block's stored hint", async () => {
+    const w = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+    const first = await byHandWith(w, "ty1", "one", 3);
+    await byHandWith(w, "ty1b", "two", 3);
+    const third = await byHandWith(w, "ty1", "three", 0);
+    expect(levelOfT1(w)).toBe(3);
+    // Without the block answered alone, the two with a hint do not carry the level.
+    expect(w.session.report(w.courseId, third.id)).toEqual({ ok: true });
+    expect(levelOfT1(w)).toBe(2);
+    expect(levelsOf(w.db, w.courseId).find((l) => l.name === "T1")!.streak.map((e) => e.hint)).toEqual([true, true]);
+    // Reporting a block answered with a hint takes its retest off the queue.
+    expect(retestsOf(w.db, w.courseId).map((r) => r.questionId)).toContain(first.id);
+    w.session.report(w.courseId, first.id);
+    expect(retestsOf(w.db, w.courseId).map((r) => r.questionId)).not.toContain(first.id);
+  });
+
+  it("a self-mark keeps the block's hint: its retest stays, and the replayed level counts it as helped", async () => {
+    const w = byHand(world([{ name: "T1", types: ["ty1", "ty1b"] }]));
+    const written: Part = { kind: "self_marked", label: "b", prompt: "Explain.", answer: "MODEL-SOLUTION", steps: ["w"], decidingStep: "w", hints: helped };
+    await byHandWith(w, "ty1", "one", 3);
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("ty1b"), figureId: null, difficulty: "exam",
+      block: { setup: "two", parts: [pickRight, written] }, secondsToProduce: 1, createdAt: new Date(),
+    });
+    markServed(w.db, id, new Date());
+    for (let i = 0; i < 4; i++) w.session.hint(w.courseId, id, "b");
+    await w.session.commit(w.courseId, id, [{ label: "a", choice: 1 }, { label: "b", text: "mine", selfMark: false }]);
+    const marked = w.session.selfMark(w.courseId, id, "b", true) as Feedback;
+    expect(marked).toMatchObject({ evidence: "correct", retestQueued: true, hint: { rung: 4, label: "b" }, level: { before: 2, after: 2 } });
+    expect(retestsOf(w.db, w.courseId).map((r) => r.typeId)).toContain(w.typeId("ty1b"));
+    await w.session.idle();
+  });
+
+  it("no rung is shown while the block's answers are being graded", async () => {
+    const s = await started();
+    const id = s.first.questionId;
+    let release = () => {};
+    vi.mocked(gradeBlock).mockImplementationOnce(async (args) => {
+      await new Promise<void>((go) => (release = go));
+      return (await vi.importActual<typeof import("../src/drill/grade.js")>("../src/drill/grade.js")).gradeBlock(args);
+    });
+    const committing = s.session.commit(s.courseId, id, right(s.db, id));
+    expect(s.session.hint(s.courseId, id, "a")).toEqual({ error: "not current" });
+    release();
+    expect(feedbackOf(await committing)).not.toHaveProperty("hint");
+    await s.session.idle();
   });
 });

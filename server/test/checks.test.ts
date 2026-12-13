@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Block, ChoicePart, Part, ValuePart } from "../src/drill/block.js";
+import type { Block, ChoicePart, ExpressionPart, Part, ValuePart } from "../src/drill/block.js";
 import { checkBlock } from "../src/drill/checks.js";
 import type { Kind } from "../src/types.js";
 
 const kinds: Kind[] = ["choice", "value", "expression", "self_marked"];
 const ctx = (over: Partial<{ kinds: Kind[]; hasFigure: boolean; slots: string[] }> = {}) => ({ kinds, hasFigure: false, slots: [], ...over });
+const hints = ["Look at $x$.", "A comparison.", "Ordering of reals.", "Write both down."];
 const choice = (over: Partial<ChoicePart> = {}): ChoicePart => ({
-  label: "a", prompt: "Which is larger?", steps: ["compare"], decidingStep: "compare", kind: "choice",
+  label: "a", prompt: "Which is larger?", steps: ["compare"], decidingStep: "compare", hints, kind: "choice",
   choices: ["$2$", "$3$", "$4$"], correct: 2, mistakes: ["slip", "slip", null], ...over,
 });
 const value = (over: Partial<ValuePart> = {}): ValuePart => ({
-  label: "b", prompt: "Find $x$.", steps: ["solve"], decidingStep: "solve", kind: "value", answer: 4, unit: "m", tolerance: 0.02, ...over,
+  label: "b", prompt: "Find $x$.", steps: ["solve"], decidingStep: "solve", hints, kind: "value", answer: 4, unit: "m", tolerance: 0.02, ...over,
 });
 const block = (parts: Part[], setup = "A setup with $x$."): Block => ({ setup, parts });
 
@@ -145,5 +146,49 @@ describe("checkBlock", () => {
 
   it("does not scan mistake names", () => {
     expect(checkBlock(block([choice({ mistakes: ["used $ and 3e8 shown", "x", null] })]), ctx())).toEqual([]);
+  });
+
+  describe("hints", () => {
+    const text = (over: Partial<ExpressionPart> = {}): ExpressionPart => ({
+      label: "c", prompt: "Differentiate.", steps: ["d"], decidingStep: "d", hints, kind: "expression", answer: "$3x^2 + 1$", ...over,
+    });
+
+    it("a part needs exactly four rungs, none empty", () => {
+      for (const given of [undefined, [], hints.slice(0, 3), [...hints, "a fifth"]]) {
+        const out = checkBlock(block([value({ hints: given })]), ctx());
+        expect(out, JSON.stringify(given)).toEqual([`part b has ${given?.length ?? 0} hints; it must have exactly 4`]);
+      }
+      expect(checkBlock(block([value({ hints: ["one", "two", "  ", "four"] })]), ctx())).toEqual(["part b hint 3 is empty"]);
+    });
+
+    it("a rung is read like the prompt: TeX numbers, balanced $ signs, no figure that is not there", () => {
+      expect(checkBlock(block([value({ hints: ["Use 3e8 here.", "two", "three", "four"] })]), ctx())).toHaveLength(1);
+      expect(checkBlock(block([value({ hints: ["one", "Find $x.", "three", "four"] })]), ctx())).toHaveLength(1);
+      const figure = ["Look at the slope shown in the figure.", "two", "three", "four"];
+      expect(checkBlock(block([value({ hints: figure })]), ctx())).toEqual(["part b hint 1 refers to a figure that does not exist"]);
+      expect(checkBlock(block([value({ hints: figure })]), ctx({ hasFigure: true }))).toEqual([]);
+    });
+
+    it("a rung must not state a written answer, whatever the case, spacing or $ signs", () => {
+      const leak = ["one", "two", "three", "So the derivative is  $3X^2 + 1$."];
+      expect(checkBlock(block([text({ hints: leak })]), ctx())).toEqual(["part c hint 4 states the answer"]);
+      expect(checkBlock(block([{ ...text({ hints: leak }), kind: "self_marked" }]), ctx())).toEqual(["part c hint 4 states the answer"]);
+      expect(checkBlock(block([text({ hints: ["one", "two", "three", "Differentiate $x^3$ first to get $3x^2$."] })]), ctx())).toEqual([]);
+    });
+
+    it("a rung must not name the correct choice, unless it names a wrong one too", () => {
+      const part = (rung: string) => choice({
+        choices: ["increasing", "decreasing", "constant"], correct: 0, mistakes: [null, "slip", "slip"], hints: ["one", "two", "three", rung],
+      });
+      expect(checkBlock(block([part("The slope is positive, so it is increasing.")]), ctx())).toEqual(["part a hint 4 states the answer"]);
+      expect(checkBlock(block([part("Decide whether it is increasing or decreasing from the sign of the slope.")]), ctx())).toEqual([]);
+      expect(checkBlock(block([part("Find the sign of the slope.")]), ctx())).toEqual([]);
+    });
+
+    it("short answers and values are not looked for", () => {
+      expect(checkBlock(block([choice({ hints: ["one", "two", "three", "Compare $4$ with the others."] })]), ctx())).toEqual([]);
+      expect(checkBlock(block([text({ answer: "$2x$", hints: ["one", "two", "three", "Start from $2x$."] })]), ctx())).toEqual([]);
+      expect(checkBlock(block([value({ answer: 12345, hints: ["one", "two", "three", "You should reach 12345."] })]), ctx())).toEqual([]);
+    });
   });
 });

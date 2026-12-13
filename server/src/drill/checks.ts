@@ -1,5 +1,5 @@
 import type { Kind } from "../types.js";
-import type { Block, Part } from "./block.js";
+import { HINT_RUNGS, type Block, type Part } from "./block.js";
 
 export type CheckContext = { kinds: Kind[]; hasFigure: boolean; slots: string[] };
 
@@ -13,6 +13,8 @@ const FIGURE_REFERENCE = new RegExp(
 );
 const PAREN_LETTER = /\(([a-hA-H])\)/g;
 const MIN_CHOICE_QUOTE = 4;
+/** An answer shorter than this is too likely to turn up in a hint by chance ("$2$", "yes") to be looked for. */
+const MIN_ANSWER_IN_HINT = 5;
 
 /** Splits on `$` not preceded by an odd number of backslashes; odd-numbered segments are TeX. */
 function splitOnDollars(text: string): string[] {
@@ -49,7 +51,39 @@ function fields(part: Part): Array<[string, string]> {
   if (part.kind === "value") out.push(["unit", part.unit]);
   part.steps.forEach((s, i) => out.push([`step ${i + 1}`, s]));
   out.push(["deciding step", part.decidingStep]);
+  (part.hints ?? []).forEach((h, i) => out.push([`hint ${i + 1}`, h]));
   return out;
+}
+
+/** A text as it is compared with a hint: spacing tidied, case dropped, and the `$` signs around it taken off. */
+const bare = (s: string) => tidy(s).toLowerCase().replace(/^\$+|\$+$/g, "").trim();
+
+/**
+ * The part's answer as a hint could give it away, or null when it is not looked for: a value part (a number can turn up in
+ * any step) and an answer of only a few characters. For a choice part it is the correct choice's text.
+ */
+function answerToHide(part: Part): string | null {
+  if (part.kind === "value") return null;
+  const answer = bare(part.kind === "choice" ? part.choices[part.correct] ?? "" : part.answer);
+  return answer.length >= MIN_ANSWER_IN_HINT ? answer : null;
+}
+
+/**
+ * Faults in a part's hint rungs: not exactly four, an empty one, or one that states the answer. A rung of a choice part that
+ * also names another choice is weighing the choices, not giving one away, and passes.
+ */
+function hintProblems(part: Part, at: string): string[] {
+  const hints = part.hints ?? [];
+  if (hints.length !== HINT_RUNGS) return [`${at} has ${hints.length} hints; it must have exactly ${HINT_RUNGS}`];
+  const problems: string[] = [];
+  const answer = answerToHide(part);
+  const others = part.kind === "choice" ? part.choices.filter((_, i) => i !== part.correct).map(bare).filter((c) => c !== "") : [];
+  hints.forEach((hint, i) => {
+    const text = bare(hint);
+    if (text === "") problems.push(`${at} hint ${i + 1} is empty`);
+    else if (answer !== null && text.includes(answer) && !others.some((c) => text.includes(c))) problems.push(`${at} hint ${i + 1} states the answer`);
+  });
+  return problems;
 }
 
 function textProblems(where: string, text: string, ctx: CheckContext, scanFigure: boolean): string[] {
@@ -111,8 +145,9 @@ export function checkBlock(block: Block, ctx: CheckContext): string[] {
     if (part.kind === "value" && !(part.tolerance > 0 && part.tolerance <= 0.2)) {
       problems.push(`${at} has tolerance ${part.tolerance}; it must be above 0 and at most 0.2`);
     }
+    problems.push(...hintProblems(part, at));
     for (const [name, text] of fields(part)) {
-      const seenByStudent = name === "prompt" || name.startsWith("choice");
+      const seenByStudent = name === "prompt" || name.startsWith("choice") || name.startsWith("hint");
       problems.push(...textProblems(`${at} ${name}`, text, ctx, seenByStudent));
     }
   }
