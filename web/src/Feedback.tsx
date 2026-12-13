@@ -180,6 +180,9 @@ function PartResult({ part, result, onSelfMark }: {
   );
 }
 
+/** Said after a question that put its type on the retest queue. */
+export const RETEST_QUEUED = "A new question of this type will come back in a couple of questions.";
+
 function LevelLine({ level }: { level: FeedbackData["level"] }) {
   const change = level.after > level.before ? `goes up from ${level.before} to ${level.after}`
     : level.after < level.before ? `goes down from ${level.before} to ${level.after}`
@@ -213,6 +216,7 @@ export function Feedback({ block, feedback, onSelfMark, onNext, onReport, action
       <div className="tally">
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />
+        {feedback.retestQueued && <p className="quiet small">{RETEST_QUEUED}</p>}
       </div>
       <div className="actions">
         {actions ?? (

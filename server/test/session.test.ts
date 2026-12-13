@@ -12,14 +12,14 @@ vi.mock("../src/drill/grade.js", async (importOriginal) => {
 import { openDb, type Db } from "../src/db/open.js";
 import {
   addPaper, addQuestion, commitQuestion, createCourse, focusOf, levelsOf, mapOf, markServed, questionById, questionCount, questionsOf,
-  readyQuestions, replaceMap, replaceQuestions, reportQuestion, setFigureExcluded, setLevel, setSetting, updateFigure,
+  readyQuestions, replaceMap, replaceQuestions, reportQuestion, retestsOf, setFigureExcluded, setLevel, setSetting, setTypeExcluded, updateFigure,
 } from "../src/db/records.js";
 import type { Block, Part } from "../src/drill/block.js";
 import { summaryOf } from "../src/drill/generate.js";
 import { gradeBlock, type Answer } from "../src/drill/grade.js";
 import { produceBlock } from "../src/drill/produce.js";
 import {
-  makeSession, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
+  makeSession, needsRetest, NO_FOCUSED_TOPIC, previewOf, valueText, type Feedback, type NextResult, type QuestionList, type StudentBlock,
 } from "../src/drill/session.js";
 import { OverCeiling, type Ask, type AskRequest } from "../src/llm/ask.js";
 import type { ExtractedFigure } from "../src/types.js";
@@ -291,6 +291,7 @@ describe("drill session", () => {
         { label: "a", kind: "choice", prompt: "Which is right?", choices: ["$3$", "$5$", "$7$"], unit: "" },
         { label: "b", kind: "value", prompt: "Find the length.", choices: [], unit: "m" },
       ],
+      retest: false,
     });
   });
 
@@ -353,6 +354,7 @@ describe("drill session", () => {
         },
       ],
       level: { topic: "T1", before: 2, after: 2 },
+      retestQueued: true,
     });
     expect(row).toMatchObject({ status: "committed", answers: wrong, result: a.feedback });
     expect(row.committedAt).not.toBeNull();
@@ -1194,6 +1196,276 @@ describe("drill session", () => {
       expect(kept.startsWith("$x + x")).toBe(true);
       expect(kept.endsWith("…")).toBe(true);
       for (const text of [long, `Given ${long}`, fits, "a".repeat(500)]) expect(of(text).length).toBeLessThanOrEqual(201);
+    });
+  });
+});
+
+describe("retests after a miss", () => {
+  const three = [{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }];
+  type Started = Awaited<ReturnType<typeof started>>;
+  const waiting = (s: { db: Db; courseId: number; typeId: (name: string) => number }) =>
+    retestsOf(s.db, s.courseId).map((r) => r.typeId);
+  const listed = (s: Started, name: string) => s.session.questions(s.courseId).topics.flatMap((t) => t.types).find((t) => t.name === name)!;
+  /** Commits right answers until a retest is shown, at most `limit` blocks; returns the blocks committed and the retest. */
+  async function untilRetest(s: Started, limit = 8) {
+    const before: StudentBlock[] = [];
+    for (let i = 0; i < limit; i++) {
+      const block = blockOf(s.session.next(s.courseId));
+      if (block.retest) return { before, retest: block };
+      before.push(block);
+      await s.session.commit(s.courseId, block.questionId, right(s.db, block.questionId));
+      await s.session.idle();
+    }
+    throw new Error(`no retest within ${limit} blocks`);
+  }
+
+  it("any wrong part asks for a retest; a part not graded, or not yet marked by the student, does not", () => {
+    const part = (right: boolean, reason = "r", selfMarked?: boolean) => ({ right, reason, selfMarked });
+    expect(needsRetest([part(true), part(true)])).toBe(false);
+    expect(needsRetest([part(true), part(true), part(false)])).toBe(true);
+    expect(needsRetest([part(true), part(false, "could not be graded")])).toBe(false);
+    expect(needsRetest([part(true), part(false, "marked wrong by the student", false)])).toBe(false);
+    expect(needsRetest([part(true), part(false, "marked wrong by the student", true)])).toBe(true);
+  });
+
+  it("a block with one wrong part queues its type, and the retest is a new block of the type after two blocks on other topics", async () => {
+    const s = await started(world(three));
+    expect(s.first).toMatchObject({ type: "ty1", retest: false });
+    // One part of two right: neutral evidence, and still a retest.
+    const missed = await answer(s, (id) => [{ label: "a", choice: 1 }, { label: "b", text: String(valueOf(s.db, id) + 99) }]);
+    expect(missed.feedback).toMatchObject({ evidence: "neutral", retestQueued: true });
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    expect(listed(s, "ty1").retest).toBe(true);
+    expect(listed(s, "ty2").retest).toBe(false);
+
+    const { before, retest } = await untilRetest(s);
+    expect(before.filter((b) => b.topic !== "T1")).toHaveLength(2);
+    expect(before.every((b) => !b.retest)).toBe(true);
+    expect(retest).toMatchObject({ topic: "T1", type: "ty1", retest: true });
+    expect(retest.questionId).not.toBe(missed.block.questionId);
+    // Served: the type has left the queue, and the block keeps saying it is a retest.
+    expect(waiting(s)).toEqual([]);
+    expect(listed(s, "ty1").retest).toBe(false);
+    expect(blockOf(s.session.next(s.courseId))).toEqual(retest);
+    expect(JSON.stringify(retest)).not.toContain("SECRET");
+
+    // A retest is evidence like any other block, and a correct one queues nothing.
+    const done = feedbackOf(await s.session.commit(s.courseId, retest.questionId, right(s.db, retest.questionId)));
+    expect(done).toMatchObject({ evidence: "correct", retestQueued: false });
+    expect(waiting(s)).toEqual([]);
+    await s.session.idle();
+    expect(blockOf(s.session.next(s.courseId)).retest).toBe(false);
+    await s.session.idle();
+  });
+
+  it("a correct block queues nothing", async () => {
+    const s = await started(world(three));
+    const a = await answer(s, (id) => right(s.db, id));
+    expect(a.feedback.retestQueued).toBe(false);
+    expect(waiting(s)).toEqual([]);
+  });
+
+  it("a type is on the queue once, and a missed retest queues it again", async () => {
+    const s = await started(world([{ name: "T1", types: ["ty1"] }]));
+    await answer(s, () => wrong);
+    await answer(s, () => wrong);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    // One topic only: due after two blocks of any kind, here the second miss and one more.
+    const third = await answer(s, (id) => right(s.db, id));
+    expect(third.block.retest).toBe(false);
+    const retest = await answer(s, () => wrong);
+    expect(retest.block.retest).toBe(true);
+    expect(retest.feedback.retestQueued).toBe(true);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    const next = await untilRetest(s);
+    expect(next.before).toHaveLength(2);
+  });
+
+  it("with one topic in the focus, the retest is due after two blocks of any kind", async () => {
+    const s = await started(world(three));
+    s.session.setFocus(s.courseId, [s.topicId("T1")]);
+    await answer(s, () => wrong);
+    const { before, retest } = await untilRetest(s);
+    expect(before.map((b) => b.topic)).toEqual(["T1", "T1"]);
+    expect(retest.type).toBe("ty1");
+  });
+
+  it("the queue is in the database: a new session serves a retest that is past its gap first", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    let others = 0;
+    while (others < 2) {
+      const a = await answer(s, (id) => right(s.db, id));
+      expect(a.block.retest).toBe(false);
+      if (a.block.topic !== "T1") others++;
+    }
+    const again = makeSession(s.db, new DrillAsk().ask, clock());
+    expect(blockOf(again.next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
+    await again.idle();
+    // And a third session still shows it as a retest.
+    expect(blockOf(makeSession(s.db, new DrillAsk().ask, clock()).next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
+  });
+
+  it("a block for the retest is prepared ahead, once, and is not the missed block or one made before it", async () => {
+    const s = await started(world(three));
+    await s.session.idle();
+    const made = () => questionCount(s.db, s.courseId);
+    const before = made();
+    expect(readyQuestions(s.db, s.courseId).every((q) => q.typeId !== s.typeId("ty1"))).toBe(true);
+    const missed = await answer(s, () => wrong);
+    const ready = readyQuestions(s.db, s.courseId).filter((q) => q.typeId === s.typeId("ty1"));
+    expect(ready).toHaveLength(1);
+    expect(ready[0]!.id).toBeGreaterThan(missed.block.questionId);
+    expect(ready[0]!.requested).toBe(false);
+    // The buffer was full, so the only block made after the miss is the retest's.
+    expect(made()).toBe(before + 1);
+    for (let i = 0; i < 3; i++) s.session.next(s.courseId);
+    await s.session.idle();
+    expect(readyQuestions(s.db, s.courseId).filter((q) => q.typeId === s.typeId("ty1"))).toHaveLength(1);
+  });
+
+  it("a retest that cannot be produced waits: one attempt, no failure shown, and other blocks go on", async () => {
+    const s = await started(world(three));
+    s.fake.failTypes.add("ty1");
+    vi.mocked(produceBlock).mockClear();
+    await answer(s, () => wrong);
+    const tries = () => vi.mocked(produceBlock).mock.calls.filter(([args]) => args.source.typeId === s.typeId("ty1")).length;
+    expect(tries()).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      const a = await answer(s, (id) => right(s.db, id));
+      expect(a.block).toMatchObject({ retest: false });
+      expect(a.block.type).not.toBe("ty1");
+    }
+    expect(tries()).toBe(1);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+  });
+
+  it("a retest of a type with nothing left to write a question from waits and costs nothing", async () => {
+    const w = world([{ name: "T1", types: ["ty1"] }, { name: "T2", types: ["ty2"] }, { name: "T3", types: ["ty3"] }], 1);
+    const s = await started(w);
+    expect(s.first.type).toBe("ty1");
+    // The type's only figure gives a repeat: it is used up, and the type has nothing left.
+    s.fake.repeatTypes.add("ty1");
+    await answer(s, () => wrong);
+    expect(listed(s, "ty1")).toMatchObject({ canGenerate: false, why: "every figure used", retest: true });
+    const sent = () => s.fake.generated.filter((r) => /^Question type: ty1$/m.test(textOf(r))).length;
+    const asked = sent();
+    for (let i = 0; i < 4; i++) expect((await answer(s, (id) => right(s.db, id))).block.type).not.toBe("ty1");
+    expect(sent()).toBe(asked);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+  });
+
+  it("an excluded type's retest waits until the type is included again", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    setTypeExcluded(s.db, s.typeId("ty1"), true);
+    for (let i = 0; i < 4; i++) expect((await answer(s, (id) => right(s.db, id))).block.retest).toBe(false);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    setTypeExcluded(s.db, s.typeId("ty1"), false);
+    expect((await untilRetest(s)).retest.type).toBe("ty1");
+  });
+
+  it("over the spend limit the retest waits, and is served once there is room", async () => {
+    const s = await started(world(three));
+    await s.session.idle();
+    setSetting(s.db, "spend_ceiling", "1");
+    s.fake.overCeiling = true;
+    await answer(s, () => wrong);
+    expect(s.fake.refused).toBe(1);
+    await answer(s, (id) => right(s.db, id));
+    await answer(s, (id) => right(s.db, id));
+    expect(s.session.next(s.courseId)).toEqual({ state: "over ceiling" });
+    expect(s.fake.refused).toBe(1);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    setSetting(s.db, "spend_ceiling", "30");
+    s.fake.overCeiling = false;
+    s.session.next(s.courseId);
+    await s.session.idle();
+    expect(blockOf(s.session.next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
+    await s.session.idle();
+  });
+
+  it("a retest on a topic outside the focus waits, with no block made for it, until the focus allows it", async () => {
+    const s = await started(world(three));
+    s.session.setFocus(s.courseId, [s.topicId("T2"), s.topicId("T3")]);
+    await answer(s, () => wrong);
+    for (let i = 0; i < 4; i++) expect((await answer(s, (id) => right(s.db, id))).block.topic).not.toBe("T1");
+    expect(readyQuestions(s.db, s.courseId).filter((q) => q.typeId === s.typeId("ty1"))).toEqual([]);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    s.session.setFocus(s.courseId, []);
+    await s.session.idle();
+    expect(blockOf(s.session.next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
+    await s.session.idle();
+  });
+
+  it("a block the student asked for is served before a due retest", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    let others = 0;
+    while (others < 2) {
+      const block = blockOf(s.session.next(s.courseId));
+      if (block.topic !== "T1") others++;
+      if (others === 2) s.session.request(s.courseId, s.typeId("ty3"));
+      await s.session.commit(s.courseId, block.questionId, right(s.db, block.questionId));
+      await s.session.idle();
+    }
+    const asked = await answer(s, (id) => right(s.db, id));
+    expect(asked.block).toMatchObject({ type: "ty3", retest: false });
+    expect(questionById(s.db, asked.block.questionId)?.requested).toBe(true);
+    expect(blockOf(s.session.next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
+    await s.session.idle();
+  });
+
+  it("a skipped block is not used as the retest", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    const kept = readyQuestions(s.db, s.courseId).find((q) => q.typeId === s.typeId("ty1"))!;
+    blockOf(s.session.open(s.courseId, kept.id) as NextResult);
+    s.session.skip(s.courseId, kept.id);
+    await s.session.idle();
+    const { retest } = await untilRetest(s);
+    expect(retest.type).toBe("ty1");
+    expect(retest.questionId).not.toBe(kept.id);
+    expect(questionById(s.db, kept.id)).toMatchObject({ status: "ready", retest: false });
+  });
+
+  it("reporting the missed block removes its retest", async () => {
+    const s = await started(world(three));
+    const missed = await answer(s, () => wrong);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    expect(s.session.report(s.courseId, missed.block.questionId)).toEqual({ ok: true });
+    expect(waiting(s)).toEqual([]);
+    for (let i = 0; i < 5; i++) expect((await answer(s, (id) => right(s.db, id))).block.retest).toBe(false);
+  });
+
+  describe("self-marking", () => {
+    const written: Part = { kind: "self_marked", label: "b", prompt: "Explain.", answer: "MODEL", steps: ["w"], decidingStep: "w" };
+    const block: Block = { setup: "own mark", parts: [pickRight, written] };
+    const answers = (selfMark: boolean): Answer[] => [{ label: "a", choice: 1 }, { label: "b", text: "mine", selfMark }];
+
+    it("a part waiting for the student's mark queues nothing; marking it wrong queues the type", async () => {
+      const s = byHand(world());
+      const { id, feedback } = await s.commitBlock("T1", "ty1", block, answers(false));
+      expect(feedback.retestQueued).toBe(false);
+      expect(waiting(s)).toEqual([]);
+      const marked = s.session.selfMark(s.courseId, id, "b", false) as Feedback;
+      expect(marked.retestQueued).toBe(true);
+      expect(questionById(s.db, id)?.result).toEqual(marked);
+      expect(waiting(s)).toEqual([s.typeId("ty1")]);
+      await s.session.idle();
+      expect(readyQuestions(s.db, s.courseId).some((q) => q.typeId === s.typeId("ty1") && q.id > id)).toBe(true);
+    });
+
+    it("marking it right queues nothing, and another wrong part still does", async () => {
+      const s = byHand(world());
+      const good = await s.commitBlock("T1", "ty1", block, answers(false));
+      expect((s.session.selfMark(s.courseId, good.id, "b", true) as Feedback).retestQueued).toBe(false);
+      expect(waiting(s)).toEqual([]);
+      const bad = await s.commitBlock("T2", "ty2", block, [{ label: "a", choice: 0 }, { label: "b", text: "mine", selfMark: false }]);
+      expect(bad.feedback.retestQueued).toBe(true);
+      expect((s.session.selfMark(s.courseId, bad.id, "b", true) as Feedback).retestQueued).toBe(true);
+      expect(waiting(s)).toEqual([s.typeId("ty2")]);
+      await s.session.idle();
     });
   });
 });

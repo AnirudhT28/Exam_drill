@@ -12,6 +12,8 @@ export type StudentPart = { label: string; kind: Kind; prompt: string; choices: 
 export type StudentBlock = {
   questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: StudentPart[];
+  /** Whether this is a retest: a new question of a type the student got something wrong on earlier. */
+  retest: boolean;
 };
 export type FeedbackPart = {
   label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[];
@@ -22,6 +24,8 @@ export type FeedbackPart = {
 export type Feedback = {
   questionId: number; evidence: "correct" | "miss" | "neutral"; parts: FeedbackPart[];
   level: { topic: string; before: number; after: number };
+  /** Whether this question put its type on the retest queue. Absent from feedback stored before retests. */
+  retestQueued?: boolean;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -56,6 +60,8 @@ export type ListedQuestion = {
 };
 export type ListedType = {
   typeId: number; name: string; canGenerate: boolean;
+  /** Whether a retest of the type is waiting. */
+  retest: boolean;
   why: "excluded" | "no reference questions" | "no usable figure" | "every figure used" | "could not produce a question just now" | null;
   questions: ListedQuestion[];
 };

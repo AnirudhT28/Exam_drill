@@ -40,10 +40,11 @@ export function demoApi(state: string): Api {
       { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "" },
       ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "" }] : []),
     ],
+    retest: params.has("retest"),
   };
   const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
-    questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 },
+    questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 }, retestQueued: true,
     parts: [
       { ...common, label: "a", right: true, yourAnswer: "128pi/3", correctAnswer: "134.041", steps: ["$\\operatorname{div}\\mathbf{F} = 2z$.", "$\\displaystyle\\int_0^{2\\pi}\\!\\int_0^2\\!\\int_{r^2}^4 2z\\,r\\,dz\\,dr\\,d\\theta = \\frac{128\\pi}{3}$."] },
       {
@@ -76,7 +77,7 @@ export function demoApi(state: string): Api {
     questionId, status, difficulty: "exam", preview, createdAt: day(d), committedAt: status === "done" ? day(d, 10) : null, evidence: null, ...over,
   });
   const type = (typeId: number, name: string, questions: ListedQuestion[] = [], why: ListedType["why"] = null): ListedType => ({
-    typeId, name, canGenerate: why === null, why, questions,
+    typeId, name, canGenerate: why === null, why, retest: questions.some((q) => q.evidence === "miss"), questions,
   });
   /** Sample questions for two topics; the other topics have types with no questions yet. */
   const listed: Record<string, ListedType[]> = {

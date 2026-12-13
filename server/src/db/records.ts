@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Box, QuestionRow, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Box, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -407,7 +407,7 @@ function questionRow(r: Row): QuestionRow {
   return {
     id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
-    createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1,
+    createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1, retest: r.retest === 1,
     secondsToProduce: r.seconds_to_produce,
     answers: parse<unknown>(r.answers_json), result: parse<unknown>(r.result_json),
   };
@@ -519,6 +519,51 @@ export function usedUpFigures(db: Db, typeId: number): Set<number> {
 
 export function markFigureUsedUp(db: Db, typeId: number, figureId: number): void {
   db.prepare("INSERT OR IGNORE INTO figure_used_up (type_id, figure_id) VALUES (?, ?)").run(typeId, figureId);
+}
+
+// ---- retests ----
+
+/** Puts the type on the course's retest queue because of block `questionId`; no change when the type is already on it. */
+export function queueRetest(db: Db, courseId: number, typeId: number, questionId: number): void {
+  db.prepare("INSERT OR IGNORE INTO retest (course_id, type_id, question_id) VALUES (?, ?, ?)").run(courseId, typeId, questionId);
+}
+
+/** The course's retest queue, the earliest miss first: each type with its topic and the missed block. */
+export function retestsOf(db: Db, courseId: number): Retest[] {
+  const rows = db.prepare(
+    `SELECT r.type_id AS type_id, r.question_id AS question_id, q.topic_id AS topic_id
+     FROM retest r JOIN question q ON q.id = r.question_id
+     WHERE r.course_id = ? ORDER BY q.committed_at, q.id`,
+  ).all(courseId) as Row[];
+  return rows.map((r) => ({ typeId: r.type_id, topicId: r.topic_id, questionId: r.question_id }));
+}
+
+/** Takes the type off the course's retest queue. */
+export function dropRetest(db: Db, courseId: number, typeId: number): void {
+  db.prepare("DELETE FROM retest WHERE course_id = ? AND type_id = ?").run(courseId, typeId);
+}
+
+/** Takes off the queue the retest that block `questionId` caused, if it is still waiting. */
+export function dropRetestCausedBy(db: Db, questionId: number): void {
+  db.prepare("DELETE FROM retest WHERE question_id = ?").run(questionId);
+}
+
+/** Marks a block as served as a retest. */
+export function markRetest(db: Db, id: number): void {
+  db.prepare("UPDATE question SET retest = 1 WHERE id = ?").run(id);
+}
+
+/**
+ * How many blocks of the course were committed after block `questionId` was, leaving out those of topic `exceptTopicId`
+ * unless it is null. Reported blocks are not counted.
+ */
+export function committedSince(db: Db, courseId: number, questionId: number, exceptTopicId: number | null): number {
+  return (db.prepare(
+    `SELECT count(*) AS n FROM question q JOIN question m ON m.id = ?
+     WHERE q.course_id = ? AND q.status = 'committed' AND q.id != m.id
+       AND (q.committed_at > m.committed_at OR (q.committed_at = m.committed_at AND q.id > m.id))
+       AND (? IS NULL OR q.topic_id != ?)`,
+  ).get(questionId, courseId, exceptTopicId, exceptTopicId) as { n: number }).n;
 }
 
 const DEFAULT_LEVEL = 2;

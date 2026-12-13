@@ -25,6 +25,8 @@ type Screen =
   | { kind: "server error" };
 
 const SERVER_ERROR = "Something went wrong on the server.";
+/** Said above a question that is served as a retest. */
+export const RETEST_NOTE = "Retest: you missed a question of this type earlier.";
 const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
 
 /** The running head of the page: a skip link, the course, where the student is, and the other views. */
@@ -649,6 +651,7 @@ export function Drill({ api, course, nav, notice, drafts }: {
         <main className="paper" id="question" tabIndex={-1}>
           <div className="measure">
             {note && screen.kind === "answering" && <p className="notice">{note}</p>}
+            {screen.kind === "answering" && screen.block.retest && <p className="notice">{RETEST_NOTE}</p>}
             {body}
           </div>
         </main>

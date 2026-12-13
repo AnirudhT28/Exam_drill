@@ -48,6 +48,17 @@ describe("drill view", () => {
     expect(screen.getByRole("link", { name: "Skip to the question" }).getAttribute("href")).toBe("#question");
   });
 
+  it("says nothing about a retest on an ordinary question", async () => {
+    await shown();
+    expect(screen.queryByText(/^Retest:/)).toBeNull();
+  });
+
+  it("says above the question that it is a retest", async () => {
+    await shown(fakeApi([{ state: "block", block: { ...block, retest: true } }]));
+    const line = screen.getByText("Retest: you missed a question of this type earlier.");
+    expect(line.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("before commit, a figure's alt text is a plain one: nothing is known of what it shows", async () => {
     await shown(fakeApi([{ state: "block", block: { ...block, figure: { id: 3 } } }]));
     expect(screen.getByRole("img").getAttribute("alt")).toBe("Figure for this question");

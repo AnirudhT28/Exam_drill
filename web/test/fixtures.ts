@@ -23,6 +23,7 @@ export const block: StudentBlock = {
     { label: "c", kind: "expression", prompt: "Write an iterated integral for the volume.", choices: [], unit: "" },
     { label: "d", kind: "self_marked", prompt: "Explain why the flux through $S$ is negative.", choices: [], unit: "" },
   ],
+  retest: false,
 };
 
 const part = (over: Partial<Feedback["parts"][number]> & { label: string }): Feedback["parts"][number] => ({
@@ -50,20 +51,20 @@ export const questionList: QuestionList = {
       topicId: 2, name: "Flux, Stokes and Divergence", level: 2, share: 0.15, focused: false,
       types: [
         {
-          typeId: 21, name: "Flux through a capped surface", canGenerate: true, why: null,
+          typeId: 21, name: "Flux through a capped surface", canGenerate: true, why: null, retest: false,
           questions: [
             { questionId: 7, status: "current", difficulty: "exam", preview: "Let $E$ be the solid bounded below by $z = x^2 + y^2$ and above by $z = 4$.", createdAt: "2026-12-10T09:00:00.000Z", committedAt: null, evidence: null },
             { questionId: 6, status: "done", difficulty: "exam", preview: "A done question about $\\mathbf{F}$.", createdAt: "2026-12-09T09:00:00.000Z", committedAt: "2026-12-09T09:10:00.000Z", evidence: "miss" },
             { questionId: 5, status: "reported", difficulty: "easy", preview: "A reported question.", createdAt: "2026-12-08T09:00:00.000Z", committedAt: null, evidence: null },
           ],
         },
-        { typeId: 22, name: "Stokes on a hemisphere", canGenerate: false, why: "no usable figure", questions: [] },
+        { typeId: 22, name: "Stokes on a hemisphere", canGenerate: false, why: "no usable figure", retest: false, questions: [] },
       ],
     },
     {
       topicId: 1, name: "Multiple integrals", level: 2, share: 0.14, focused: false,
       types: [{
-        typeId: 11, name: "Volume between surfaces", canGenerate: true, why: null,
+        typeId: 11, name: "Volume between surfaces", canGenerate: true, why: null, retest: false,
         questions: [
           { questionId: 9, status: "new", difficulty: "stretch", preview: "A new question on a volume.", createdAt: "2026-12-10T10:00:00.000Z", committedAt: null, evidence: null },
           { questionId: 8, status: "skipped", difficulty: "exam", preview: "A skipped question.", createdAt: "2026-12-10T08:00:00.000Z", committedAt: null, evidence: null },

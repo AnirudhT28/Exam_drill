@@ -1,11 +1,12 @@
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, blocksOfType, commitQuestion, committedQuestionsOfTopic, currentQuestion, figureFile, figureUses, focusOf, lastTopics, levelsOf, mapOf,
-  markFigureUsedUp, markServed, questionById, questionCount, questionsOfCourse, readyQuestions, reportQuestion, setFocus as storeFocus, setLevel,
-  setQuestionResult, skipQuestion, typeForGeneration, usedUpFigures,
+  addQuestion, blocksOfType, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
+  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, questionById, questionCount, questionsOfCourse,
+  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, skipQuestion, typeForGeneration,
+  usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, type Ask } from "../llm/ask.js";
-import type { Evidence, GenerationSource, Kind, QuestionRow, StoredFigure, StreakEntry } from "../types.js";
+import type { Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import type { Block, Difficulty, Part } from "./block.js";
 import { chooseMaterial, type Material } from "./figures.js";
 import { summaryOf } from "./generate.js";
@@ -21,6 +22,8 @@ import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 export type StudentBlock = {
   questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string }>;
+  /** Whether the block is served as a retest: a new question of a type the student got something wrong on earlier. */
+  retest: boolean;
 };
 export type Feedback = {
   questionId: number; evidence: Evidence;
@@ -32,6 +35,8 @@ export type Feedback = {
     selfMarked?: boolean;
   }>;
   level: { topic: string; before: number; after: number };
+  /** Whether this block put its question type on the retest queue. Absent from feedback stored before retests. */
+  retestQueued?: boolean;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -44,6 +49,8 @@ export type QuestionList = {
     topicId: number; name: string; level: number; share: number; focused: boolean;
     types: Array<{
       typeId: number; name: string; canGenerate: boolean;
+      /** Whether a retest of the type is waiting. */
+      retest: boolean;
       why: "excluded" | "no reference questions" | "no usable figure" | "every figure used" | "could not produce a question just now" | null;
       questions: Array<{
         questionId: number; status: "new" | "skipped" | "current" | "done" | "reported"; difficulty: Difficulty;
@@ -95,6 +102,8 @@ export type Session = {
 /** How many produced, unshown blocks the session keeps ready. */
 export const BUFFER = 2;
 const START_LEVEL = 2;
+/** How many other blocks are committed after a miss before its retest is due. */
+export const RETEST_GAP = 2;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
 const NO_TOPIC = "no topic has a question type that a question can be prepared from";
 const NOTHING_LEFT = "the question type asked for has nothing left to write a question from";
@@ -225,6 +234,15 @@ function feedbackPart(part: Part, answer: Answer | undefined, graded: { right: b
   }
 }
 
+/**
+ * Whether a committed block puts its question type on the retest queue: any part marked wrong. Not counted as wrong: a part
+ * that could not be graded, and a self-marked part the student has not marked yet (their mark decides it, see `selfMark`).
+ * This is the one place the rule lives; "answered with a hint" is to be added here.
+ */
+export function needsRetest(parts: Array<{ right: boolean; reason: string; selfMarked?: boolean }>): boolean {
+  return parts.some((p) => !p.right && p.reason !== NOT_GRADED && p.selfMarked !== false);
+}
+
 const isEvidence = (v: unknown): v is Evidence => v === "correct" || v === "miss" || v === "neutral";
 
 /**
@@ -307,6 +325,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return {
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
       figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup, parts: row.block.parts.map(studentPart),
+      retest: row.retest,
     };
   }
 
@@ -331,22 +350,100 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return planOf(courseId, r.topicId, r.topicName, source, blocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
   }
 
+  /** For every topic of the course, its name and the types a question can be produced for now: not excluded, not failed this run, with material left. */
+  function usableSources(courseId: number, c: CourseState): Map<number, { name: string; sources: GenerationSource[] }> {
+    const usable = new Map<number, { name: string; sources: GenerationSource[] }>();
+    for (const topic of mapOf(db, courseId).topics) {
+      const sources = topic.types
+        .filter((t) => !t.excluded && !c.failedTypes.has(t.id))
+        .map((t) => typeForGeneration(db, t.id))
+        .filter((source) => canGenerate(courseId, source));
+      usable.set(topic.id, { name: topic.name, sources });
+    }
+    return usable;
+  }
+
+  // ---- retests ----
+  //
+  // The queue is in the database (`retest`), one row per question type, pointing at the missed block. Nothing about it is
+  // kept in the session, so there is no "session end" to handle: a retest is due once RETEST_GAP blocks have been committed
+  // since its miss, whenever those commits happen. One that was past its gap when the student stopped is served first next
+  // time; one that was not becomes due by the same rule.
+
+  /** Whether the focus lets blocks of the topic be served on their own. */
+  const inFocus = (focus: Set<number>, topicId: number) => focus.size === 0 || focus.has(topicId);
+
+  /** The ready block that would be served as the retest: of its type, not skipped, made after the missed one, still showable. */
+  function retestBlock(courseId: number, retest: Retest): QuestionRow | null {
+    return firstShowable(readyQuestions(db, courseId).filter((q) => q.typeId === retest.typeId && q.skippedAt === null && q.id > retest.questionId));
+  }
+
+  /**
+   * Whether the retest's gap has passed: RETEST_GAP blocks on other topics committed since the miss, or RETEST_GAP blocks of
+   * any kind when no other topic the focus allows can produce a question.
+   */
+  function retestDue(courseId: number, c: CourseState, focus: Set<number>, retest: Retest): boolean {
+    const others = [...usableSources(courseId, c)].some(([topicId, t]) => topicId !== retest.topicId && inFocus(focus, topicId) && t.sources.length > 0);
+    return committedSince(db, courseId, retest.questionId, others ? retest.topicId : null) >= RETEST_GAP;
+  }
+
+  /**
+   * The waiting retests that may be served or prepared now, the earliest miss first. A retest on a topic outside the focus,
+   * or of a type that has since been excluded, waits.
+   */
+  function allowedRetests(courseId: number): Retest[] {
+    const waiting = retestsOf(db, courseId);
+    if (waiting.length === 0) return waiting;
+    const focus = new Set(focusOf(db, courseId));
+    const excluded = new Set(mapOf(db, courseId).topics.flatMap((t) => t.types.filter((ty) => ty.excluded).map((ty) => ty.id)));
+    return waiting.filter((r) => inFocus(focus, r.topicId) && !excluded.has(r.typeId));
+  }
+
+  /** The ready block to serve now as a retest, with its queue entry: the first due retest that has one. */
+  function dueRetest(courseId: number, c: CourseState): { retest: Retest; row: QuestionRow } | null {
+    const focus = new Set(focusOf(db, courseId));
+    for (const retest of allowedRetests(courseId)) {
+      const row = retestBlock(courseId, retest);
+      if (row && retestDue(courseId, c, focus, retest)) return { retest, row };
+    }
+    return null;
+  }
+
+  /**
+   * The plan for the first waiting retest that has no ready block yet, so the block is there when the retest falls due. A
+   * type that is excluded, failed this run or has nothing left to write on is passed over: its retest waits and costs nothing.
+   */
+  function planRetest(courseId: number, c: CourseState): Plan | null {
+    const waiting = allowedRetests(courseId);
+    if (waiting.length === 0) return null;
+    const usable = usableSources(courseId, c);
+    for (const retest of waiting) {
+      const topic = usable.get(retest.topicId);
+      const source = topic?.sources.find((s) => s.typeId === retest.typeId);
+      if (!topic || !source || retestBlock(courseId, retest)) continue;
+      const planned = planOf(courseId, retest.topicId, topic.name, source, blocksOfType(db, courseId, retest.typeId), levelOf(courseId, retest.topicId));
+      if (planned) return planned;
+    }
+    return null;
+  }
+
+  /** Puts the block's type on the queue or takes off the retest the block caused, by `needsRetest`; returns which. */
+  function applyRetestRule(question: QuestionRow, parts: Feedback["parts"]): boolean {
+    const queued = needsRetest(parts);
+    if (queued) queueRetest(db, question.courseId, question.typeId, question.id);
+    else dropRetestCausedBy(db, question.id);
+    return queued;
+  }
+
   /**
    * Chooses the topic, type, figure and difficulty of the next block, among the focused topics when a focus is set; or why
    * no topic is usable.
    */
   function plan(courseId: number, c: CourseState): Plan | { none: string } {
     const focus = new Set(focusOf(db, courseId));
-    const usableTypes = new Map<number, GenerationSource[]>();
-    const topicNames = new Map<number, string>();
-    for (const topic of mapOf(db, courseId).topics) {
-      topicNames.set(topic.id, topic.name);
-      const sources = topic.types
-        .filter((t) => !t.excluded && !c.failedTypes.has(t.id))
-        .map((t) => typeForGeneration(db, t.id))
-        .filter((source) => canGenerate(courseId, source));
-      usableTypes.set(topic.id, sources);
-    }
+    const usable = usableSources(courseId, c);
+    const usableTypes = new Map([...usable].map(([topicId, t]) => [topicId, t.sources]));
+    const topicNames = new Map([...usable].map(([topicId, t]) => [topicId, t.name]));
     const levels = levelsOf(db, courseId);
     const topics = (left: Array<number | null>) => levels.map((l) => ({
       topicId: l.topicId, share: l.share, level: l.level,
@@ -369,8 +466,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   }
 
   /**
-   * Starts one production unless one is running: the requested type when one is waiting, else by the focus and the topic
-   * rule. A block it produces is stored as ready, and the buffer keeps filling.
+   * Starts one production unless one is running: the requested type when one is waiting, else a waiting retest that has no
+   * block yet, else by the focus and the topic rule. A block it produces is stored as ready, and the buffer keeps filling.
    */
   function start(courseId: number): void {
     const c = stateOf(courseId);
@@ -379,8 +476,12 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const asked = c.request;
     c.request = null;
     let chosen: Plan | { none: string } | null;
+    // Whether the block is for a waiting retest: nobody is waiting on it, so its failure is logged and not reported.
+    let forRetest = false;
     try {
-      chosen = asked ? planRequest(courseId, asked) : plan(courseId, c);
+      const retest = asked ? null : planRetest(courseId, c);
+      forRetest = retest !== null;
+      chosen = asked ? planRequest(courseId, asked) : retest ?? plan(courseId, c);
     } catch (error) {
       log(`preparing a question failed: ${messageOf(error)}`);
       if (asked) c.requestFailure = SOMETHING_WRONG;
@@ -422,6 +523,10 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           c.failedTypes.add(p.source.typeId);
           if (asked) {
             c.requestFailure = reasonsOf(produced.attempts);
+          } else if (forRetest) {
+            // The type is now among the failed ones, so its retest waits and is not tried again this run.
+            log(`no retest block for question type ${p.source.typeId}:\n${reasonsOf(produced.attempts)}`);
+            again = true;
           } else {
             c.failure = reasonsOf(produced.attempts);
             c.failedTopicId = p.topicId;
@@ -438,6 +543,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           c.failedTypes.add(p.source.typeId);
           if (asked) {
             c.requestFailure = SOMETHING_WRONG;
+          } else if (forRetest) {
+            again = true;
           } else {
             c.failure = SOMETHING_WRONG;
             c.failedTopicId = p.topicId;
@@ -478,11 +585,14 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return readyQuestions(db, courseId).filter((q) => q.skippedAt === null && (q.requested || focus.size === 0 || focus.has(q.topicId)));
   }
 
-  /** Starts a production when a request waits or fewer than BUFFER blocks are servable, and the ceiling leaves room. */
+  /**
+   * Starts a production when a request waits, a waiting retest has no block yet, or fewer than BUFFER blocks are servable;
+   * and the ceiling leaves room.
+   */
   function fill(courseId: number): void {
     const c = stateOf(courseId);
     if (c.running || stillOver(c)) return;
-    if (c.request || servable(courseId).length < BUFFER) start(courseId);
+    if (c.request || servable(courseId).length < BUFFER || planRetest(courseId, c) !== null) start(courseId);
   }
 
   /** Whether the block's figure has since been excluded; such a block is never shown, and is marked reported. */
@@ -501,6 +611,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     markServed(db, row.id, now());
     fill(courseId);
     return { state: "block", block: studentBlock({ ...row, status: "served" }) };
+  }
+
+  /** Serves the block as the retest of its type, which leaves the queue: a miss on it queues the type again by the usual rule. */
+  function serveRetest(courseId: number, retest: Retest, row: QuestionRow): NextResult {
+    db.transaction(() => {
+      markRetest(db, row.id);
+      dropRetest(db, courseId, retest.typeId);
+    })();
+    return serve(courseId, { ...row, retest: true });
   }
 
   const secondsSince = (since: Date) => Math.max(0, Math.floor((now().getTime() - since.getTime()) / 1000));
@@ -536,6 +655,10 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const r = c.preparing?.requested ? c.preparing : c.request!;
       return { state: "preparing", topic: "topic" in r ? r.topic : r.topicName, sinceSeconds: secondsSince(r.since) };
     }
+    const due = dueRetest(courseId, c);
+    if (due) return serveRetest(courseId, due.retest, due.row);
+    // Ready blocks are not held back for a retest that is not due yet: one of its type may be served before then as an
+    // ordinary block, and the retest takes a later one.
     const ready = firstShowable(servable(courseId));
     if (ready) return serve(courseId, ready);
     if (!c.running) {
@@ -562,10 +685,10 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
         { evidence: graded.evidence, typeId: question.typeId, difficulty: question.difficulty },
         singleType(courseId, question.topicId),
       );
+      const parts = question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!));
       const feedback: Feedback = {
-        questionId: question.id, evidence: graded.evidence,
-        parts: question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!)),
-        level: { topic: topic?.name ?? "", before, after: moved.level },
+        questionId: question.id, evidence: graded.evidence, parts, level: { topic: topic?.name ?? "", before, after: moved.level },
+        retestQueued: applyRetestRule(question, parts),
       };
       commitQuestion(db, question.id, answers, feedback, now());
       setLevel(db, courseId, question.topicId, moved.level, moved.streak);
@@ -621,6 +744,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (question.status === "committed") {
       db.transaction(() => {
         reportQuestion(db, questionId);
+        dropRetestCausedBy(db, questionId);
         recomputeLevel(courseId, question.topicId);
       })();
       return { ok: true };
@@ -636,7 +760,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const part = stored.parts.find((p) => p.label === label);
     if (!part) return NOT_ALLOWED;
     if (part.selfMarked) return stored;
-    return db.transaction((): Feedback => {
+    const c = stateOf(courseId);
+    const result = db.transaction((): Feedback => {
       const parts = stored.parts.map((p) => (p.label === label
         ? { ...p, right, reason: right ? SELF_MARKED.right : SELF_MARKED.wrong, selfMarked: true }
         : p));
@@ -644,10 +769,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       // Stored before the replay, which reads each block's evidence from its stored result.
       setQuestionResult(db, questionId, { ...stored, evidence, parts });
       const { before, after } = recomputeLevel(courseId, question.topicId, questionId);
-      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after } };
+      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after }, retestQueued: applyRetestRule(question, parts) };
       setQuestionResult(db, questionId, feedback);
       return feedback;
     })();
+    // A retest that has just been queued gets its block prepared.
+    if (c.failure === null) fill(courseId);
+    return result;
   }
 
   function skipTopic(courseId: number): void {
@@ -724,13 +852,14 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const rows = questionsOfCourse(db, courseId);
     const statusOf = (q: QuestionRow) => (q.status === "ready" ? (q.skippedAt === null ? "new" : "skipped")
       : q.status === "served" ? "current" : q.status === "committed" ? "done" : "reported") as QuestionList["topics"][number]["types"][number]["questions"][number]["status"];
+    const waiting = new Set(retestsOf(db, courseId).map((r) => r.typeId));
     const topics = mapOf(db, courseId).topics.map((topic) => ({
       topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
       focused: focus.has(topic.id),
       types: topic.types.map((type) => {
         const why = whyNot(courseId, c, type);
         return {
-          typeId: type.id, name: type.name, canGenerate: why === null, why,
+          typeId: type.id, name: type.name, canGenerate: why === null, why, retest: waiting.has(type.id),
           questions: rows.filter((q) => q.typeId === type.id).map((q) => {
             const evidence = q.status === "committed" ? (q.result as { evidence?: unknown } | null)?.evidence : null;
             return {

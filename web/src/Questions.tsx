@@ -72,6 +72,7 @@ function TypeBlock({ type, preparing, onOpen, onAsk, busy }: {
         </button>
       </div>
       {type.why && <p className="quiet small" id={reasonId}>{WHY[type.why]}</p>}
+      {type.retest && <p className="quiet small">A retest of this type is waiting.</p>}
       {preparing && <p className="quiet small">A question of this type is being prepared.</p>}
       {type.questions.length > 0 && (
         <ul className="qlist" role="list">

@@ -42,8 +42,13 @@ export type QuestionRow = {
   skippedAt: string | null;
   /** Produced because the student asked for its question type. */
   requested: boolean;
+  /** Served as a retest of a question type the student got something wrong on. */
+  retest: boolean;
   secondsToProduce: number; answers: unknown | null; result: unknown | null;
 };
+
+/** A question type waiting on the retest queue, with its topic and the block that put it there. */
+export type Retest = { typeId: number; topicId: number; questionId: number };
 
 /** One planned question of a prepared set. `plain` means it is written without a figure from the type's figure-less references. */
 export type SetItem = {

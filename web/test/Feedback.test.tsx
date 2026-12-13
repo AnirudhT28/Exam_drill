@@ -27,6 +27,15 @@ describe("feedback", () => {
     expect(within(partOf("a")).getByText("25.1327")).toBeTruthy();
   });
 
+  it("says a new question of the type will come back, only when the question queued a retest", () => {
+    const line = "A new question of this type will come back in a couple of questions.";
+    const first = render(<Feedback block={block} feedback={feedback} onSelfMark={async () => {}} />);
+    expect(screen.queryByText(line)).toBeNull();
+    first.unmount();
+    show({ ...feedback, retestQueued: true });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
   it("shows every choice with its tag, then the named mistake and the steps", () => {
     show();
     const b = partOf("b");

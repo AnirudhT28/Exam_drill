@@ -27,6 +27,19 @@ const live = () => document.querySelectorAll("[aria-live]");
 const rowFor = (preview: string) => screen.getByText(preview).closest("li")!;
 
 describe("questions view", () => {
+  it("notes a question type that has a retest waiting", async () => {
+    const list: QuestionList = {
+      ...questionList,
+      topics: questionList.topics.map((t) => ({ ...t, types: t.types.map((ty) => ({ ...ty, retest: ty.typeId === 11 })) })),
+    };
+    const api = fakeApi();
+    api.questions.mockResolvedValue(list);
+    await shown(api);
+    const note = screen.getByText("A retest of this type is waiting.");
+    expect(screen.getAllByText("A retest of this type is waiting.")).toHaveLength(1);
+    expect(within(note.closest("section, li, div")!).getByRole("heading", { level: 3 }).textContent).toBe("Volume between surfaces");
+  });
+
   it("lists topics in exam-share order with level and focus, their types, and every question with its status", async () => {
     await shown();
     await waitFor(() => expect(document.activeElement).toBe(heading()));
