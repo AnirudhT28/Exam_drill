@@ -52,6 +52,20 @@ describe("feedback", () => {
     expect(line.compareDocumentPosition(retest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("says that the chat was asked before answering, beside the hint line when there is one, and nothing otherwise", () => {
+    show();
+    expect(screen.queryByText(/asked the chat/)).toBeNull();
+    cleanup();
+    show({ ...feedback, evidence: "correct", retestQueued: true, chat: true });
+    const line = screen.getByText("You asked the chat before answering, which counts as help.");
+    expect(line.compareDocumentPosition(screen.getByText("A new question of this type will come back in a couple of questions.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/^You used/)).toBeNull();
+    cleanup();
+    show({ ...feedback, hint: { rung: 2, label: "b" }, chat: true });
+    expect(screen.getByText("You used hints up to step 2 on part (b).")).toBeTruthy();
+    expect(screen.getByText("You asked the chat before answering, which counts as help.")).toBeTruthy();
+  });
+
   it("shows every choice with its tag, then the named mistake and the steps", () => {
     show();
     const b = partOf("b");

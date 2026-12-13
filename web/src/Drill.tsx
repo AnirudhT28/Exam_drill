@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { parseNumber } from "../../server/src/drill/number";
 import {
-  ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
+  ApiError, type Answer, type Api, type ChatTurn, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
   type StudentPart,
 } from "./api";
+import { Chat } from "./Chat";
 import { Feedback, HELP_RUNG, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
 import { asMath, MathText, Scroller } from "./MathText";
 import { drilling, SkillMap } from "./SkillMap";
@@ -29,6 +30,26 @@ const SERVER_ERROR = "Something went wrong on the server.";
 export const RETEST_NOTE = "Retest: you missed a question of this type earlier, or needed a hint on it.";
 /** Said beside the hint button before the first hint that counts. */
 export const HELP_NOTE = "Hints 3 and 4 count as help: the question will come back later.";
+const SIDE_KEY = "drill-side";
+type Side = "topics" | "chat";
+
+/** Which of the two things beside the question was shown last: the topics, unless the chat was chosen. */
+function rememberedSide(): Side {
+  try {
+    return localStorage.getItem(SIDE_KEY) === "chat" ? "chat" : "topics";
+  } catch {
+    return "topics";
+  }
+}
+
+function rememberSide(side: Side): void {
+  try {
+    localStorage.setItem(SIDE_KEY, side);
+  } catch {
+    // Not remembered; the buttons still work.
+  }
+}
+
 const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
 
 /** The running head of the page: a skip link, the course, where the student is, and the other views. */
@@ -328,11 +349,15 @@ function Stop({ title, heading, children, form, actions }: {
  * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
  * shown with the first block, and said in its place, when the student asked for a question while answering this one.
  */
-export function Drill({ api, course, nav, notice, drafts }: {
+export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
   api: Api; course: Course; nav?: ReactNode; notice?: string | null;
   /** Typed answers by question id, kept by the caller so they survive a visit to another view. */
   drafts?: Map<number, Entered>;
+  /** Typed, unsent chat messages by question id, kept the same way. */
+  chatDrafts?: Map<number, string>;
 }) {
+  const [side, setSide] = useState<Side>(rememberedSide);
+  const ownChatDrafts = useRef(new Map<number, string>());
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [note, setNote] = useState<string | null>(notice ?? null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
@@ -505,7 +530,8 @@ export function Drill({ api, course, nav, notice, drafts }: {
       if (result.state !== "over ceiling") kept.delete(block.questionId);
       if (result.state === "marked") {
         say(`Marked. ${tally(result.feedback)}`);
-        setScreen({ kind: "feedback", block, feedback: result.feedback });
+        // The block as it is on the page now: a chat reply may have arrived while the answers were being checked.
+        setScreen((s) => ({ kind: "feedback", block: s.kind === "answering" && s.block.questionId === block.questionId ? s.block : block, feedback: result.feedback }));
         void loadMap();
       } else if (result.state === "over ceiling") {
         const m = await loadMap();
@@ -595,6 +621,16 @@ export function Drill({ api, course, nav, notice, drafts }: {
       busy.current = false;
       if (alive.current) setHinting(null);
     }
+  };
+
+  /** The chat of the question on the page, as the server has it after a new message. */
+  const setChat = (questionId: number, chat: ChatTurn[]) => setScreen((s) => (
+    (s.kind === "answering" || s.kind === "feedback") && s.block.questionId === questionId ? { ...s, block: { ...s.block, chat } } : s
+  ));
+
+  const chooseSide = (chosen: Side) => {
+    setSide(chosen);
+    rememberSide(chosen);
   };
 
   /** Puts the question aside, unanswered, and shows what comes next. */
@@ -719,6 +755,7 @@ export function Drill({ api, course, nav, notice, drafts }: {
       break;
   }
 
+  const onPage = screen.kind === "answering" || screen.kind === "feedback" ? screen.block : null;
   return (
     <section className="app" aria-label="Exam drill">
       <Bar course={course} status={shownIds.length > 0 ? `Question ${shownIds.length} this session` : undefined} skipTo="question">{nav}</Bar>
@@ -731,10 +768,29 @@ export function Drill({ api, course, nav, notice, drafts }: {
             {body}
           </div>
         </main>
-        <SkillMap
-          map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
-          onFocus={(ids) => void changeFocus(ids)} focusProblem={focusProblem}
-        />
+        {/* Beside the question on a laptop: the topics or the chat, never both, so the question stays the widest thing.
+            On a phone the topics are a line above the question and the chat a folded section under it. */}
+        <div className={`side on-${side}`}>
+          <div className="sidetabs" role="group" aria-label="Beside the question">
+            <button type="button" className="sidetab" aria-pressed={side === "topics"} onClick={() => chooseSide("topics")}>Topics</button>
+            <button type="button" className="sidetab" aria-pressed={side === "chat"} onClick={() => chooseSide("chat")}>Chat</button>
+          </div>
+          <SkillMap
+            map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
+            onFocus={(ids) => void changeFocus(ids)} focusProblem={focusProblem}
+          />
+          {onPage ? (
+            <Chat
+              key={onPage.questionId} api={api} courseId={course.id} questionId={onPage.questionId} committed={screen.kind === "feedback"}
+              turns={onPage.chat} onTurns={(chat) => setChat(onPage.questionId, chat)} say={say} drafts={chatDrafts ?? ownChatDrafts.current}
+              ceiling={map?.ceiling ?? null} onSpend={(spend) => setMap((m) => (m ? { ...m, ...spend } : m))}
+            />
+          ) : (
+            <section className="chat empty" aria-label="Chat about this question">
+              <p className="chatnote">The chat is about one question. It opens with the next one.</p>
+            </section>
+          )}
+        </div>
       </div>
     </section>
   );

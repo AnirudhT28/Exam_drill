@@ -192,6 +192,9 @@ export function hintLine(hint: NonNullable<FeedbackData["hint"]>): string {
   return hint.rung >= HELP_RUNG ? `${used}, which counts as help.` : `${used}.`;
 }
 
+/** Said after a question the student asked the chat about before answering. */
+export const CHAT_LINE = "You asked the chat before answering, which counts as help.";
+
 function LevelLine({ level }: { level: FeedbackData["level"] }) {
   const change = level.after > level.before ? `goes up from ${level.before} to ${level.after}`
     : level.after < level.before ? `goes down from ${level.before} to ${level.after}`
@@ -226,6 +229,7 @@ export function Feedback({ block, feedback, onSelfMark, onNext, onReport, action
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />
         {feedback.hint && <p className="quiet small">{hintLine(feedback.hint)}</p>}
+        {feedback.chat && <p className="quiet small">{CHAT_LINE}</p>}
         {feedback.retestQueued && <p className="quiet small">{RETEST_QUEUED}</p>}
       </div>
       <div className="actions">

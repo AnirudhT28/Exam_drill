@@ -1,9 +1,9 @@
 /**
  * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list,
- * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown and `&focus` for
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it and `&focus` for
  * three focused topics. Made-up content from the design brief only.
  */
-import type { Api, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
+import type { Api, ChatTurn, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
 
 const bowl = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 250" width="600" height="500"><rect width="300" height="250" fill="#fff"/>
 <g fill="none" stroke="#000" stroke-width="1.4"><path d="M60 60 Q150 340 240 60"/><ellipse cx="150" cy="60" rx="90" ry="18"/>
@@ -67,8 +67,14 @@ export function demoApi(state: string): Api {
       { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "", hints: hintsOf("c") },
       ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "", hints: hintsOf("d") }] : []),
     ],
-    retest: params.has("retest"),
+    retest: params.has("retest"), chat: [],
   };
+  /** The chat of the sample question; a canned reply is added to it for every message. */
+  let chat: ChatTurn[] = params.has("chat") ? [
+    { role: "student", text: "What does oriented outward mean here?", beforeCommit: true },
+    { role: "tutor", text: "It says which way the normal $\\mathbf{n}$ of $S$ points: away from the solid $E$. The sign of a flux $\\iint_S \\mathbf{F}\\cdot\\mathbf{n}\\,dS$ depends on that choice.", beforeCommit: true },
+  ] : [];
+  let committed = false;
   const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
     questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 }, retestQueued: true,
@@ -142,14 +148,24 @@ export function demoApi(state: string): Api {
     }),
     next: async () => results[state] ?? {
       state: "block",
-      block: { ...block, figure: params.has("nofigure") ? null : block.figure, parts: block.parts.map((p) => ({ ...p, hints: hintsOf(p.label) })) },
+      block: { ...block, chat, figure: params.has("nofigure") ? null : block.figure, parts: block.parts.map((p) => ({ ...p, hints: hintsOf(p.label) })) },
+    },
+    chat: async (_c, _q, message) => {
+      const reply = committed
+        ? "On the top disc the normal is $\\mathbf{k}$, so only the third component of $\\mathbf{F}$ counts, and that is $3$, not $0$."
+        : "I can’t say that before you check your answers. I can explain what a term or a rule means.";
+      chat = [...chat, { role: "student", text: message, beforeCommit: !committed }, { role: "tutor", text: reply, beforeCommit: !committed }];
+      return { state: "replied", reply, exchanges: chat };
     },
     hint: async (_c, _q, label) => {
       shownCount[label] = Math.min(rungs[label]?.length ?? 0, (shownCount[label] ?? 0) + 1);
       return { state: "shown", label, ...hintsOf(label) };
     },
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
-    commit: async () => ({ state: "marked", feedback }),
+    commit: async () => {
+      committed = true;
+      return { state: "marked", feedback: { ...feedback, ...(chat.some((t) => t.beforeCommit) ? { chat: true as const } : {}) } };
+    },
     selfMark: async (_c, _q, label, right) => ({
       state: "marked", feedback: { ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)) },
     }),
@@ -162,7 +178,7 @@ export function demoApi(state: string): Api {
       };
     },
     questions: async () => questions(),
-    open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block, feedback } : { state: "block", block }),
+    open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block: { ...block, chat }, feedback } : { state: "block", block: { ...block, chat } }),
     request: async () => ({ state: "block", block }),
     set: async () => ({
       set: state === "waiting"

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ApiError, type Api, type Course, type Feedback as FeedbackData, type ListedQuestion, type ListedTopic, type ListedType, type QuestionList,
+  ApiError, type Api, type ChatTurn, type Course, type Feedback as FeedbackData, type ListedQuestion, type ListedTopic, type ListedType, type QuestionList,
   type StudentBlock,
 } from "./api";
+import { Chat } from "./Chat";
 import { BlockHead } from "./Drill";
 import { Feedback, letter, tally } from "./Feedback";
 import { MathText } from "./MathText";
@@ -117,7 +118,11 @@ function TopicBlock({ topic, focus, onFocus, ...rest }: {
  * opened from here: to answer on the drill screen, or, once done, read back here with its marking. `onDrill` goes to the
  * drill screen, with words for it to say when the student asked for a question while answering another.
  */
-export function Questions({ api, course, onDrill }: { api: Api; course: Course; onDrill: (notice: string | null) => void }) {
+export function Questions({ api, course, onDrill, chatDrafts }: {
+  api: Api; course: Course; onDrill: (notice: string | null) => void;
+  /** Typed, unsent chat messages by question id, kept by the caller. */
+  chatDrafts?: Map<number, string>;
+}) {
   const [list, setList] = useState<QuestionList | null>(null);
   const [failed, setFailed] = useState(false);
   /** A done question read back, with when it was answered. */
@@ -256,6 +261,10 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
     setProblem(`Part ${letter(label)} was already marked.`);
   };
 
+  /** The chat of the question read back, as the server has it after a new message. */
+  const setChat = (questionId: number, chat: ChatTurn[]) =>
+    setReview((r) => (r && r.block.questionId === questionId ? { ...r, block: { ...r.block, chat } } : r));
+
   const back = () => {
     setReview(null);
     setProblem(null);
@@ -276,6 +285,10 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
           actions={<button type="button" className="btn secondary" onClick={back}>Back to questions</button>}
         />
         {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+        <Chat
+          key={review.block.questionId} api={api} courseId={course.id} questionId={review.block.questionId} committed turns={review.block.chat}
+          onTurns={(chat) => setChat(review.block.questionId, chat)} say={say} drafts={chatDrafts}
+        />
       </>
     );
   } else {

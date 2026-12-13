@@ -38,8 +38,9 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; 
 .bar strong { color: var(--ink); font-weight: 700; }
 .barright { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px calc(var(--u) * 3); }
 
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 17.5rem; }
-.layout > .map { grid-column: 2; grid-row: 1; }
+/* The side column is the topics or the chat. It grows a little on a wide screen, where the question keeps its full measure. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 28vw, 21rem); }
+.layout > .side { grid-column: 2; grid-row: 1; }
 .layout > .paper { grid-column: 1; grid-row: 1; }
 .paper { padding: calc(var(--u) * 7) calc(var(--u) * 6) calc(var(--u) * 8); min-width: 0; }
 .measure { max-width: 41rem; margin: 0 auto; }
@@ -189,7 +190,15 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .timing { font-variant-numeric: tabular-nums; font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--quiet); margin: 0; }
 
 /* ---------- skill map: the examiner's table ---------- */
-.map { border-left: 1px solid var(--rule); padding: calc(var(--u) * 7) calc(var(--u) * 3) calc(var(--u) * 5); font-size: var(--t-s); line-height: 20px; align-self: start; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; }
+.side { border-left: 1px solid var(--rule); align-self: start; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; }
+.sidetabs { display: flex; gap: calc(var(--u) * 3); padding: calc(var(--u) * 3) calc(var(--u) * 3) 0; }
+.sidetab { font: 400 var(--t-s)/20px var(--sans); color: var(--quiet); background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 0; cursor: pointer; }
+.sidetab:hover { color: var(--ink); }
+.sidetab[aria-pressed="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
+@media (min-width: 821px) {
+  .side.on-chat > .map, .side.on-topics > .chat { display: none; }
+}
+.map { padding: calc(var(--u) * 3) calc(var(--u) * 3) calc(var(--u) * 5); font-size: var(--t-s); line-height: 20px; }
 .mapline { display: none; }
 .map h2 { margin: 0 0 4px; font: 600 var(--t-m)/24px var(--serif); }
 .map .note { margin: 0 0 calc(var(--u) * 2); color: var(--quiet); font-style: italic; }
@@ -214,6 +223,30 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .map tr:has(.focusbox input:checked) td:first-child { color: var(--pen); }
 .bars i { width: 3px; height: 11px; background: var(--rule); }
 .bars i.on { background: var(--ink); }
+
+/* ---------- the side chat: the student's messages in pen, the replies in the paper's serif ---------- */
+.chat { padding: calc(var(--u) * 3) calc(var(--u) * 3) calc(var(--u) * 5); font-family: var(--sans); font-size: var(--t-s); line-height: 20px; }
+.chathead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.chat h2 { margin: 0 0 4px; font: 600 var(--t-m)/24px var(--serif); }
+.chattoggle { display: none; }
+.chatnote { margin: 0 0 calc(var(--u) * 2); color: var(--quiet); font-family: var(--serif); font-style: italic; }
+.chatlog { list-style: none; margin: 0 0 calc(var(--u) * 2); padding: 0; }
+.turn { margin: 0 0 calc(var(--u) * 2); }
+.who { display: block; font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+.turn .said { margin: 0; min-width: 0; font-size: var(--t-m); line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.turn.student .said { color: var(--pen); }
+.turn.tutor .said { font-family: var(--serif); color: var(--ink); }
+.chatwait { margin: 0 0 calc(var(--u) * 2); color: var(--quiet); font-family: var(--serif); font-style: italic; }
+.chatbox {
+  display: block; width: 100%; margin-top: 4px; resize: vertical; min-height: 58px; field-sizing: content;
+  font: inherit; font-size: var(--t-m); line-height: 24px; color: var(--pen); background: transparent;
+  border: 0; border-bottom: 1.5px solid var(--ink); border-radius: 0; padding: 4px 2px;
+}
+.chatrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u) calc(var(--u) * 2); margin-top: calc(var(--u) * 1.5); font-size: var(--t-xs); line-height: 18px; }
+.chat .problem { margin: calc(var(--u) * 1.5) 0 0; }
+.chat .limit { margin-top: calc(var(--u) * 2); }
+/* Under the marking of a question read back, the chat is a ruled section of the paper. */
+.paper .chat { margin: calc(var(--u) * 6) 0 0 var(--hang); padding: calc(var(--u) * 3) 0 0; border-top: 1px solid var(--rule); }
 
 /* A note above the question: the one the student asked for comes after it. */
 .notice { margin: 0 0 calc(var(--u) * 4) var(--hang); padding-left: calc(var(--u) * 2); border-left: 2px solid var(--pen); font-family: var(--sans); font-size: var(--t-s); line-height: 20px; color: var(--ink); }
@@ -276,7 +309,7 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
 
 /* ---------- touch: every control at least 44 px tall ---------- */
 @media (pointer: coarse) {
-  .quietlink, .bar a, .toggle, .choice, .btn, .pick, .focusbox, .qrow { min-height: 44px; }
+  .quietlink, .bar a, .toggle, .choice, .btn, .pick, .focusbox, .qrow, .sidetab { min-height: 44px; }
   .focusbox { align-items: center; }
   .map .focusbox input { margin-top: 0; }
   .quietlink, .bar a { display: inline-flex; align-items: center; }
@@ -288,11 +321,21 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
   .app { margin: 0; border-width: 0 0 1px; border-radius: 0; }
   .bar { padding: 12px 16px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
-  /* The question comes first in the page; on a phone the one-line map is shown above it. */
-  .layout > .map { grid-column: 1; grid-row: 1; }
+  /* The question comes first in the page; on a phone the one-line map is shown above it and the chat is folded under it. */
+  .layout > .side { display: contents; }
+  .sidetabs { display: none; }
+  .side > .map { grid-column: 1; grid-row: 1; }
   .layout > .paper { grid-column: 1; grid-row: 2; }
+  .side > .chat { grid-column: 1; grid-row: 3; border-top: 1px solid var(--rule); padding: 0 16px; }
+  .side > .chat.empty { display: none; }
+  .chathead { align-items: center; min-height: 44px; }
+  .chat h2 { margin: 0; }
+  .chattoggle { display: inline-flex; align-items: center; min-height: 44px; flex: none; }
+  .chatbody { display: none; padding-bottom: calc(var(--u) * 3); }
+  .chatbody.open { display: block; }
+  .paper .chat { margin-left: 0; padding: 0; }
   .paper { padding: calc(var(--u) * 4) 16px calc(var(--u) * 6); }
-  .map { position: static; max-height: none; overflow: visible; border-left: 0; border-bottom: 1px solid var(--rule); padding: 0 16px; }
+  .map { border-bottom: 1px solid var(--rule); padding: 0 16px; }
   .mapline { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; font-family: var(--sans); }
   .mapline .quietlink { min-height: 44px; flex: none; }
   .maptable { display: none; padding: var(--u) 0 calc(var(--u) * 3); }

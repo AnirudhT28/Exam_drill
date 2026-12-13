@@ -50,6 +50,8 @@ export function App({ api }: { api: Api }) {
   const [notice, setNotice] = useState<string | null>(null);
   /** Typed answers by question id, in memory only: they survive a visit to Questions or Figures and back. */
   const drafts = useRef(new Map<number, Entered>());
+  /** Typed, unsent chat messages by question id, kept the same way. */
+  const chatDrafts = useRef(new Map<number, string>());
 
   useEffect(() => {
     api.courses().then(setCourses, () => setFailed(true));
@@ -99,10 +101,10 @@ export function App({ api }: { api: Api }) {
       <section className="app" aria-label={name}>
         <Bar course={course} skipTo={`${view}-list`} skipLabel={view}>{nav}</Bar>
         <Suspense fallback={<main className="paper"><p className="quiet">Loading the {view}…</p></main>}>
-          {view === "figures" ? <Figures api={api} course={course} /> : <Questions api={api} course={course} onDrill={toDrill} />}
+          {view === "figures" ? <Figures api={api} course={course} /> : <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} />}
         </Suspense>
       </section>
     );
   }
-  return <Drill key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} />;
+  return <Drill key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} chatDrafts={chatDrafts.current} />;
 }

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type {
-  Api, CommitResult, Course, CourseMap, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
+  Api, ChatResult, CommitResult, Course, CourseMap, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
@@ -23,7 +23,7 @@ export const block: StudentBlock = {
     { label: "c", kind: "expression", prompt: "Write an iterated integral for the volume.", choices: [], unit: "", hints: { shown: [], left: 0 } },
     { label: "d", kind: "self_marked", prompt: "Explain why the flux through $S$ is negative.", choices: [], unit: "", hints: { shown: [], left: 0 } },
   ],
-  retest: false,
+  retest: false, chat: [],
 };
 
 /** The hints of the first two parts of `hintedBlock`, as the server holds them. */
@@ -114,6 +114,13 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
     })),
     report: vi.fn(async () => ({ ok: true })),
     hint: fakeHints(),
+    chat: vi.fn(async (_c: number, _q: number, message: string): Promise<ChatResult> => ({
+      state: "replied", reply: "A flux is $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$.",
+      exchanges: [
+        { role: "student", text: message, beforeCommit: true },
+        { role: "tutor", text: "A flux is $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$.", beforeCommit: true },
+      ],
+    })),
     skip: vi.fn(async (): Promise<SkipResult> => ({ state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } })),
     setFocus: vi.fn(async (_c: number, topicIds: number[]): Promise<CourseMap> => ({ ...map, focus: topicIds })),
     questions: vi.fn(async (): Promise<QuestionList> => questionList),

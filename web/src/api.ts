@@ -11,11 +11,15 @@ export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: n
 /** The hint rungs of a part shown so far, in order, and how many more can be asked for (0 when the part has none). */
 export type ShownHints = { shown: string[]; left: number };
 export type StudentPart = { label: string; kind: Kind; prompt: string; choices: string[]; unit: string; hints: ShownHints };
+/** One line of a question's side chat: the student's message or the reply to it, and whether it was sent before the answers were checked. */
+export type ChatTurn = { role: "student" | "tutor"; text: string; beforeCommit: boolean };
 export type StudentBlock = {
   questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: StudentPart[];
   /** Whether this is a retest: a new question of a type the student got something wrong on earlier. */
   retest: boolean;
+  /** The question's side chat so far, oldest first. */
+  chat: ChatTurn[];
 };
 export type FeedbackPart = {
   label: string; right: boolean; reason: string; yourAnswer: string; correctAnswer: string; mistake: string | null; steps: string[];
@@ -30,6 +34,8 @@ export type Feedback = {
   retestQueued?: boolean;
   /** The deepest hint rung shown before the answers were checked, and the part it was on. Absent when no hint was shown. */
   hint?: { rung: number; label: string };
+  /** True when the student asked the side chat before the answers were checked, which counts as help. Absent otherwise. */
+  chat?: true;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -51,6 +57,16 @@ export type SkipResult = NextResult | { state: "not current" };
 
 /** One more hint rung of a part, with the ones before it; or the question is no longer the one being answered. */
 export type HintResult = ({ state: "shown"; label: string } & ShownHints) | { state: "not current" };
+
+/**
+ * The side chat's reply with the question's whole chat; or why there is none: the month's spend limit is reached, the
+ * question cannot be asked about just now (another message is on its way, or it is closed), or the reply was unusable.
+ */
+export type ChatResult =
+  | { state: "replied"; reply: string; exchanges: ChatTurn[] }
+  | { state: "over ceiling" }
+  | { state: "not allowed" }
+  | { state: "no reply" };
 
 /** A question opened from the list: one to answer, a done one with its stored feedback, or why it could not be opened. */
 export type OpenResult =
@@ -97,6 +113,8 @@ export interface Api {
   skip(courseId: number, questionId: number): Promise<SkipResult>;
   /** Shows the next hint of one part of the question being answered. The third and fourth count as help. */
   hint(courseId: number, questionId: number, label: string): Promise<HintResult>;
+  /** Asks the side chat about a question. Before its answers are checked this counts as help, and the chat gives no answer. */
+  chat(courseId: number, questionId: number, message: string): Promise<ChatResult>;
   /** The topics to drill; an empty list means every topic. Returns the map with the stored focus. */
   setFocus(courseId: number, topicIds: number[]): Promise<CourseMap>;
   questions(courseId: number): Promise<QuestionList>;
@@ -145,6 +163,13 @@ export const httpApi: Api = {
   async hint(id, questionId, label) {
     const r = await call<{ label: string } & ShownHints>("POST", `/courses/${id}/hint`, { questionId, label }, [409]);
     return r.status === 409 ? { state: "not current" } : { state: "shown", label: r.json.label, shown: r.json.shown, left: r.json.left };
+  },
+  async chat(id, questionId, message) {
+    const r = await call<{ reply: string; exchanges: ChatTurn[] }>("POST", `/courses/${id}/chat`, { questionId, message }, [402, 409, 502]);
+    if (r.status === 402) return { state: "over ceiling" };
+    if (r.status === 409) return { state: "not allowed" };
+    if (r.status === 502) return { state: "no reply" };
+    return { state: "replied", reply: r.json.reply, exchanges: r.json.exchanges };
   },
   setFocus: async (id, topicIds) => (await call<CourseMap>("PUT", `/courses/${id}/focus`, { topicIds })).json,
   questions: async (id) => (await call<QuestionList>("GET", `/courses/${id}/questions`)).json,

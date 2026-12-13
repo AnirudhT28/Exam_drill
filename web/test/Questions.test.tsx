@@ -93,6 +93,30 @@ describe("questions view", () => {
     expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
   });
 
+  it("a done question read back has its chat under the marking, where more can be asked about it", async () => {
+    const api = fakeApi();
+    const chat = [
+      { role: "student" as const, text: "asked before", beforeCommit: true }, { role: "tutor" as const, text: "REPLY-BEFORE", beforeCommit: true },
+    ];
+    api.open.mockResolvedValueOnce({ state: "done", block: { ...block, chat }, feedback: { ...feedback, chat: true } });
+    api.chat.mockResolvedValueOnce({
+      state: "replied", reply: "REPLY-AFTER",
+      exchanges: [...chat, { role: "student", text: "Why is (b) wrong?", beforeCommit: false }, { role: "tutor", text: "REPLY-AFTER", beforeCommit: false }],
+    });
+    const { user } = await shown(api);
+    await user.click(within(rowFor("A done question about")).getByRole("button"));
+    expect(await screen.findByText("You asked the chat before answering, which counts as help.")).toBeTruthy();
+    const region = screen.getByRole("region", { name: "Chat about this question" });
+    expect(screen.getByRole("main").contains(region)).toBe(true);
+    expect(within(region).getByText("REPLY-BEFORE")).toBeTruthy();
+    expect(within(region).queryByText(/Asking before you answer counts as help/)).toBeNull();
+    await user.type(within(region).getByLabelText("Your message"), "Why is (b) wrong?{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "Why is (b) wrong?");
+    expect(await within(region).findByText("REPLY-AFTER")).toBeTruthy();
+    expect(within(region).getAllByRole("listitem")).toHaveLength(4);
+    expect(live()[0]!.textContent).toBe("The chat replied: REPLY-AFTER");
+  });
+
   it("opening a done question shows it read-only with its stored feedback, and Back to questions returns", async () => {
     const api = fakeApi();
     api.open.mockResolvedValueOnce({ state: "done", block, feedback });

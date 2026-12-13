@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type NextResult } from "../src/api";
+import { ApiError, type ChatResult, type ChatTurn, type NextResult } from "../src/api";
+import { CHAT_NOTE, CHAT_OPEN_NOTE } from "../src/Chat";
 import { Drill } from "../src/Drill";
 import type { Entered } from "../src/Feedback";
 import { block, course, fakeApi, feedback, hintedBlock, rungs } from "./fixtures";
@@ -35,7 +36,7 @@ describe("drill view", () => {
     expect(screen.getByLabelText("Answer to (c)").tagName).toBe("TEXTAREA");
     expect(screen.getByLabelText("Answer to (d)").tagName).toBe("TEXTAREA");
     expect(document.querySelector("[placeholder]")).toBeNull();
-    for (const field of document.querySelectorAll("input[type=text], textarea")) {
+    for (const field of screen.getByRole("main").querySelectorAll("input[type=text], textarea")) {
       expect(field.getAttribute("autocapitalize")).toBe("none");
       expect(field.getAttribute("autocorrect")).toBe("off");
       expect(field.getAttribute("spellcheck")).toBe("false");
@@ -634,5 +635,196 @@ describe("hints", () => {
     expect(await screen.findByText("You used the first hint on part (a).")).toBeTruthy();
     expect(screen.queryByRole("list", { name: /^Hints for/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
+  });
+});
+
+describe("side chat", () => {
+  const chat = () => screen.getByRole("region", { name: "Chat about this question" });
+  const box = () => within(chat()).getByLabelText("Your message") as HTMLTextAreaElement;
+  const turnsOf = () => within(within(chat()).getByRole("list", { name: "Messages so far" })).getAllByRole("listitem").map((li) => [li.className, li.textContent]);
+  const stored: ChatTurn[] = [
+    { role: "student", text: "What is $E$?", beforeCommit: true },
+    { role: "tutor", text: "The solid between the two surfaces, $z = x^2 + y^2$ and $z = 4$.", beforeCommit: true },
+  ];
+
+  it("sits beside the question after it in the page, with buttons to show the topics or the chat, and says that asking counts as help", async () => {
+    localStorage.removeItem("drill-side");
+    const { user } = await shown();
+    expect(screen.getByRole("main").compareDocumentPosition(chat()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("main").contains(chat())).toBe(false);
+    expect(within(chat()).getByText(CHAT_NOTE)).toBeTruthy();
+    expect(CHAT_NOTE).toMatch(/^Asking before you answer counts as help: the question will come back later\./);
+    expect(box().getAttribute("aria-describedby")!.split(" ")).toContain(within(chat()).getByText(CHAT_NOTE).id);
+    expect(within(chat()).queryByRole("list")).toBeNull();
+    const tabs = within(screen.getByRole("group", { name: "Beside the question" }));
+    const side = document.querySelector(".side")!;
+    expect(side.className).toBe("side on-topics");
+    expect(tabs.getByRole("button", { name: "Topics" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(tabs.getByRole("button", { name: "Chat" }));
+    expect(side.className).toBe("side on-chat");
+    expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("drill-side")).toBe("chat");
+    localStorage.removeItem("drill-side");
+  });
+
+  it("Enter sends the message, the wait and the reply are said in the live region, and the focus stays where it was", async () => {
+    const api = fakeApi();
+    let reply = (_: ChatResult) => {};
+    api.chat.mockImplementationOnce((_c, _q, message) => new Promise<ChatResult>((go) => {
+      reply = () => go({ state: "replied", reply: "It is $12\\pi$ wide.", exchanges: [{ role: "student", text: message, beforeCommit: true }, { role: "tutor", text: "It is $12\\pi$ wide.", beforeCommit: true }] });
+    }));
+    const { user } = await shown(api);
+    await user.type(box(), "What is a flux?{Shift>}{Enter}{/Shift}And a disc?");
+    expect(box().value).toBe("What is a flux?\nAnd a disc?");
+    expect(api.chat).not.toHaveBeenCalled();
+    await user.type(box(), "{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "What is a flux?\nAnd a disc?");
+    expect(within(chat()).getByText("Thinking…")).toBeTruthy();
+    expect(live().textContent).toBe("The chat is thinking…");
+    // A second Enter, or the button, while waiting sends nothing more.
+    await user.type(box(), "{Enter}");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    expect(api.chat).toHaveBeenCalledTimes(1);
+    // The student goes on answering; the reply does not take the focus from the answer field.
+    const answer = screen.getByLabelText("Answer to (a)");
+    await user.click(answer);
+    await act(async () => reply({ state: "no reply" }));
+    await waitFor(() => expect(within(chat()).queryByText("Thinking…")).toBeNull());
+    expect(document.activeElement).toBe(answer);
+    expect(live().textContent).toBe("The chat replied: It is $12\\pi$ wide.");
+    expect(turnsOf().map(([role]) => role)).toEqual(["turn student", "turn tutor"]);
+    expect(turnsOf()[0]![1]).toBe("YouWhat is a flux?\nAnd a disc?");
+    expect(box().value).toBe("");
+  });
+
+  it("the reply is placed as text with its TeX set, never as HTML", async () => {
+    const api = fakeApi();
+    const text = "<img src=x onerror=alert(1)> <b>bold</b> and $x^2$";
+    api.chat.mockResolvedValueOnce({ state: "replied", reply: text, exchanges: [{ role: "student", text: "<i>hi</i>", beforeCommit: true }, { role: "tutor", text, beforeCommit: true }] });
+    const { user } = await shown(api);
+    await user.type(box(), "hi");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    const log = await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(log.querySelector("img, b, i")).toBeNull();
+    expect(log.textContent).toContain("<img src=x onerror=alert(1)> <b>bold</b> and ");
+    expect(log.textContent).toContain("<i>hi</i>");
+    expect(log.querySelector(".turn.tutor .katex")).not.toBeNull();
+  });
+
+  it("an empty message is not sent", async () => {
+    const { api, user } = await shown();
+    await user.type(box(), "   {Enter}");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    expect(api.chat).not.toHaveBeenCalled();
+    expect(within(chat()).getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a failed message stays in the box with a plain line saying why", async () => {
+    const api = fakeApi();
+    const { user } = await shown(api);
+    const failing: Array<[() => void, RegExp]> = [
+      [() => api.chat.mockResolvedValueOnce({ state: "no reply" }), /reply could not be read\. Your message is kept/],
+      [() => api.chat.mockResolvedValueOnce({ state: "not allowed" }), /cannot take a message for this question just now/],
+      [() => api.chat.mockRejectedValueOnce(new ApiError(500)), /Something went wrong on the server\. Your message is kept/],
+      [() => api.chat.mockRejectedValueOnce(new TypeError("fetch failed")), /The drill server did not answer\. Your message is kept/],
+    ];
+    await user.type(box(), "What is a flux?");
+    for (const [arrange, words] of failing) {
+      arrange();
+      await user.click(within(chat()).getByRole("button", { name: "Send" }));
+      expect((await within(chat()).findByRole("alert")).textContent).toMatch(words);
+      expect(box().value).toBe("What is a flux?");
+      expect(within(chat()).queryByRole("list")).toBeNull();
+    }
+    // The next one goes through, and the line goes.
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(within(chat()).queryByRole("alert")).toBeNull();
+  });
+
+  it("over the monthly limit the message is kept and the limit can be raised there, then sent again", async () => {
+    const api = fakeApi();
+    api.chat.mockResolvedValueOnce({ state: "over ceiling" });
+    const { user } = await shown(api);
+    await user.type(box(), "What is a flux?{Enter}");
+    expect((await within(chat()).findByRole("alert")).textContent).toMatch(/monthly limit below/);
+    const limit = within(chat()).getByLabelText("Monthly limit ($)");
+    await user.clear(limit);
+    await user.type(limit, "30");
+    await user.click(within(chat()).getByRole("button", { name: "Save limit" }));
+    expect(api.setCeiling).toHaveBeenCalledWith(30);
+    await waitFor(() => expect(within(chat()).queryByLabelText("Monthly limit ($)")).toBeNull());
+    expect(within(chat()).getByRole("alert").textContent).toBe("The monthly limit is now $30.00. Send your message again.");
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("What is a flux?");
+    expect(screen.getByText("Spent $19.42 of $30.00 this month")).toBeTruthy();
+  });
+
+  it("shows the exchanges stored with the question, and starts empty on the next question", async () => {
+    const api = fakeApi([{ state: "block", block: { ...block, chat: stored } }, { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }]);
+    const { user } = await shown(api);
+    expect(turnsOf().map(([, text]) => text)).toEqual(["YouWhat is $E$?", expect.stringMatching(/^ChatThe solid between the two surfaces/)]);
+    // The student's own text is shown as typed; the reply has its TeX set.
+    expect(chat().querySelector(".turn.student .katex")).toBeNull();
+    expect(chat().querySelector(".turn.tutor .katex")).not.toBeNull();
+    await user.type(box(), "left unsent");
+    await answerAll(user);
+    await user.click(check());
+    await screen.findByText(/This answer can come from:/);
+    // Under the marking the same chat goes on, and no longer says that asking counts.
+    expect(turnsOf()).toHaveLength(2);
+    expect(box().value).toBe("left unsent");
+    expect(within(chat()).queryByText(CHAT_NOTE)).toBeNull();
+    expect(within(chat()).getByText(CHAT_OPEN_NOTE)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Next question" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    expect(within(chat()).queryByRole("list")).toBeNull();
+    expect(box().value).toBe("");
+    expect(within(chat()).getByText(CHAT_NOTE)).toBeTruthy();
+  });
+
+  it("a reply that arrives while the answers are being checked is still shown under the marking", async () => {
+    const api = fakeApi();
+    let reply = () => {};
+    api.chat.mockImplementationOnce(() => new Promise<ChatResult>((go) => {
+      reply = () => go({ state: "replied", reply: "LATE-REPLY", exchanges: [{ role: "student", text: "late", beforeCommit: true }, { role: "tutor", text: "LATE-REPLY", beforeCommit: true }] });
+    }));
+    let mark = () => {};
+    api.commit.mockImplementationOnce(() => new Promise((go) => {
+      mark = () => go({ state: "marked", feedback });
+    }));
+    const { user } = await shown(api);
+    await answerAll(user);
+    await user.type(box(), "late{Enter}");
+    await user.click(check());
+    await act(async () => reply());
+    await act(async () => mark());
+    await screen.findByText(/This answer can come from:/);
+    expect(within(chat()).getByText("LATE-REPLY")).toBeTruthy();
+  });
+
+  it("typed, unsent chat text is kept by question for the caller, and gone once it is sent", async () => {
+    const chatDrafts = new Map<number, string>();
+    const api = fakeApi();
+    const user = userEvent.setup();
+    const { unmount } = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    await user.type(box(), "half a quest");
+    expect(chatDrafts.get(7)).toBe("half a quest");
+    unmount();
+    render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    expect(box().value).toBe("half a quest");
+    await user.type(box(), "ion{Enter}");
+    await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "half a question");
+    expect(chatDrafts.has(7)).toBe(false);
+  });
+
+  it("with no question on the page there is no chat box, only a line saying when it opens", async () => {
+    render(<Drill api={fakeApi([{ state: "preparing", topic: "Change of variables", sinceSeconds: 3 }])} course={course} />);
+    await screen.findByText(/Writing a question on Change of variables, then/);
+    expect(within(chat()).queryByLabelText("Your message")).toBeNull();
+    expect(within(chat()).getByText("The chat is about one question. It opens with the next one.")).toBeTruthy();
   });
 });
