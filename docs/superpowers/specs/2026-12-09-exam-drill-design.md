@@ -466,6 +466,12 @@ Node is not installed on Ani's machine and must be installed first. Model output
 
 **Repeats are paid for once (Dec 11).** In stage 2b a question type with two usable figures cost six discarded attempts, because every retry was given the same figure and the same list of earlier questions. Now a repeat on a figure that already has a question of that type ends the production after one request, and the figure is not used for that type again (stored, so a restart does not pay for it again). A type that also has references without figures uses each figure once and is then written without a figure from those references. Any other repeat adds what it asked to the next attempt's list. New questions are compared with the ones waiting to be served as well as the ones already shown. Not yet measured on a long session.
 
+**Retests, hints and the side chat (Dec 13).** Built as three stacked branches (`retests`, `hints`, `side-chat`) and reviewed together; not yet measured against a real model.
+
+- *Retests.* A committed block with any wrong part, or answered with help, queues its question type (at most once). After two committed blocks on other topics, or two of any kind when only one topic is usable, a different block of that type is served ahead of ordinary ready blocks. The type stays owed until a retest of it is committed, so skipping the retest does not clear it. Skipping a block after help queues its type as well. The queue is stored, so it carries over to the next session.
+- *Hints.* The writer produces four rungs per part with the question; one is shown per press and the count is stored with the block. Rungs 3 and 4 make the block one answered with help: going up a level needs at least one correct block without help, and reaching level 4 needs both without. A code check rejects a rung that states the answer. Questions written before this have no hints. How often the new check discards a good block is not measured.
+- *Side chat.* A message about the block on screen gets a short reply. Before the commit the request is built only from what the student sees and the model is told not to solve, confirm, rule out choices or work a twin example; after the commit it gets the whole block and marking. A message before the commit counts as help. Exchanges are stored with the block, and the student's own questions from the last three blocks of a topic go to the writer. The misunderstanding notes are not built. The design's mark, 20 attempts to get an answer before committing, has not been run.
+
 ## Build stages
 
 | Stage | Scope | Done when |
