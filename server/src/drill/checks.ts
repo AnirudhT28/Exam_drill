@@ -59,8 +59,8 @@ function fields(part: Part): Array<[string, string]> {
 const bare = (s: string) => tidy(s).toLowerCase().replace(/^\$+|\$+$/g, "").trim();
 
 /**
- * The part's answer as a hint could give it away, or null when it is not looked for: a value part (a number can turn up in
- * any step) and an answer of only a few characters. For a choice part it is the correct choice's text.
+ * The part's answer as text a hint could give away, or null when it is not looked for as text: a value part (its number is
+ * looked for by `statesValue`) and an answer of only a few characters. For a choice part it is the correct choice's text.
  */
 function answerToHide(part: Part): string | null {
   if (part.kind === "value") return null;
@@ -69,19 +69,108 @@ function answerToHide(part: Part): string | null {
 }
 
 /**
- * Faults in a part's hint rungs: not exactly four, an empty one, or one that states the answer. A rung of a choice part that
- * also names another choice is weighing the choices, not giving one away, and passes.
+ * The other choices of a choice part that, named in a rung beside the correct one, show the rung is weighing the choices
+ * and not giving one away. Only choices as long as an answer that is looked for: a one-symbol choice such as "$s$" turns up
+ * in any sentence. And not a choice that is part of the correct one: a rung that states the answer contains it too. (A
+ * choice that contains the correct one does count: the rung had to write it out in full.)
  */
-function hintProblems(part: Part, at: string): string[] {
+function weighedChoices(part: Part, answer: string): string[] {
+  if (part.kind !== "choice") return [];
+  return part.choices.filter((_, i) => i !== part.correct).map(bare).filter((c) => c.length >= MIN_ANSWER_IN_HINT && !answer.includes(c));
+}
+
+/** A number written in a text: its value without sign, how many significant digits and decimals it shows, and where it ends. */
+type NumberToken = { value: number; digits: number; decimals: number; end: number };
+
+// A run of digits with an optional decimal part, optionally followed by "\times 10^{n}" (or \cdot, or ×).
+const NUMBER = /\d+(?:\.\d+)?(?:\s*(?:\\times|\\cdot|×)\s*10\s*\^\s*\{?\s*(-?\d+)\s*\}?)?/g;
+// Before a number these mean it is part of a name or of another number: a letter or digit, a decimal point, a subscript or a power.
+const NOT_A_NUMBER_BEFORE = /(?:[A-Za-z\d._^]|[_^]\{)$/;
+
+/** The numbers written in `text` as whole tokens: "12.50" and "$1.25 \times 10^{1}$" are 12.5; the 2 of "v_2", "x^{2}" or "T2" is none. */
+function numbersIn(text: string): NumberToken[] {
+  const found: NumberToken[] = [];
+  for (const m of text.matchAll(NUMBER)) {
+    const end = m.index + m[0].length;
+    if (NOT_A_NUMBER_BEFORE.test(text.slice(0, m.index)) || /^\d/.test(text.slice(end))) continue;
+    const mantissa = /^\d+(?:\.\d+)?/.exec(m[0])![0];
+    const exponent = m[1] === undefined ? 0 : Number(m[1]);
+    const decimals = Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - exponent);
+    const digits = mantissa.replace(".", "").replace(/^0+/, "").length;
+    found.push({ value: Number(mantissa) * 10 ** exponent, digits, decimals, end });
+  }
+  return found;
+}
+
+const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+/** A text with the TeX wrapping a unit can come in taken off, for comparing what follows a number with the unit. */
+const unwrapped = (s: string) => s.replace(/\$|\\,|\;|\\ |~|\\(?:text|mathrm|mathit)\s*\{|[{}]/g, " ").replace(/\s+/g, " ").trim();
+/** Whole numbers up to this size turn up in any working ("divide by 2", "the 3 forces"). */
+const COMMON_NUMBER = 10;
+/** A rounded form of the answer is only taken for the answer when it shows at least this many significant digits. */
+const MIN_ROUNDED_DIGITS = 3;
+
+/**
+ * Whether a rung of a value part states the part's answer: it holds, as a whole number token, the answer's number. The rule
+ * is kept narrow, because a rung is allowed to work with numbers:
+ * - the comparison is by value and ignores the sign, so "12.50", "$12.5$" and "$1.25 \times 10^{1}$" all state 12.5;
+ * - a number rounded from the answer counts when it shows at least three significant digits ("12.5" for 12.4587);
+ * - a number the student is given, in the setup or the part's prompt, never counts: a rung may repeat it;
+ * - a whole number from 0 to 10 counts only with the part's unit right after it ("2 m", "$2\,\text{m}$"), and so never on
+ *   a part without a unit: such a number is in too many honest sentences ("split it into 2 cases").
+ */
+function statesValue(part: Part & { kind: "value" }, hint: string, given: NumberToken[]): boolean {
+  const answer = Math.abs(part.answer);
+  if (!Number.isFinite(answer)) return false;
+  if (given.some((g) => same(g.value, answer))) return false;
+  const common = Number.isInteger(answer) && answer <= COMMON_NUMBER;
+  const unit = unwrapped(part.unit).toLowerCase();
+  return numbersIn(hint).some((n) => {
+    const exact = same(n.value, answer);
+    const rounded = n.digits >= MIN_ROUNDED_DIGITS && !given.some((g) => same(g.value, n.value)) && same(n.value, Number(answer.toFixed(Math.min(n.decimals, 20))));
+    if (!exact && !rounded) return false;
+    if (!common) return true;
+    if (unit === "") return false;
+    const after = unwrapped(hint.slice(n.end)).toLowerCase();
+    return after.startsWith(unit) && !/[a-z]/.test(after[unit.length] ?? "");
+  });
+}
+
+const NOT_WRONG = "(?!\\s+(?:not|never|wrong|incorrect|false|tempting|ruled out|out|a trap|the trap|a distractor)\\b)(?!n['’]t)";
+/**
+ * A rung of a choice part that says which choice is right by where it stands, whatever the choice says:
+ * "choice B is", "option 2 must be" (unless what follows says it is wrong), "the second option is correct",
+ * "the answer is B", "the correct choice is (c)", "the answer is the third one".
+ */
+const NAMES_A_CHOICE = [
+  new RegExp(`\\b(?:choice|option)\\s+\\(?(?:[a-h]|[1-8])\\)?\\s+(?:is|must be|has to be)\\b${NOT_WRONG}`, "i"),
+  /\bthe\s+(?:first|second|third|fourth|fifth|last)\s+(?:choice|option|answer|one)\s+(?:is|must be|has to be)\s+(?:the\s+)?(?:correct|right|true|answer)\b/i,
+  // A bare letter is taken for a choice only as a capital or in brackets: "the answer is a vector" names none.
+  /\b[Aa]nswer\s+is\s+(?:(?:choice|option)\s+)?(?:[A-H]|\([a-hA-H]\))(?![\w'’])/,
+  /\b(?:correct|right)\s+(?:choice|option)\s+is\s+(?:(?:choice|option)\s+)?(?:[A-H]|\([a-hA-H]\)|[1-8])(?![\w'’.]\w)/,
+  /\banswer\s+is\s+the\s+(?:first|second|third|fourth|fifth|last)\s+(?:choice|option|one)\b/i,
+];
+
+/**
+ * Faults in a part's hint rungs: not exactly four, an empty one, or one that states the answer. A rung states the answer
+ * when it holds the answer's text (not for a rung of a choice part that also names another choice: see `weighedChoices`),
+ * the number of a value part (see `statesValue`), or, on a choice part, which choice is right by its place or letter.
+ * `given` is the text the student has before any hint: the setup and the part's prompt.
+ */
+function hintProblems(part: Part, at: string, given: string): string[] {
   const hints = part.hints ?? [];
   if (hints.length !== HINT_RUNGS) return [`${at} has ${hints.length} hints; it must have exactly ${HINT_RUNGS}`];
   const problems: string[] = [];
   const answer = answerToHide(part);
-  const others = part.kind === "choice" ? part.choices.filter((_, i) => i !== part.correct).map(bare).filter((c) => c !== "") : [];
+  const others = answer === null ? [] : weighedChoices(part, answer);
+  const givenNumbers = part.kind === "value" ? numbersIn(given) : [];
   hints.forEach((hint, i) => {
     const text = bare(hint);
+    const states = (answer !== null && text.includes(answer) && !others.some((c) => text.includes(c)))
+      || (part.kind === "value" && statesValue(part, hint, givenNumbers))
+      || (part.kind === "choice" && NAMES_A_CHOICE.some((pattern) => pattern.test(hint)));
     if (text === "") problems.push(`${at} hint ${i + 1} is empty`);
-    else if (answer !== null && text.includes(answer) && !others.some((c) => text.includes(c))) problems.push(`${at} hint ${i + 1} states the answer`);
+    else if (states) problems.push(`${at} hint ${i + 1} states the answer`);
   });
   return problems;
 }
@@ -145,7 +234,7 @@ export function checkBlock(block: Block, ctx: CheckContext): string[] {
     if (part.kind === "value" && !(part.tolerance > 0 && part.tolerance <= 0.2)) {
       problems.push(`${at} has tolerance ${part.tolerance}; it must be above 0 and at most 0.2`);
     }
-    problems.push(...hintProblems(part, at));
+    problems.push(...hintProblems(part, at, `${block.setup}\n${part.prompt}`));
     for (const [name, text] of fields(part)) {
       const seenByStudent = name === "prompt" || name.startsWith("choice") || name.startsWith("hint");
       problems.push(...textProblems(`${at} ${name}`, text, ctx, seenByStudent));
