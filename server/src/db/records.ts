@@ -451,9 +451,12 @@ export function markServed(db: Db, id: number, at: Date): void {
   db.prepare("UPDATE question SET status = 'served', served_at = ? WHERE id = ?").run(at.toISOString(), id);
 }
 
-/** Puts a served block back to ready, noting when it was skipped; false (and no change) from any other status. */
+/**
+ * Puts a served block back to ready, noting when it was skipped; false (and no change) from any other status. A block that
+ * was served as a retest stops being one: a skipped block is only opened by choice, and the retest takes another block.
+ */
 export function skipQuestion(db: Db, id: number, at: Date): boolean {
-  return db.prepare("UPDATE question SET status = 'ready', skipped_at = ? WHERE id = ? AND status = 'served'").run(at.toISOString(), id).changes === 1;
+  return db.prepare("UPDATE question SET status = 'ready', skipped_at = ?, retest = 0 WHERE id = ? AND status = 'served'").run(at.toISOString(), id).changes === 1;
 }
 
 /**
@@ -544,12 +547,20 @@ export function queueRetest(db: Db, courseId: number, typeId: number, questionId
   db.prepare("INSERT OR IGNORE INTO retest (course_id, type_id, question_id) VALUES (?, ?, ?)").run(courseId, typeId, questionId);
 }
 
-/** The course's retest queue, the earliest miss first: each type with its topic and the missed block. */
+/** Makes block `questionId` the one the type's waiting retest is for; no change when the type is not on the queue. */
+export function pointRetest(db: Db, courseId: number, typeId: number, questionId: number): void {
+  db.prepare("UPDATE retest SET question_id = ? WHERE course_id = ? AND type_id = ?").run(questionId, courseId, typeId);
+}
+
+/**
+ * The course's retest queue, the earliest miss first: each type with its topic and the block that put it there. That block
+ * is a committed one, or one skipped after help was taken on it; its time is then the time of the skip.
+ */
 export function retestsOf(db: Db, courseId: number): Retest[] {
   const rows = db.prepare(
     `SELECT r.type_id AS type_id, r.question_id AS question_id, q.topic_id AS topic_id
      FROM retest r JOIN question q ON q.id = r.question_id
-     WHERE r.course_id = ? ORDER BY q.committed_at, q.id`,
+     WHERE r.course_id = ? ORDER BY coalesce(q.committed_at, q.skipped_at), q.id`,
   ).all(courseId) as Row[];
   return rows.map((r) => ({ typeId: r.type_id, topicId: r.topic_id, questionId: r.question_id }));
 }
@@ -570,14 +581,14 @@ export function markRetest(db: Db, id: number): void {
 }
 
 /**
- * How many blocks of the course were committed after block `questionId` was, leaving out those of topic `exceptTopicId`
- * unless it is null. Reported blocks are not counted.
+ * How many blocks of the course were committed after block `questionId` was (after it was skipped, when it was never
+ * committed), leaving out those of topic `exceptTopicId` unless it is null. Reported blocks are not counted.
  */
 export function committedSince(db: Db, courseId: number, questionId: number, exceptTopicId: number | null): number {
   return (db.prepare(
     `SELECT count(*) AS n FROM question q JOIN question m ON m.id = ?
      WHERE q.course_id = ? AND q.status = 'committed' AND q.id != m.id
-       AND (q.committed_at > m.committed_at OR (q.committed_at = m.committed_at AND q.id > m.id))
+       AND (q.committed_at > coalesce(m.committed_at, m.skipped_at) OR (q.committed_at = coalesce(m.committed_at, m.skipped_at) AND q.id > m.id))
        AND (? IS NULL OR q.topic_id != ?)`,
   ).get(questionId, courseId, exceptTopicId, exceptTopicId) as { n: number }).n;
 }

@@ -1255,8 +1255,8 @@ describe("retests after a miss", () => {
     expect(before.every((b) => !b.retest)).toBe(true);
     expect(retest).toMatchObject({ topic: "T1", type: "ty1", retest: true });
     expect(retest.questionId).not.toBe(missed.block.questionId);
-    // Served: the type has left the queue, and the block keeps saying it is a retest.
-    expect(waiting(s)).toEqual([]);
+    // Served: the type stays on the queue until the retest is committed, but no retest is "waiting" while it is answered.
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
     expect(listed(s, "ty1").retest).toBe(false);
     expect(blockOf(s.session.next(s.courseId))).toEqual(retest);
     expect(JSON.stringify(retest)).not.toContain("SECRET");
@@ -1288,7 +1288,8 @@ describe("retests after a miss", () => {
     const retest = await answer(s, () => wrong);
     expect(retest.block.retest).toBe(true);
     expect(retest.feedback.retestQueued).toBe(true);
-    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    // Exactly one row, now for the missed retest block.
+    expect(retestsOf(s.db, s.courseId)).toEqual([{ typeId: s.typeId("ty1"), topicId: s.topicId("T1"), questionId: retest.block.questionId }]);
     const next = await untilRetest(s);
     expect(next.before).toHaveLength(2);
   });
@@ -1318,7 +1319,7 @@ describe("retests after a miss", () => {
     expect(blockOf(makeSession(s.db, new DrillAsk().ask, clock()).next(s.courseId))).toMatchObject({ type: "ty1", retest: true });
   });
 
-  it("a block for the retest is prepared ahead, once, and is not the missed block or one made before it", async () => {
+  it("a block for the retest is prepared ahead, once, and is not the missed block", async () => {
     const s = await started(world(three));
     await s.session.idle();
     const made = () => questionCount(s.db, s.courseId);
@@ -1370,7 +1371,10 @@ describe("retests after a miss", () => {
   it("an excluded type's retest waits until the type is included again", async () => {
     const s = await started(world(three));
     await answer(s, () => wrong);
+    expect(listed(s, "ty1").retest).toBe(true);
     setTypeExcluded(s.db, s.typeId("ty1"), true);
+    // Nothing is said to be waiting on a type that is left out.
+    expect(listed(s, "ty1")).toMatchObject({ why: "excluded", retest: false });
     for (let i = 0; i < 4; i++) expect((await answer(s, (id) => right(s.db, id))).block.retest).toBe(false);
     expect(waiting(s)).toEqual([s.typeId("ty1")]);
     setTypeExcluded(s.db, s.typeId("ty1"), false);
@@ -1439,6 +1443,128 @@ describe("retests after a miss", () => {
     expect(retest.type).toBe("ty1");
     expect(retest.questionId).not.toBe(kept.id);
     expect(questionById(s.db, kept.id)).toMatchObject({ status: "ready", retest: false });
+  });
+
+  it("a served retest that is skipped is still owed: it comes back as another block, and leaves the queue only when committed", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    const first = (await untilRetest(s)).retest;
+    const after = s.session.skip(s.courseId, first.questionId) as NextResult;
+    // The skipped block is an ordinary skipped one, and what comes next is not that block again.
+    expect(questionById(s.db, first.questionId)).toMatchObject({ status: "ready", retest: false });
+    expect(questionById(s.db, first.questionId)!.skippedAt).not.toBeNull();
+    expect(blockOf(after).questionId).not.toBe(first.questionId);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    await s.session.idle();
+    const second = (await untilRetest(s)).retest;
+    expect(second).toMatchObject({ type: "ty1", retest: true });
+    expect(second.questionId).not.toBe(first.questionId);
+    // One retest at a time: none is prepared while this one is being answered.
+    await s.session.idle();
+    expect(readyQuestions(s.db, s.courseId).filter((q) => q.typeId === s.typeId("ty1") && q.skippedAt === null)).toEqual([]);
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    await s.session.commit(s.courseId, second.questionId, right(s.db, second.questionId));
+    expect(waiting(s)).toEqual([]);
+    await s.session.idle();
+    // The skipped one, opened by choice, is an ordinary block.
+    expect(blockOf(s.session.open(s.courseId, first.questionId) as NextResult).retest).toBe(false);
+    await s.session.idle();
+  });
+
+  it("a served retest that is swapped out by opening another question, or reported, is still owed", async () => {
+    const s = await started(world(three));
+    await answer(s, () => wrong);
+    const first = (await untilRetest(s)).retest;
+    const other = readyQuestions(s.db, s.courseId).find((q) => q.typeId !== s.typeId("ty1"))!;
+    expect(blockOf(s.session.open(s.courseId, other.id) as NextResult).retest).toBe(false);
+    expect(questionById(s.db, first.questionId)).toMatchObject({ status: "ready", retest: false });
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    await s.session.idle();
+    await s.session.commit(s.courseId, other.id, right(s.db, other.id));
+    await s.session.idle();
+    const second = (await untilRetest(s)).retest;
+    expect(second.questionId).not.toBe(first.questionId);
+    expect(s.session.report(s.courseId, second.questionId)).toEqual({ ok: true });
+    expect(waiting(s)).toEqual([s.typeId("ty1")]);
+    await s.session.idle();
+    const third = (await untilRetest(s)).retest;
+    expect(third).toMatchObject({ type: "ty1", retest: true });
+    expect([first.questionId, second.questionId]).not.toContain(third.questionId);
+    await s.session.idle();
+  });
+
+  it("a ready block of the type made before the miss is used as the retest, and none is produced for it", async () => {
+    const s = await started(world(three));
+    await s.session.idle();
+    const older = addQuestion(s.db, {
+      courseId: s.courseId, topicId: s.topicId("T1"), typeId: s.typeId("ty1"), figureId: null, difficulty: "exam",
+      block: questionById(s.db, s.first.questionId)!.block, secondsToProduce: 1, createdAt: s.now(),
+    });
+    const missed = addQuestion(s.db, {
+      courseId: s.courseId, topicId: s.topicId("T1"), typeId: s.typeId("ty1"), figureId: null, difficulty: "exam",
+      block: questionById(s.db, s.first.questionId)!.block, secondsToProduce: 1, createdAt: s.now(),
+    });
+    s.session.open(s.courseId, missed);
+    await s.session.commit(s.courseId, missed, wrong);
+    await s.session.idle();
+    const ofType = () => s.session.questions(s.courseId).topics.flatMap((t) => t.types).find((t) => t.name === "ty1")!.questions.length;
+    const before = ofType();
+    const { retest } = await untilRetest(s);
+    expect(retest.questionId).toBe(older);
+    expect(ofType()).toBe(before);
+  });
+
+  it("help followed by a skip is not free: rung 3, or a chat message, then a skip or a swap queues a retest of the type", async () => {
+    const s = await started(world(three));
+    const id = s.first.questionId;
+    // Two rungs are not help, so the skip costs nothing.
+    const free = await started(world(three));
+    free.session.hint(free.courseId, free.first.questionId, "a");
+    free.session.hint(free.courseId, free.first.questionId, "a");
+    free.session.skip(free.courseId, free.first.questionId);
+    await free.session.idle();
+    expect(retestsOf(free.db, free.courseId)).toEqual([]);
+
+    for (let i = 0; i < 3; i++) s.session.hint(s.courseId, id, "b");
+    const after = blockOf(s.session.skip(s.courseId, id) as NextResult);
+    expect(retestsOf(s.db, s.courseId)).toEqual([{ typeId: s.typeId("ty1"), topicId: s.topicId("T1"), questionId: id }]);
+    expect(questionById(s.db, id)).toMatchObject({ status: "ready", retest: false });
+    await s.session.idle();
+    expect(after.questionId).not.toBe(id);
+    const { before, retest } = await untilRetest(s);
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    expect(retest).toMatchObject({ type: "ty1", retest: true });
+    expect(retest.questionId).not.toBe(id);
+    await s.session.commit(s.courseId, retest.questionId, right(s.db, retest.questionId));
+    expect(waiting(s)).toEqual([]);
+    await s.session.idle();
+
+    // The side chat, then swapped out by opening another question.
+    const c = await started(world(three));
+    expect(await c.session.chat(c.courseId, c.first.questionId, "What is a rod?")).toHaveProperty("reply");
+    const other = readyQuestions(c.db, c.courseId)[0]!;
+    c.session.open(c.courseId, other.id);
+    expect(retestsOf(c.db, c.courseId)).toEqual([{ typeId: c.typeId("ty1"), topicId: c.topicId("T1"), questionId: c.first.questionId }]);
+    await c.session.idle();
+  });
+
+  it("reporting the first missed block keeps the type queued for a later miss, and not for one a retest already answered for", async () => {
+    const s = await started(world([{ name: "T1", types: ["ty1"] }]));
+    const a = await answer(s, () => wrong);
+    const b = await answer(s, () => wrong);
+    expect(retestsOf(s.db, s.courseId).map((r) => r.questionId)).toEqual([a.block.questionId]);
+    s.session.report(s.courseId, a.block.questionId);
+    expect(retestsOf(s.db, s.courseId).map((r) => r.questionId)).toEqual([b.block.questionId]);
+    // The retest of the type is committed right: it answers for the miss before it.
+    const { retest } = await untilRetest(s);
+    await s.session.commit(s.courseId, retest.questionId, right(s.db, retest.questionId));
+    await s.session.idle();
+    expect(waiting(s)).toEqual([]);
+    const c = await answer(s, () => wrong);
+    expect(c.block.retest).toBe(false);
+    expect(retestsOf(s.db, s.courseId).map((r) => r.questionId)).toEqual([c.block.questionId]);
+    s.session.report(s.courseId, c.block.questionId);
+    expect(waiting(s)).toEqual([]);
   });
 
   it("reporting the missed block removes its retest", async () => {

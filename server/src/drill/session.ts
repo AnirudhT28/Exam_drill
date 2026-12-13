@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
   addChatExchange, addQuestion, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
-  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, questionById, questionCount, questionsOfCourse,
+  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, pointRetest, questionById, questionCount, questionsOfCourse,
   queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
@@ -67,7 +67,7 @@ export type QuestionList = {
     topicId: number; name: string; level: number; share: number; focused: boolean;
     types: Array<{
       typeId: number; name: string; canGenerate: boolean;
-      /** Whether a retest of the type is waiting. */
+      /** Whether a retest of the type is waiting: queued, the type not excluded, and its retest block not the one being answered. */
       retest: boolean;
       why: "excluded" | "no reference questions" | "no usable figure" | "every figure used" | "could not produce a question just now" | null;
       questions: Array<{
@@ -434,13 +434,20 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   // kept in the session, so there is no "session end" to handle: a retest is due once RETEST_GAP blocks have been committed
   // since its miss, whenever those commits happen. One that was past its gap when the student stopped is served first next
   // time; one that was not becomes due by the same rule.
+  //
+  // A type stays on the queue until a block served as its retest is committed. Serving the retest block only marks the
+  // block; a retest block that is skipped, swapped out by `open` or reported is no retest any more (see `skipQuestion`), the
+  // type is still owed one, and it is given another block.
 
   /** Whether the focus lets blocks of the topic be served on their own. */
   const inFocus = (focus: Set<number>, topicId: number) => focus.size === 0 || focus.has(topicId);
 
-  /** The ready block that would be served as the retest: of its type, not skipped, made after the missed one, still showable. */
+  /**
+   * The ready block that would be served as the retest: of its type, never skipped, still showable, and not the block the
+   * retest is for. It may have been made before the miss: it is a different question all the same.
+   */
   function retestBlock(courseId: number, retest: Retest): QuestionRow | null {
-    return firstShowable(readyQuestions(db, courseId).filter((q) => q.typeId === retest.typeId && q.skippedAt === null && q.id > retest.questionId));
+    return firstShowable(readyQuestions(db, courseId).filter((q) => q.typeId === retest.typeId && q.skippedAt === null && q.id !== retest.questionId));
   }
 
   /**
@@ -476,28 +483,60 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
   /**
    * The plan for the first waiting retest that has no ready block yet, so the block is there when the retest falls due. A
-   * type that is excluded, failed this run or has nothing left to write on is passed over: its retest waits and costs nothing.
+   * type that is excluded, failed this run or has nothing left to write on is passed over: its retest waits and costs
+   * nothing. So is a type whose retest block is the one being answered: it needs another only if that one is put back.
    */
   function planRetest(courseId: number, c: CourseState): Plan | null {
     const waiting = allowedRetests(courseId);
     if (waiting.length === 0) return null;
     const usable = usableSources(courseId, c);
+    const answering = currentQuestion(db, courseId);
     for (const retest of waiting) {
       const topic = usable.get(retest.topicId);
       const source = topic?.sources.find((s) => s.typeId === retest.typeId);
-      if (!topic || !source || retestBlock(courseId, retest)) continue;
+      if (!topic || !source || (answering?.retest && answering.typeId === retest.typeId) || retestBlock(courseId, retest)) continue;
       const planned = planOf(courseId, retest.topicId, topic.name, source, blocksOfType(db, courseId, retest.typeId), levelOf(courseId, retest.topicId));
       if (planned) return planned;
     }
     return null;
   }
 
+  /**
+   * Takes off the queue the retest that block `question` caused, because the block was reported or turned out right. The
+   * queue holds one block per type, the first to call for the retest, so a later miss of the type left no trace on it. If
+   * such a block exists the type stays queued and the retest is now for it: a committed block of the type (reported ones
+   * are not committed) that needs a retest by `needsRetest`, with its stored hint and chat, and was committed after the
+   * type's last committed retest block. Blocks before that one were answered for by it.
+   */
+  function dropRetestOf(question: QuestionRow): void {
+    if (!retestsOf(db, question.courseId).some((r) => r.questionId === question.id)) return;
+    const ofType = committedQuestionsOfTopic(db, question.courseId, question.topicId).filter((q) => q.typeId === question.typeId);
+    const sinceRetest = ofType.slice(ofType.findLastIndex((q) => q.retest) + 1);
+    const other = sinceRetest.find((q) => q.id !== question.id && needsRetest((q.result as Feedback | null)?.parts ?? [], withHint(q.result)));
+    if (other) pointRetest(db, question.courseId, question.typeId, other.id);
+    else dropRetestCausedBy(db, question.id);
+  }
+
   /** Puts the block's type on the queue or takes off the retest the block caused, by `needsRetest`; returns which. */
   function applyRetestRule(question: QuestionRow, parts: Feedback["parts"], hint: boolean): boolean {
     const queued = needsRetest(parts, hint);
     if (queued) queueRetest(db, question.courseId, question.typeId, question.id);
-    else dropRetestCausedBy(db, question.id);
+    else dropRetestOf(question);
     return queued;
+  }
+
+  /**
+   * Puts a served block back as skipped. Help taken on it is not free: when hint rung 3 or 4 was shown on it or the side
+   * chat was asked about it, its type goes on the retest queue (once, like any type), counted from the skip. The block
+   * itself stays an ordinary skipped one. False, and no change, when the block is not being answered.
+   */
+  function putBack(question: QuestionRow): boolean {
+    return db.transaction(() => {
+      if (!skipQuestion(db, question.id, now())) return false;
+      const helped = withHint({ hint: hintUse(question.block, question.hintsShown), chat: chatOf(db, question.id).some((e) => e.beforeCommit) });
+      if (helped) queueRetest(db, question.courseId, question.typeId, question.id);
+      return true;
+    })();
   }
 
   /**
@@ -678,12 +717,9 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return { state: "block", block: studentBlock({ ...row, status: "served" }) };
   }
 
-  /** Serves the block as the retest of its type, which leaves the queue: a miss on it queues the type again by the usual rule. */
-  function serveRetest(courseId: number, retest: Retest, row: QuestionRow): NextResult {
-    db.transaction(() => {
-      markRetest(db, row.id);
-      dropRetest(db, courseId, retest.typeId);
-    })();
+  /** Serves the block as the retest of its type. The type stays on the queue until the block is committed: see `grade`. */
+  function serveRetest(courseId: number, row: QuestionRow): NextResult {
+    markRetest(db, row.id);
     return serve(courseId, { ...row, retest: true });
   }
 
@@ -721,7 +757,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       return { state: "preparing", topic: "topic" in r ? r.topic : r.topicName, sinceSeconds: secondsSince(r.since) };
     }
     const due = dueRetest(courseId, c);
-    if (due) return serveRetest(courseId, due.retest, due.row);
+    if (due) return serveRetest(courseId, due.row);
     // Ready blocks are not held back for a retest that is not due yet: one of its type may be served before then as an
     // ordinary block, and the retest takes a later one.
     const ready = firstShowable(servable(courseId));
@@ -758,6 +794,9 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
         singleType(courseId, question.topicId),
       );
       const parts = question.block.parts.map((part, i) => feedbackPart(part, answers.find((a) => a.label === part.label), graded.parts[i]!));
+      // A committed retest block is what takes its type off the queue. The usual rule then runs on the block itself, so a
+      // retest that is missed again leaves the type queued once, now for this block.
+      if (fresh.retest) dropRetest(db, courseId, question.typeId);
       const feedback: Feedback = {
         questionId: question.id, evidence: graded.evidence, parts, level: { topic: topic?.name ?? "", before, after: moved.level },
         retestQueued: applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}), ...(askedChat ? { chat: true as const } : {}),
@@ -810,13 +849,18 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId) return { ok: false };
     if (question.status === "served") {
-      reportQuestion(db, questionId);
+      // A retest block that is reported leaves its type on the queue. The block may itself be what a retest is for: one
+      // skipped after help and opened again.
+      db.transaction(() => {
+        reportQuestion(db, questionId);
+        dropRetestOf(question);
+      })();
       return { ok: true };
     }
     if (question.status === "committed") {
       db.transaction(() => {
         reportQuestion(db, questionId);
-        dropRetestCausedBy(db, questionId);
+        dropRetestOf(question);
         recomputeLevel(courseId, question.topicId);
       })();
       return { ok: true };
@@ -920,7 +964,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const c = stateOf(courseId);
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId || c.commits.has(questionId)) return NOT_CURRENT;
-    if (!skipQuestion(db, questionId, now())) return NOT_CURRENT;
+    if (!putBack(question)) return NOT_CURRENT;
     return next(courseId);
   }
 
@@ -943,7 +987,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     // Answers being graded are not thrown away by a swap.
     if (current && c.commits.has(current.id)) return NOT_CURRENT;
     db.transaction(() => {
-      for (let served = currentQuestion(db, courseId); served; served = currentQuestion(db, courseId)) skipQuestion(db, served.id, now());
+      for (let served = currentQuestion(db, courseId); served; served = currentQuestion(db, courseId)) putBack(served);
       markServed(db, questionId, now());
     })();
     fill(courseId);
@@ -983,13 +1027,16 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const statusOf = (q: QuestionRow) => (q.status === "ready" ? (q.skippedAt === null ? "new" : "skipped")
       : q.status === "served" ? "current" : q.status === "committed" ? "done" : "reported") as QuestionList["topics"][number]["types"][number]["questions"][number]["status"];
     const waiting = new Set(retestsOf(db, courseId).map((r) => r.typeId));
+    // The retest being answered is not waiting.
+    const answering = currentQuestion(db, courseId);
+    if (answering?.retest) waiting.delete(answering.typeId);
     const topics = mapOf(db, courseId).topics.map((topic) => ({
       topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
       focused: focus.has(topic.id),
       types: topic.types.map((type) => {
         const why = whyNot(courseId, c, type);
         return {
-          typeId: type.id, name: type.name, canGenerate: why === null, why, retest: waiting.has(type.id),
+          typeId: type.id, name: type.name, canGenerate: why === null, why, retest: waiting.has(type.id) && !type.excluded,
           questions: rows.filter((q) => q.typeId === type.id).map((q) => {
             const evidence = q.status === "committed" ? (q.result as { evidence?: unknown } | null)?.evidence : null;
             return {
