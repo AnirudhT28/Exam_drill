@@ -290,7 +290,8 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip,
       <BlockHead api={api} block={block} heading={heading} />
       <ol className="parts" role="list">
         {block.parts.map((part) => (
-          <li className="part" key={part.label} aria-label={`Part ${letter(part.label)}`}>
+          // Keyed by question too: a part of the next question is a new part, with nothing kept from this one's hints.
+          <li className="part" key={`${block.questionId}-${part.label}`} aria-label={`Part ${letter(part.label)}`}>
             <span className="letter">{letter(part.label)}</span>
             <div className="body">
               <p className="qtext" id={`prompt-${part.label}`}><MathText text={part.prompt} /></p>

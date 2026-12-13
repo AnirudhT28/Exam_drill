@@ -12,8 +12,8 @@ const MAX_MESSAGE = 1000;
 
 /**
  * The side chat of one question: what was asked and answered so far, and a box to ask more. Before the answers are checked
- * it says that asking counts as help. The typed text is kept in `drafts` by question id, and stays in the box when a
- * message fails. A reply is said through `say` and never takes the focus.
+ * it says that asking counts as help. The typed text is kept in `drafts` by question id until it is sent, and stays in the
+ * box (and goes back into `drafts`) when a message fails. A reply is said through `say` and never takes the focus.
  */
 export function Chat({ api, courseId, questionId, committed, turns, onTurns, say, drafts, ceiling = null, onSpend }: {
   api: Api; courseId: number; questionId: number;
@@ -64,8 +64,13 @@ export function Chat({ api, courseId, questionId, committed, turns, onTurns, say
     setProblem(null);
     setOverLimit(false);
     say("The chat is thinking…");
+    // Sent text is no draft: if the chat goes away while the reply is on its way, it must not come back as unsent.
+    drafts?.delete(questionId);
+    const sent = text;
+    let replied = false;
     try {
       const result = await api.chat(courseId, questionId, message);
+      replied = result.state === "replied";
       if (!alive.current) return;
       switch (result.state) {
         case "replied":
@@ -90,6 +95,8 @@ export function Chat({ api, courseId, questionId, committed, turns, onTurns, say
           : "The drill server did not answer. Your message is kept; send it again in a moment.");
       }
     } finally {
+      // Not answered: the message is the draft again, whether or not the chat is still on the page.
+      if (!replied) drafts?.set(questionId, sent);
       busy.current = false;
       if (alive.current) setWaiting(false);
     }

@@ -527,6 +527,20 @@ describe("hints", () => {
     expect(screen.queryByText(/count as help/)).toBeNull();
   });
 
+  it("a new question whose hints are all shown already does not pull the focus to them", async () => {
+    const api = hinted();
+    const allShown = { ...hintedBlock, questionId: 8, topic: "Multiple integrals", parts: hintedBlock.parts.map((p) => (p.label === "a" ? { ...p, hints: { shown: rungs.a!, left: 0 } } : p)) };
+    api.skip.mockResolvedValueOnce({ state: "block", block: allShown });
+    const { user } = await shown(api);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.click(screen.getByRole("button", { name: "Skip this question" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+    expect(hintsOf("a")).toHaveLength(4);
+    // Not even for a moment: the list was never given the focus on the way to the heading.
+    expect(focus.mock.contexts.filter((el) => el instanceof HTMLOListElement)).toEqual([]);
+  });
+
   it("a question with no hints at all shows no hint button", async () => {
     await shown();
     expect(screen.queryByRole("button", { name: /hint/i })).toBeNull();
@@ -819,6 +833,32 @@ describe("side chat", () => {
     await within(chat()).findByRole("list", { name: "Messages so far" });
     expect(api.chat).toHaveBeenCalledWith(1, 7, "half a question");
     expect(chatDrafts.has(7)).toBe(false);
+  });
+
+  it("a message sent just before the chat goes away does not come back as an unsent draft; one that failed does", async () => {
+    const chatDrafts = new Map<number, string>();
+    const api = fakeApi();
+    let settle: { reply: (r: ChatResult) => void; fail: (e: Error) => void } = { reply: () => {}, fail: () => {} };
+    api.chat.mockImplementation(() => new Promise<ChatResult>((reply, fail) => {
+      settle = { reply, fail };
+    }));
+    const user = userEvent.setup();
+    const first = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    await user.type(box(), "sent and gone{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "sent and gone");
+    first.unmount();
+    expect(chatDrafts.has(7)).toBe(false);
+    await act(async () => settle.reply({ state: "replied", reply: "R", exchanges: [] }));
+    expect(chatDrafts.has(7)).toBe(false);
+
+    const second = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    expect(box().value).toBe("");
+    await user.type(box(), "sent and lost{Enter}");
+    second.unmount();
+    await act(async () => settle.fail(new TypeError("fetch failed")));
+    expect(chatDrafts.get(7)).toBe("sent and lost");
   });
 
   it("with no question on the page there is no chat box, only a line saying when it opens", async () => {

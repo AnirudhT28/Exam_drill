@@ -181,7 +181,7 @@ function PartResult({ part, result, onSelfMark }: {
 }
 
 /** Said after a question that put its type on the retest queue. */
-export const RETEST_QUEUED = "A new question of this type will come back in a couple of questions.";
+export const RETEST_QUEUED = "A new question of this type will come back later.";
 
 /** From this hint on, a question counts as answered with help: the rule's name, then the first step. */
 export const HELP_RUNG = 3;

@@ -28,7 +28,7 @@ describe("feedback", () => {
   });
 
   it("says a new question of the type will come back, only when the question queued a retest", () => {
-    const line = "A new question of this type will come back in a couple of questions.";
+    const line = "A new question of this type will come back later.";
     const first = render(<Feedback block={block} feedback={feedback} onSelfMark={async () => {}} />);
     expect(screen.queryByText(line)).toBeNull();
     first.unmount();
@@ -48,7 +48,7 @@ describe("feedback", () => {
     cleanup();
     show({ ...feedback, evidence: "correct", retestQueued: true, hint: { rung: 3, label: "b" } });
     const line = screen.getByText("You used hints up to step 3 on part (b), which counts as help.");
-    const retest = screen.getByText("A new question of this type will come back in a couple of questions.");
+    const retest = screen.getByText("A new question of this type will come back later.");
     expect(line.compareDocumentPosition(retest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -58,7 +58,7 @@ describe("feedback", () => {
     cleanup();
     show({ ...feedback, evidence: "correct", retestQueued: true, chat: true });
     const line = screen.getByText("You asked the chat before answering, which counts as help.");
-    expect(line.compareDocumentPosition(screen.getByText("A new question of this type will come back in a couple of questions.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(screen.getByText("A new question of this type will come back later.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/^You used/)).toBeNull();
     cleanup();
     show({ ...feedback, hint: { rung: 2, label: "b" }, chat: true });
