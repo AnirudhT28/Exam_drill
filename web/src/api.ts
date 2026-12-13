@@ -8,7 +8,9 @@ export type MapTopic = { topicId: number; name: string; share: number; level: nu
 /** `focus` holds the topic ids the student chose to drill; empty means every topic. */
 export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: number; focus: number[] };
 
-export type StudentPart = { label: string; kind: Kind; prompt: string; choices: string[]; unit: string };
+/** The hint rungs of a part shown so far, in order, and how many more can be asked for (0 when the part has none). */
+export type ShownHints = { shown: string[]; left: number };
+export type StudentPart = { label: string; kind: Kind; prompt: string; choices: string[]; unit: string; hints: ShownHints };
 export type StudentBlock = {
   questionId: number; topic: string; type: string; difficulty: Difficulty; figure: { id: number } | null; setup: string;
   parts: StudentPart[];
@@ -26,6 +28,8 @@ export type Feedback = {
   level: { topic: string; before: number; after: number };
   /** Whether this question put its type on the retest queue. Absent from feedback stored before retests. */
   retestQueued?: boolean;
+  /** The deepest hint rung shown before the answers were checked, and the part it was on. Absent when no hint was shown. */
+  hint?: { rung: number; label: string };
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -44,6 +48,9 @@ export type CommitResult =
 export type SelfMarkResult = { state: "marked"; feedback: Feedback } | { state: "not allowed" };
 
 export type SkipResult = NextResult | { state: "not current" };
+
+/** One more hint rung of a part, with the ones before it; or the question is no longer the one being answered. */
+export type HintResult = ({ state: "shown"; label: string } & ShownHints) | { state: "not current" };
 
 /** A question opened from the list: one to answer, a done one with its stored feedback, or why it could not be opened. */
 export type OpenResult =
@@ -88,6 +95,8 @@ export interface Api {
   skipTopic(courseId: number): Promise<NextResult>;
   /** Puts the question being answered aside; it stays under Questions. */
   skip(courseId: number, questionId: number): Promise<SkipResult>;
+  /** Shows the next hint of one part of the question being answered. The third and fourth count as help. */
+  hint(courseId: number, questionId: number, label: string): Promise<HintResult>;
   /** The topics to drill; an empty list means every topic. Returns the map with the stored focus. */
   setFocus(courseId: number, topicIds: number[]): Promise<CourseMap>;
   questions(courseId: number): Promise<QuestionList>;
@@ -132,6 +141,10 @@ export const httpApi: Api = {
   async skip(id, questionId) {
     const r = await call<NextResult>("POST", `/courses/${id}/skip`, { questionId }, [409]);
     return r.status === 409 ? { state: "not current" } : r.json;
+  },
+  async hint(id, questionId, label) {
+    const r = await call<{ label: string } & ShownHints>("POST", `/courses/${id}/hint`, { questionId, label }, [409]);
+    return r.status === 409 ? { state: "not current" } : { state: "shown", label: r.json.label, shown: r.json.shown, left: r.json.left };
   },
   setFocus: async (id, topicIds) => (await call<CourseMap>("PUT", `/courses/${id}/focus`, { topicIds })).json,
   questions: async (id) => (await call<QuestionList>("GET", `/courses/${id}/questions`)).json,

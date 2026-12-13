@@ -4,7 +4,7 @@ import {
   ApiError, type Answer, type Api, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
   type StudentPart,
 } from "./api";
-import { Feedback, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
+import { Feedback, HELP_RUNG, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
 import { asMath, MathText, Scroller } from "./MathText";
 import { drilling, SkillMap } from "./SkillMap";
 import { money, SpendLimit } from "./SpendLimit";
@@ -26,7 +26,9 @@ type Screen =
 
 const SERVER_ERROR = "Something went wrong on the server.";
 /** Said above a question that is served as a retest. */
-export const RETEST_NOTE = "Retest: you missed a question of this type earlier.";
+export const RETEST_NOTE = "Retest: you missed a question of this type earlier, or needed a hint on it.";
+/** Said beside the hint button before the first hint that counts. */
+export const HELP_NOTE = "Hints 3 and 4 count as help: the question will come back later.";
 const spentOf = (spend: Spend) => `${money(spend.spentThisMonth)} spent of your ${money(spend.ceiling)} monthly limit`;
 
 /** The running head of the page: a skip link, the course, where the student is, and the other views. */
@@ -159,6 +161,45 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
   }
 }
 
+/**
+ * The hints of one part, under its answer field so that asking for one never moves the field: the hints shown so far,
+ * numbered, then a button for the next one that says how many are left. Before the third it says that the next ones count.
+ */
+function Hints({ part, asking, problem, onHint }: { part: StudentPart; asking: boolean; problem: boolean; onHint: () => void }) {
+  const { shown, left } = part.hints;
+  const list = useRef<HTMLOListElement>(null);
+  const hadButton = useRef(left > 0);
+  // The button goes after the last hint; focus moves to the hints rather than falling to the page.
+  useEffect(() => {
+    if (hadButton.current && left === 0 && shown.length > 0) list.current?.focus();
+    hadButton.current = left > 0;
+  }, [left, shown.length]);
+  if (shown.length === 0 && left === 0) return null;
+  const counts = left > 0 && shown.length + 1 >= HELP_RUNG;
+  const noteId = `hint-note-${part.label}`;
+  return (
+    <div className="rungs">
+      {shown.length > 0 && (
+        <ol className="runglist" role="list" ref={list} tabIndex={-1} aria-label={`Hints for ${letter(part.label)}`}>
+          {shown.map((hint, i) => <li key={i}><span className="rungnum">Hint {i + 1}</span><div><MathText text={hint} /></div></li>)}
+        </ol>
+      )}
+      {left > 0 && (
+        <div className="rungrow">
+          <button
+            type="button" className="btn secondary small-btn" aria-disabled={asking} aria-describedby={counts ? noteId : undefined}
+            aria-label={`${shown.length === 0 ? "Hint" : "Next hint"} for ${letter(part.label)}, ${left} left`} onClick={() => !asking && onHint()}
+          >
+            {shown.length === 0 ? "Hint" : "Next hint"} ({left} left)
+          </button>
+          {counts && <span className="quiet small" id={noteId}>{HELP_NOTE}</span>}
+        </div>
+      )}
+      {problem && <p className="problem" role="alert">The hint could not be loaded. Try again.</p>}
+    </div>
+  );
+}
+
 const filled = (part: StudentPart, e: EnteredPart | undefined) => (part.kind === "choice" ? e?.choice !== undefined : (e?.text ?? "").trim() !== "");
 const needed = (part: StudentPart) => part.kind === "choice" || part.kind === "value";
 /** A number field with text that cannot be read as a number; it would be marked wrong, so it is not sent. */
@@ -192,9 +233,12 @@ export function BlockHead({ api, block, heading }: { api: Api; block: StudentBlo
   );
 }
 
-function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, sending, skipping, problem, checkButton, limit }: {
+function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, onHint, hinting, hintFailed, sending, skipping, problem, checkButton, limit }: {
   api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
-  onSkip: () => void; sending: boolean; skipping: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>;
+  onSkip: () => void; onHint: (label: string) => void;
+  /** The part a hint is being fetched for, and the part whose last hint could not be fetched. */
+  hinting: string | null; hintFailed: string | null;
+  sending: boolean; skipping: boolean; problem: string | null; checkButton: RefObject<HTMLButtonElement | null>;
   limit: ReactNode;
 }) {
   /** A commit or a skip is on its way: neither control acts until it is answered. */
@@ -230,6 +274,7 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip,
             <div className="body">
               <p className="qtext" id={`prompt-${part.label}`}><MathText text={part.prompt} /></p>
               <AnswerControl part={part} entered={entered[part.label]} onChange={(e) => setEntered({ ...entered, [part.label]: e })} />
+              <Hints part={part} asking={busy || hinting !== null} problem={hintFailed === part.label} onHint={() => onHint(part.label)} />
             </div>
           </li>
         ))}
@@ -295,6 +340,8 @@ export function Drill({ api, course, nav, notice, drafts }: {
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [hinting, setHinting] = useState<string | null>(null);
+  const [hintFailed, setHintFailed] = useState<string | null>(null);
   /** Set the moment a commit or a skip starts, before the page re-renders, so a second click is ignored at once. */
   const busy = useRef(false);
   const ownDrafts = useRef(new Map<number, Entered>());
@@ -335,6 +382,7 @@ export function Drill({ api, course, nav, notice, drafts }: {
         if (shownId.current !== result.block.questionId) {
           setEntered(kept.get(result.block.questionId) ?? {});
           setProblem(null);
+          setHintFailed(null);
           setLimitStopped(false);
           // The notice belongs to the block shown first; it goes with the next one.
           if (shownId.current === null && notice) say(notice);
@@ -521,6 +569,34 @@ export function Drill({ api, course, nav, notice, drafts }: {
     moveOn();
   };
 
+  /**
+   * Shows the next hint of one part: one at a time, so a second click cannot spend a hint the student has not read. The
+   * hints already shown come back with it, and are read out with the new one's number.
+   */
+  const hint = async (label: string) => {
+    if (screen.kind !== "answering" || busy.current) return;
+    busy.current = true;
+    setHinting(label);
+    setHintFailed(null);
+    const { questionId } = screen.block;
+    try {
+      const result = await api.hint(course.id, questionId, label);
+      if (!alive.current) return;
+      if (result.state === "not current") return void (await closedElsewhere("This question is no longer open."));
+      const hints = { shown: result.shown, left: result.left };
+      setScreen((s) => (s.kind === "answering" && s.block.questionId === questionId
+        ? { ...s, block: { ...s.block, parts: s.block.parts.map((p) => (p.label === label ? { ...p, hints } : p)) } }
+        : s));
+      const last = result.shown[result.shown.length - 1];
+      say(last === undefined ? `No hint for part ${letter(label)}.` : `Hint ${result.shown.length} for part ${letter(label)}: ${last}`);
+    } catch {
+      if (alive.current) setHintFailed(label);
+    } finally {
+      busy.current = false;
+      if (alive.current) setHinting(null);
+    }
+  };
+
   /** Puts the question aside, unanswered, and shows what comes next. */
   const skip = async () => {
     if (screen.kind !== "answering" || busy.current) return;
@@ -584,7 +660,7 @@ export function Drill({ api, course, nav, notice, drafts }: {
       body = (
         <Answering
           api={api} block={screen.block} heading={heading} entered={entered} setEntered={enter} onCommit={() => void commit()}
-          onSkip={() => void skip()} sending={sending} skipping={skipping} problem={problem} checkButton={checkButton}
+          onSkip={() => void skip()} onHint={(label) => void hint(label)} hinting={hinting} hintFailed={hintFailed} sending={sending} skipping={skipping} problem={problem} checkButton={checkButton}
           limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
         />
       );

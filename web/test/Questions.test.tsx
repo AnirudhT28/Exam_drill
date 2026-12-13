@@ -82,6 +82,17 @@ describe("questions view", () => {
     expect(heading().textContent).toMatch(/^Multiple integrals/);
   });
 
+  it("a done question opened read-only shows no hints, only the feedback line about them", async () => {
+    const api = fakeApi();
+    const parts = block.parts.map((p) => (p.label === "a" ? { ...p, hints: { shown: ["HINT-ONE", "HINT-TWO", "HINT-THREE"], left: 1 } } : p));
+    api.open.mockResolvedValueOnce({ state: "done", block: { ...block, parts }, feedback: { ...feedback, hint: { rung: 3, label: "a" } } });
+    const { user } = await shown(api);
+    await user.click(within(rowFor("A done question about")).getByRole("button"));
+    expect(await screen.findByText("You used hints up to step 3 on part (a), which counts as help.")).toBeTruthy();
+    expect(screen.queryByText(/HINT-/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
+  });
+
   it("opening a done question shows it read-only with its stored feedback, and Back to questions returns", async () => {
     const api = fakeApi();
     api.open.mockResolvedValueOnce({ state: "done", block, feedback });

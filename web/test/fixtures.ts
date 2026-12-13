@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type {
-  Api, CommitResult, Course, CourseMap, Feedback, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
+  Api, CommitResult, Course, CourseMap, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
@@ -18,13 +18,34 @@ export const block: StudentBlock = {
   questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam", figure: null,
   setup: "Let $E$ be the solid bounded below by $z = x^2 + y^2$ and above by $z = 4$.",
   parts: [
-    { label: "a", kind: "value", prompt: "Compute the volume of $E$.", choices: [], unit: "" },
-    { label: "b", kind: "choice", prompt: "The flux through the top disc is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "" },
-    { label: "c", kind: "expression", prompt: "Write an iterated integral for the volume.", choices: [], unit: "" },
-    { label: "d", kind: "self_marked", prompt: "Explain why the flux through $S$ is negative.", choices: [], unit: "" },
+    { label: "a", kind: "value", prompt: "Compute the volume of $E$.", choices: [], unit: "", hints: { shown: [], left: 0 } },
+    { label: "b", kind: "choice", prompt: "The flux through the top disc is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "", hints: { shown: [], left: 0 } },
+    { label: "c", kind: "expression", prompt: "Write an iterated integral for the volume.", choices: [], unit: "", hints: { shown: [], left: 0 } },
+    { label: "d", kind: "self_marked", prompt: "Explain why the flux through $S$ is negative.", choices: [], unit: "", hints: { shown: [], left: 0 } },
   ],
   retest: false,
 };
+
+/** The hints of the first two parts of `hintedBlock`, as the server holds them. */
+export const rungs: Record<string, string[]> = {
+  a: ["Look at the two surfaces.", "A volume by integration.", "Cylindrical coordinates: $dV = r\\,dz\\,dr\\,d\\theta$.", "Find where $z = r^2$ meets $z = 4$."],
+  b: ["Look at the normal.", "A flux through a flat piece.", "The flux integral.", "Write the unit normal."],
+};
+
+/** The block with four hints to ask for on parts (a) and (b), and none on the others. */
+export const hintedBlock: StudentBlock = {
+  ...block, parts: block.parts.map((p) => (rungs[p.label] ? { ...p, hints: { shown: [], left: 4 } } : p)),
+};
+
+/** A fake `hint`: gives the rungs of a part one at a time, like the server. */
+export function fakeHints() {
+  const count: Record<string, number> = {};
+  return vi.fn(async (_c: number, _q: number, label: string): Promise<HintResult> => {
+    const all = rungs[label] ?? [];
+    count[label] = Math.min(all.length, (count[label] ?? 0) + 1);
+    return { state: "shown", label, shown: all.slice(0, count[label]), left: all.length - count[label] };
+  });
+}
 
 const part = (over: Partial<Feedback["parts"][number]> & { label: string }): Feedback["parts"][number] => ({
   right: true, reason: "", yourAnswer: "", correctAnswer: "", mistake: null, steps: [], decidingStep: "", correctChoice: null, yourChoice: null, ...over,
@@ -92,6 +113,7 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
       },
     })),
     report: vi.fn(async () => ({ ok: true })),
+    hint: fakeHints(),
     skip: vi.fn(async (): Promise<SkipResult> => ({ state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } })),
     setFocus: vi.fn(async (_c: number, topicIds: number[]): Promise<CourseMap> => ({ ...map, focus: topicIds })),
     questions: vi.fn(async (): Promise<QuestionList> => questionList),

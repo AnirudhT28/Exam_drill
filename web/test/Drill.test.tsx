@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type NextResult } from "../src/api";
 import { Drill } from "../src/Drill";
 import type { Entered } from "../src/Feedback";
-import { block, course, fakeApi, feedback } from "./fixtures";
+import { block, course, fakeApi, feedback, hintedBlock, rungs } from "./fixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -55,7 +55,7 @@ describe("drill view", () => {
 
   it("says above the question that it is a retest", async () => {
     await shown(fakeApi([{ state: "block", block: { ...block, retest: true } }]));
-    const line = screen.getByText("Retest: you missed a question of this type earlier.");
+    const line = screen.getByText("Retest: you missed a question of this type earlier, or needed a hint on it.");
     expect(line.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -507,5 +507,132 @@ describe("drill view", () => {
     await user.click(check());
     await screen.findByText(/This answer can come from:/);
     expect(drafts.has(7)).toBe(false);
+  });
+});
+
+describe("hints", () => {
+  const hinted = () => fakeApi([{ state: "block", block: hintedBlock }]);
+  const hintButton = (label: string) => screen.queryByRole("button", { name: new RegExp(`hint for \\(${label}\\)`, "i") });
+  const hintsOf = (label: string) => within(screen.getByRole("list", { name: `Hints for (${label})` })).getAllByRole("listitem").map((li) => li.textContent);
+
+  it("a part with hints has a Hint button that says how many are left; a part without has none", async () => {
+    await shown(hinted());
+    expect(hintButton("a")!.textContent).toBe("Hint (4 left)");
+    expect(hintButton("a")!.className).toContain("secondary");
+    expect(hintButton("b")).not.toBeNull();
+    expect(hintButton("c")).toBeNull();
+    expect(hintButton("d")).toBeNull();
+    expect(screen.queryByRole("list", { name: /^Hints for/ })).toBeNull();
+    expect(screen.queryByText(/count as help/)).toBeNull();
+  });
+
+  it("a question with no hints at all shows no hint button", async () => {
+    await shown();
+    expect(screen.queryByRole("button", { name: /hint/i })).toBeNull();
+  });
+
+  it("each press shows the next hint under the part, numbered and read out, and the button goes after the fourth", async () => {
+    const { api, user } = await shown(hinted());
+    const field = screen.getByLabelText("Answer to (a)");
+    await user.click(hintButton("a")!);
+    expect(api.hint).toHaveBeenCalledWith(course.id, hintedBlock.questionId, "a");
+    expect(hintsOf("a")).toEqual([`Hint 1${rungs.a![0]}`]);
+    expect(live().textContent).toBe(`Hint 1 for part (a): ${rungs.a![0]}`);
+    expect(hintButton("a")!.textContent).toBe("Next hint (3 left)");
+    // The hints come after the answer field, so the field does not move.
+    const list = screen.getByRole("list", { name: "Hints for (a)" });
+    expect(field.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Answer to (a)")).toBe(field);
+
+    await user.click(hintButton("a")!);
+    expect(hintsOf("a")).toHaveLength(2);
+    await user.click(hintButton("a")!);
+    expect(hintButton("a")!.textContent).toBe("Next hint (1 left)");
+    await user.click(hintButton("a")!);
+    expect(hintsOf("a")).toHaveLength(4);
+    expect(hintsOf("a")[3]).toContain("Hint 4");
+    expect(hintButton("a")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("list", { name: "Hints for (a)" }));
+    expect(api.hint).toHaveBeenCalledTimes(4);
+    // The other part's hints are untouched.
+    expect(hintButton("b")!.textContent).toBe("Hint (4 left)");
+    expect(screen.queryByRole("list", { name: "Hints for (b)" })).toBeNull();
+  });
+
+  it("before the third hint it says that hints 3 and 4 count as help", async () => {
+    const { user } = await shown(hinted());
+    const note = "Hints 3 and 4 count as help: the question will come back later.";
+    await user.click(hintButton("a")!);
+    expect(screen.queryByText(note)).toBeNull();
+    await user.click(hintButton("a")!);
+    const said = screen.getByText(note);
+    expect(hintButton("a")!.getAttribute("aria-describedby")).toBe(said.id);
+    await user.click(hintButton("a")!);
+    expect(screen.getByText(note)).toBeTruthy();
+    await user.click(hintButton("a")!);
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it("hints already shown come with the question, as after a reload", async () => {
+    const parts = hintedBlock.parts.map((p) => (p.label === "b" ? { ...p, hints: { shown: rungs.b!.slice(0, 2), left: 2 } } : p));
+    await shown(fakeApi([{ state: "block", block: { ...hintedBlock, parts } }]));
+    expect(hintsOf("b")).toEqual([`Hint 1${rungs.b![0]}`, `Hint 2${rungs.b![1]}`]);
+    expect(hintButton("b")!.textContent).toBe("Next hint (2 left)");
+    expect(screen.getByText(/count as help/)).toBeTruthy();
+  });
+
+  it("typed answers stay when a hint is shown", async () => {
+    const { user } = await shown(hinted());
+    await user.type(screen.getByLabelText("Answer to (a)"), "8pi");
+    await user.click(hintButton("a")!);
+    expect((screen.getByLabelText("Answer to (a)") as HTMLInputElement).value).toBe("8pi");
+  });
+
+  it("a second press while a hint is on its way asks only once", async () => {
+    const api = hinted();
+    let answer: (r: Awaited<ReturnType<typeof api.hint>>) => void = () => {};
+    api.hint.mockImplementationOnce(() => new Promise((go) => (answer = go)));
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(hintButton("a")!.getAttribute("aria-disabled")).toBe("true");
+    await user.click(hintButton("a")!);
+    await user.click(hintButton("b")!);
+    expect(api.hint).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ state: "shown", label: "a", shown: rungs.a!.slice(0, 1), left: 3 }));
+    expect(hintsOf("a")).toHaveLength(1);
+    expect(hintButton("a")!.getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("a hint that cannot be fetched says so by the part, and the next press tries again", async () => {
+    const api = hinted();
+    api.hint.mockRejectedValueOnce(new ApiError(500));
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(screen.getByRole("alert").textContent).toBe("The hint could not be loaded. Try again.");
+    await user.click(hintButton("a")!);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(hintsOf("a")).toHaveLength(1);
+  });
+
+  it("a hint for a question closed elsewhere moves on to the next one", async () => {
+    const next: NextResult = { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } };
+    const api = fakeApi([{ state: "block", block: hintedBlock }, next]);
+    api.hint.mockResolvedValueOnce({ state: "not current" });
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(await screen.findByText(/This question is no longer open\./)).toBeTruthy();
+    expect(hintButton("a")).toBeNull();
+  });
+
+  it("after the answers are checked, the hints are not shown: only the feedback line", async () => {
+    const api = hinted();
+    api.commit.mockResolvedValueOnce({ state: "marked", feedback: { ...feedback, hint: { rung: 1, label: "a" } } });
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    await answerAll(user);
+    await user.click(check());
+    expect(await screen.findByText("You used the first hint on part (a).")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: /^Hints for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
   });
 });

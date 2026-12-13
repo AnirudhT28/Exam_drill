@@ -83,6 +83,15 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 }
 .unit { color: var(--quiet); font-family: var(--serif); font-style: italic; white-space: nowrap; }
 .hint { margin: 6px 0 0; font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+/* Hints asked for, under the answer field: numbered in the quiet sans, the text in the question's serif. */
+.rungs { margin-top: calc(var(--u) * 2); }
+.runglist { list-style: none; margin: 0 0 calc(var(--u) * 1.5); padding: 0 0 0 calc(var(--u) * 2); border-left: 2px solid var(--rule); }
+.runglist li { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); align-items: baseline; margin-bottom: var(--u); }
+.runglist li:last-child { margin-bottom: 0; }
+.runglist li > div { min-width: 0; }
+.rungnum { font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+.rungrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u) calc(var(--u) * 2); }
+.rungs .problem { margin: var(--u) 0 0; }
 /* How a number field is read: the number in the student's pen, a text that cannot be read in the marker's red. */
 .reading { margin: 2px 0 0; font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
 .reading .readnum { color: var(--pen); font-size: var(--t-s); font-variant-numeric: lining-nums tabular-nums; }

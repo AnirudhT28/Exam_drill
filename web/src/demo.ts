@@ -1,6 +1,6 @@
 /**
  * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list,
- * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part and `&focus` for
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown and `&focus` for
  * three focused topics. Made-up content from the design brief only.
  */
 import type { Api, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
@@ -30,21 +30,49 @@ const topics: Array<[string, number, number]> = [
 export function demoApi(state: string): Api {
   const params = new URLSearchParams(location.search);
   const written = params.has("written");
+  /** Every hint of each part; the page is given them one at a time, as the server would. `&hints=2` starts with two shown. */
+  const rungs: Record<string, string[]> = {
+    a: [
+      "Look at $\\mathbf{F}$ and at the two surfaces that bound $E$.",
+      "A triple integral of a function of $z$ over a solid with a circular cross-section.",
+      "Cylindrical coordinates, with $dV = r\\,dz\\,dr\\,d\\theta$.",
+      "Start by computing $\\operatorname{div}\\mathbf{F}$ from the three components of $\\mathbf{F}$.",
+    ],
+    b: [
+      "Look at the height of the top disc and the direction of its normal.",
+      "A surface integral over a flat piece of surface.",
+      "Flux through a surface: $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$.",
+      "Write the unit normal of the disc and take its dot product with $\\mathbf{F}$.",
+    ],
+    c: [
+      "Look at where the paraboloid meets the plane.",
+      "Setting up the limits of a triple integral.",
+      "Cylindrical coordinates: $x^2 + y^2 = r^2$.",
+      "Find the radius of the circle where $z = r^2$ meets $z = 4$.",
+    ],
+  };
+  const shownCount: Record<string, number> = { a: Math.min(4, Number(params.get("hints") ?? 0) || 0) };
+  const hintsOf = (label: string) => {
+    const all = rungs[label] ?? [];
+    const shown = all.slice(0, shownCount[label] ?? 0);
+    return { shown, left: all.length - shown.length };
+  };
   const block: StudentBlock = {
     questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam",
     figure: { id: 1 },
     setup: "Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\\mathbf{F} = \\langle x z,\\; y z,\\; 3 \\rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.",
     parts: [
-      { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "" },
-      { label: "b", kind: "choice", prompt: "The flux of $\\mathbf{F}$ through the top disc, with upward normal, is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "" },
-      { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "" },
-      ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "" }] : []),
+      { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "", hints: hintsOf("a") },
+      { label: "b", kind: "choice", prompt: "The flux of $\\mathbf{F}$ through the top disc, with upward normal, is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "", hints: hintsOf("b") },
+      { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "", hints: hintsOf("c") },
+      ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "", hints: hintsOf("d") }] : []),
     ],
     retest: params.has("retest"),
   };
   const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
     questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 }, retestQueued: true,
+    ...(params.has("hints") ? { hint: { rung: Math.max(1, shownCount.a ?? 0), label: "a" } } : {}),
     parts: [
       { ...common, label: "a", right: true, yourAnswer: "128pi/3", correctAnswer: "134.041", steps: ["$\\operatorname{div}\\mathbf{F} = 2z$.", "$\\displaystyle\\int_0^{2\\pi}\\!\\int_0^2\\!\\int_{r^2}^4 2z\\,r\\,dz\\,dr\\,d\\theta = \\frac{128\\pi}{3}$."] },
       {
@@ -112,7 +140,14 @@ export function demoApi(state: string): Api {
     map: async () => ({
       topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling, focus,
     }),
-    next: async () => results[state] ?? { state: "block", block: { ...block, figure: params.has("nofigure") ? null : block.figure } },
+    next: async () => results[state] ?? {
+      state: "block",
+      block: { ...block, figure: params.has("nofigure") ? null : block.figure, parts: block.parts.map((p) => ({ ...p, hints: hintsOf(p.label) })) },
+    },
+    hint: async (_c, _q, label) => {
+      shownCount[label] = Math.min(rungs[label]?.length ?? 0, (shownCount[label] ?? 0) + 1);
+      return { state: "shown", label, ...hintsOf(label) };
+    },
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
     commit: async () => ({ state: "marked", feedback }),
     selfMark: async (_c, _q, label, right) => ({

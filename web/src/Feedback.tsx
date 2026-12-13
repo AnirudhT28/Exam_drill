@@ -183,6 +183,15 @@ function PartResult({ part, result, onSelfMark }: {
 /** Said after a question that put its type on the retest queue. */
 export const RETEST_QUEUED = "A new question of this type will come back in a couple of questions.";
 
+/** From this hint on, a question counts as answered with help: the rule's name, then the first step. */
+export const HELP_RUNG = 3;
+
+/** "You used hints up to step 3 on part (b), which counts as help." The first two hints do not count. */
+export function hintLine(hint: NonNullable<FeedbackData["hint"]>): string {
+  const used = hint.rung === 1 ? `You used the first hint on part ${letter(hint.label)}` : `You used hints up to step ${hint.rung} on part ${letter(hint.label)}`;
+  return hint.rung >= HELP_RUNG ? `${used}, which counts as help.` : `${used}.`;
+}
+
 function LevelLine({ level }: { level: FeedbackData["level"] }) {
   const change = level.after > level.before ? `goes up from ${level.before} to ${level.after}`
     : level.after < level.before ? `goes down from ${level.before} to ${level.after}`
@@ -216,6 +225,7 @@ export function Feedback({ block, feedback, onSelfMark, onNext, onReport, action
       <div className="tally">
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />
+        {feedback.hint && <p className="quiet small">{hintLine(feedback.hint)}</p>}
         {feedback.retestQueued && <p className="quiet small">{RETEST_QUEUED}</p>}
       </div>
       <div className="actions">

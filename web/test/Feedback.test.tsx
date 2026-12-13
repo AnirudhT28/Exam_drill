@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Feedback as FeedbackData } from "../src/api";
@@ -34,6 +34,22 @@ describe("feedback", () => {
     first.unmount();
     show({ ...feedback, retestQueued: true });
     expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("says in one quiet line how far the hints went, and that it counts as help from the third on", () => {
+    show();
+    expect(screen.queryByText(/^You used/)).toBeNull();
+    cleanup();
+    show({ ...feedback, hint: { rung: 1, label: "a" } });
+    expect(screen.getByText("You used the first hint on part (a).")).toBeTruthy();
+    cleanup();
+    show({ ...feedback, hint: { rung: 2, label: "b" } });
+    expect(screen.getByText("You used hints up to step 2 on part (b).")).toBeTruthy();
+    cleanup();
+    show({ ...feedback, evidence: "correct", retestQueued: true, hint: { rung: 3, label: "b" } });
+    const line = screen.getByText("You used hints up to step 3 on part (b), which counts as help.");
+    const retest = screen.getByText("A new question of this type will come back in a couple of questions.");
+    expect(line.compareDocumentPosition(retest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows every choice with its tag, then the named mistake and the steps", () => {
