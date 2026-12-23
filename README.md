@@ -23,3 +23,24 @@ The ingestion pipeline is TypeScript on Node 24 LTS.
 7. To pay about half as much, prepare questions ahead: on the Questions page, "Prepare a set for later" sends up to 40 questions to Anthropic's batch service, which writes and checks them at half price, usually within minutes to a few hours and within two days at most. The server looks for the finished set once a minute while it runs, and picks it up after a restart. The drill then serves those questions with no wait and no further cost.
 
 The Python spike under `spike/` is separate and keeps its own virtual environment.
+
+### Turn on adaptive practice for an ingested course
+
+An angle is one skill within a question type. To build the course's angle map, set `ANTHROPIC_API_KEY` in the environment and run the following paid command. If you use a custom database directory, append the same `--data <dir>` you use for the drill.
+
+```sh
+npx tsx server/src/cli.ts angles --course "<name>"
+```
+
+The first build asks once per type with usable questions. Running it again with unchanged input makes no requests. A rebuild can retire an angle when its description changes. The command reports retired angles and how many questions remain on them. That history stays attached to the old angle.
+
+Reload the course to see **Set** and **Mistakes**. Set shows how many angles you have mastered and a lower bound on the questions remaining. Mastery takes three correct parts without help across at least two questions, with at least 48 hours between the first and last qualifying answers. A miss after mastery makes the angle shaky.
+
+After checking an answer, you can describe how you approached each missed part and choose **Find out why**. This can make a paid diagnosis request. You can keep practising while it runs. The drill explains a follow-up after you check it. Progress hides possible clues while you answer and may omit mistakes related to a question you put aside. Courses without a map keep the topic-level drill and retests by type.
+
+### Check the feature with made-up material
+
+- `npm run simulate` runs offline and regenerates the [simulation tables](docs/reports/f7-simulation.md) and [JSON](docs/reports/f7-simulation.json). The [findings](docs/reports/f7-findings.md) explain two missed targets for early identification and questions saved.
+- `npm run realcheck -- --budget 5 --out ./fixture-check` **spends money** and requires `ANTHROPIC_API_KEY`. It uses a made-up course in memory. Choose a new or empty directory with an existing parent. Read `results.md` for the questions and scores and `results.json` for the detailed record. The check measures map agreement, 20 diagnoses and six kinds of follow-up. A judge that recognizes just the angle has a one-in-two chance of guessing the intended mistake from the two matching options.
+
+The check needs at least $3.40 to start, including $1 held back for judging. Even $5 can yield a partial report. Exit code 0 means the run finished, 1 means it did not start, and 2 means it stopped early. **Each run starts over.** Before retrying, subtract the maximum possible cost of every earlier run from the $5 allowance. Stop if there is too little left. If interrupted, use the latest JSON record, which can be one save ahead of the Markdown report.

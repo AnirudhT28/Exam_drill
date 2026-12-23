@@ -11,7 +11,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F5 Progress | Done | `96a120f..9d3cece` |
 | F6 Screens | Done | `546ea31..3cd3339` |
 | F7 Simulation | Parked | `81e7c8c..e38faaa` |
-| F8 Budgeted check | In review | `61adf0e..efa2f77` |
+| F8 Budgeted check | Done | `61adf0e..2e7f96f` |
 
 ## Decisions
 
@@ -289,11 +289,46 @@ Lead checks at `efa2f77` passed typecheck, 1,391 tests in 60 files (2 skipped, 0
 
 A $5 run can end before it writes any blocks. A new run starts over and spends again. The output caps are 16,000 tokens for map, write and verify, 4,000 for diagnosis and 2,000 for the judge.
 
-Independent review confirmed both build marks with 0 Critical, 2 Important and 4 Minor findings. All six are with the quality role.
+Independent review confirmed both build marks with 0 Critical, 2 Important and 4 Minor findings. All six closed in `2e7f96f`.
 
 - Important 1. On request 6 the last saved report showed $0 with $0.140 already charged in the fake run plus a pending request. On request 38 it showed $0.980 with $1.036 already charged. Save the reservation before sending and record replies and attempts as they arrive.
 - Important 2. Each group of four candidate mistakes includes two on the correct angle. A judge that recognizes the angle alone can guess correctly half the time. Record that comparison and distinguish a wrong guess on the same angle.
 - Minor. Explain repeat spending and the useful minimum budget, test failed status and database cleanup, and replace files atomically to avoid truncation on interruption.
+
+The fix adds 25 tests. The saved maximum now includes the request in flight, $0.510 at request 6 and $1.090 at request 38 in the fake run. Saving fails closed before a send. The two reports are replaced individually, so JSON may be one save ahead after interruption. The builder killed a fake run during request 38 and recovered both files. A failed first save exits 1. Later failures exit 2, and the database closes. The CLI refuses $3.39 and starts at $3.40. Repeat attempts start from scratch with a new budget, so deduct all earlier maximum charges from the $5 total.
+
+The judge now reports wrong picks on the same angle separately. Choosing randomly among all four gives 1 in 4, while knowing the angle leaves two choices. Even six matches cannot establish whether the writer targeted the logged error.
+
+Lead checks at `2e7f96f` passed typecheck, 1,416 tests in 61 files (2 skipped, 0 failed), and web build with the existing chunk warning. An additional CLI run with the key removed exited 1 and created no files.
+
+## Final checks
+
+The lead ran `npm run simulate` again at `2e7f96f`. Both runs gave identical bytes and both reports matched the committed files. The pass marks are in F7 above. The four-strategy table below uses 200 paired runs per case. Repeated profiles are counted in the second column only once.
+
+Median / 90th percentile / runs not completed in 480 blocks.
+
+| Case | Different students | Adaptive | Fixed | Random | Previous |
+| --- | --- | --- | --- | --- | --- |
+| no weakness | 1 | 36 / 36 / 0 | 36 / 36 / 0 | 82 / 105 / 0 | 36 / 36 / 0 |
+| method | 36 | 39 / 40 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| setup | 36 | 39 / 40 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| slip | 36 | 40 / 42 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| slip half the time | 36 | 39 / 41 / 0 | 78 / 114 / 0 | 108 / 159 / 0 | 80 / 115 / 0 |
+| prerequisite | 53 | 39 / 40 / 0 | 66 / 79 / 0 | 95 / 125 / 0 | 64 / 77 / 0 |
+| two weaknesses | 200 | 42 / 44 / 0 | 93 / 117 / 0 | 120 / 170 / 0 | 93 / 117 / 0 |
+| method, guessing | 36 | 39 / 41 / 0 | 91 / 117 / 0 | 112 / 163 / 0 | 92 / 117 / 0 |
+| setup, guessing | 36 | 39 / 41 / 0 | 91 / 117 / 0 | 112 / 163 / 0 | 92 / 117 / 0 |
+| slip, guessing | 36 | 40 / 42 / 0 | 91 / 117 / 0 | 112 / 163 / 0 | 92 / 117 / 0 |
+| prerequisite, guessing | 53 | 39 / 41 / 0 | 65 / 79 / 0 | 93 / 126 / 0 | 64 / 77 / 0 |
+| two weaknesses, guessing | 200 | 42 / 45 / 0 | 94 / 119 / 0 | 122 / 172 / 0 | 93 / 119 / 0 |
+| method, 70% diagnosis | 36 | 40 / 42 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| setup, 70% diagnosis | 36 | 40 / 42 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| slip, 70% diagnosis | 36 | 40 / 42 / 0 | 91 / 116 / 0 | 110 / 163 / 0 | 91 / 116 / 0 |
+| slip half the time, 70% diagnosis | 36 | 39 / 42 / 0 | 78 / 114 / 0 | 108 / 159 / 0 | 80 / 115 / 0 |
+| prerequisite, 70% diagnosis | 53 | 40 / 41 / 0 | 66 / 79 / 0 | 95 / 125 / 0 | 64 / 77 / 0 |
+| two weaknesses, 70% diagnosis | 200 | 43 / 46 / 0 | 93 / 117 / 0 | 120 / 170 / 0 | 93 / 117 / 0 |
+| one weakness, always misdiagnosed | 114 | 41 / 44 / 0 | 85 / 114 / 0 | 107 / 147 / 0 | 85 / 113 / 0 |
+| two weaknesses, 70% diagnosis, guessing | 200 | 44 / 47 / 0 | 94 / 119 / 0 | 122 / 172 / 0 | 93 / 119 / 0 |
 
 ## Run log
 
@@ -330,4 +365,5 @@ Independent review confirmed both build marks with 0 Critical, 2 Important and 4
 31. Back-end — F8 single-attempt transport `ba418e1`. 19 mocked tests passed with the installed SDK.
 32. Quality — F8 CLI uses the single-attempt transport at `efa2f77`. Five new entry tests.
 33. Reviewer — F8 build marks confirmed. Two Important and four Minor issues in reporting, usage and failure coverage.
-34. Quality — F8 report persistence and interpretation fixes in progress.
+34. Quality — F8 report and judge fixes `2e7f96f`, 25 more tests passed.
+35. Reviewer — Whole branch against F1–F8 through `2e7f96f`, in progress.

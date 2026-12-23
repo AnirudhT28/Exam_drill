@@ -527,3 +527,17 @@ LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tu
 - Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
 - The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.
 - Blank copies of all eight Math 241 finals are in `papers/math241/blank/`. They are typed, with a text layer and clean figures. In five of the eight years the blank and solution copies have different page counts (2010: 5 and 9 pages; 2012: 9 and 17).
+
+## 2026-12-23 · Adaptive mastery as built
+
+The [adaptive mastery design](2026-12-23-adaptive-mastery-design.md) adds an optional angle map to each course. The map links skills across question types and assigns each usable reference part to one skill. Each new question targets one angle. Existing courses keep level-based selection and retests by type until a map is built. Questions on retired angles retain their history outside the active counts.
+
+The drill reconstructs mastery from committed parts. Three unaided successes across at least two blocks spanning 48 hours earn mastery. A miss starts a new qualifying run. The third and fourth hints count as help on that part. A pre-commit chat reply counts as help across the question. A reported question drops out of the record.
+
+A student can explain each miss after checking the question. One optional diagnosis per block supplies causes and recurring mistakes for subsequent questions. A failure or a declined diagnosis leaves the cause unknown. A follow-up can ask for method selection, setup, a short check, practice on a prerequisite, a variation or a delayed recheck. Two unaided successes since the last miss unlock dependent angles while the prerequisite waits for its recheck.
+
+Set shows the course totals, a lower bound on remaining questions and a general preview. The explanation refers to the last checked question. During a question the drill shows only a follow-up marker. Progress hides potential clues, including related mistakes for skipped questions that can still be answered. Mistakes links recurring errors to the active map.
+
+The [offline simulation](../../reports/f7-simulation.md) missed two targets. With perfect diagnosis, 9 of 11 cases fell below 180 of 200 students identified within six topic blocks. The lowest result was 111. For students who slipped half the time, 171 of 200 reached mastery in fewer blocks than the fixed set, below the required 180. The measurement remains a separate command. These results do not establish how quickly a real student will learn.
+
+The budgeted fixture command runs the map, 20 diagnoses and six generation, verification and blind judging cases in an isolated database. Only fake replies were used during this build. Actual costs, model quality, real paper extraction and effects on exam performance remain unmeasured. See the [build record](../../agents/STATUS.md) for the checks, decisions and limits.
