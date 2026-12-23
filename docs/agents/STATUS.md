@@ -6,7 +6,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
-| F3 Diagnosis | In progress | `9b03781..a58ed54` |
+| F3 Diagnosis | In progress | `9b03781..fc29dac` |
 | F4 Selection | Not started | — |
 | F5 Progress | Not started | — |
 | F6 Screens | Not started | — |
@@ -46,6 +46,9 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Use direct prerequisite links for diagnosis. Keep an unlinked prerequisite cause if the missing skill has no link.
 - Group near-identical wording conservatively to keep different signs, numbers and negations separate. Keep confidence on each counted diagnosis.
 - Reserve $0.04 for diagnosis with 4,000 output tokens maximum. Real cost and figure-based diagnosis are unmeasured.
+
+- Wait for self-marks and require explicit submission to avoid freezing empty lines by accident. Next stays available. Leaving the screen discards unsent explanation drafts.
+- On a lost response allow the page to rejoin the original request. A later self-mark in another tab can supply a line but cannot trigger a second paid diagnosis.
 
 ## Marks and review
 
@@ -100,7 +103,7 @@ F2 review, all Minor
 
 ### F3
 
-Server measurements at `a58ed54`. Page work, lead checks and review pending.
+Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped, 0 failed) and web build with a chunk-size warning. Independent review pending. The 35 new page tests cover all six causes, wait, decline, late replies, self-marking and reopening. No browser checks.
 
 | Measurement | Server result |
 | --- | --- |
@@ -121,4 +124,5 @@ F4 through F8 have no measurements yet. Real-model work is outside this build.
 6. Front-end — F2 topic counts, `7ad47f8`. Counts refresh after grading, self-mark and report.
 7. Reviewer — F2 passed. Five Minor findings recorded above.
 8. Back-end — F3 diagnosis and storage, `af2bc48` and `a58ed54`. 47 new server tests.
-9. Front-end — F3 explanation and diagnosis feedback in progress.
+9. Front-end — F3 feedback and component tests, `568f3f1` and `fc29dac`.
+10. Reviewer — F3 independent review in progress.
