@@ -8,7 +8,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
 | F4 Selection | Done | `e1f1714..ebb02c3` |
-| F5 Progress | In progress | — |
+| F5 Progress | In progress | `96a120f..4a8cda0` |
 | F6 Screens | Not started | — |
 | F7 Simulation | Not started | — |
 | F8 Budgeted check | Not started | — |
@@ -64,6 +64,9 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Count two consecutive missed parts with slip causes in one block as two slips. Hold follow-ups with diagnosis pending and prefer other eligible work.
 
 - Waiting and mastered screens let the student choose when to resume so a focus change does not interrupt them. The next due time rounds up to the minute.
+
+- Show whole-course progress and a focus-specific recommendation between questions. While answering, hide the recommendation, named mistakes and frequencies. History can still suggest likely follow-ups.
+- Keep recurring mistakes from retired or excluded angles in history with no active row link, so old feedback is not lost.
 
 ## Marks and review
 
@@ -144,7 +147,15 @@ F4 review, all seven findings closed. Lead checks at `ebb02c3` passed typecheck,
 
 Fixes in `3cdfbcb` and `ebb02c3` let both early-miss and early-help histories see 12/12 angles before first waiting at block 36. The selector now distinguishes unavailable work from a recheck wait, and planning keeps the assumed order. Tests cover all four gaps, including rechecks at levels 0 and 5. The generic failure screen for unavailable work omits other pending recheck times.
 
-F5 through F8 have no measurements yet. Real-model work is outside this build.
+### F5
+
+Server measurements at `4a8cda0`. Page checks and review pending.
+
+- 10 scripted blocks produced 1/12 mastered, matching the independent tally and F2 totals. Two recurring mistakes had counts of 3 and 2.
+- Lower bounds matched 3/3 hand calculations. Fresh 12 × 2 = 24, mixed 10 × 2 + 1 = 21, mastered 0. A fresh course completed in 24 two-part blocks.
+- Response cases covered 0 angles, 6 fallback rows and 200 mapped angles (400-block lower bound). All 48 combinations of 12 served angles and 4 purposes returned identical progress. A 60-step walk matched the subsequent drill choices.
+
+F6 through F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
@@ -164,4 +175,5 @@ F5 through F8 have no measurements yet. Real-model work is outside this build.
 14. Front-end — F4 marker, reasons and idle states `193f0ca`, 33 component tests. Mapped hint wording carried into F6.
 15. Reviewer — F4 marks confirmed with seven findings.
 16. Back-end — F4 review fixes and 23 more tests through `ebb02c3`.
-17. Back-end — F5 progress endpoint in progress.
+17. Back-end — F5 progress endpoint `4a8cda0`, 31 tests passed.
+18. Front-end — F5 set and mistakes views in progress.
