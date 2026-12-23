@@ -6,7 +6,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
-| F3 Diagnosis | In progress | — |
+| F3 Diagnosis | In progress | `9b03781..a58ed54` |
 | F4 Selection | Not started | — |
 | F5 Progress | Not started | — |
 | F6 Screens | Not started | — |
@@ -40,6 +40,12 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Omit excluded types from mastery totals. An active unmapped type counts as one angle even when it lacks usable references.
 
 - Put counts inside the level cell to preserve room for topic names. An initial map failure now shows a message on all courses, including legacy courses. A failed refresh retains the last counts.
+
+- Store the first submission before asking and never retry a paid diagnosis. A restart during the request leaves a failed result with unknown cause.
+- When every wrong part lacks a typed line and a named choice mistake, use unknown without spending anything.
+- Use direct prerequisite links for diagnosis. Keep an unlinked prerequisite cause if the missing skill has no link.
+- Group near-identical wording conservatively to keep different signs, numbers and negations separate. Keep confidence on each counted diagnosis.
+- Reserve $0.04 for diagnosis with 4,000 output tokens maximum. Real cost and figure-based diagnosis are unmeasured.
 
 ## Marks and review
 
@@ -92,7 +98,18 @@ F2 review, all Minor
 4. F4 to test a non-default purpose carried into evidence.
 5. F6 to guard against a stale map read overwriting a later one.
 
-F3 through F8 have no measurements yet. Real-model work is outside this build.
+### F3
+
+Server measurements at `a58ed54`. Page work, lead checks and review pending.
+
+| Measurement | Server result |
+| --- | --- |
+| Gate | 2 routes reject served and skipped blocks with 409, 0 requests and 0 rows. Request builder rejects 3 noncommitted states and missing marks. |
+| Failure | 15 failure cases retain the commit and store unknown, including 12 malformed replies. |
+| Student text | 1 adversarial line including forged tags, whitespace, NUL and a lone surrogate round-trips exactly. 0 changes to grades, evidence or levels. |
+| Recurrence | 2 matching missed parts submitted twice each count as 2. Reporting 1 leaves 1. Reopening adds 0. |
+
+F4 through F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
@@ -103,4 +120,5 @@ F3 through F8 have no measurements yet. Real-model work is outside this build.
 5. Back-end — F2 learner and map counts, `22f0fe8..d8c81f0` inclusive. A missing purpose in a row expectation at `095604a` was corrected by `d8c81f0`. 31 tests added.
 6. Front-end — F2 topic counts, `7ad47f8`. Counts refresh after grading, self-mark and report.
 7. Reviewer — F2 passed. Five Minor findings recorded above.
-8. Back-end — F3 diagnosis and storage in progress.
+8. Back-end — F3 diagnosis and storage, `af2bc48` and `a58ed54`. 47 new server tests.
+9. Front-end — F3 explanation and diagnosis feedback in progress.
