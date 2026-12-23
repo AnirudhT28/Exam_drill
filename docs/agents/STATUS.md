@@ -341,6 +341,10 @@ Review of `831a9ae..2e7f96f` found 0 Critical, 3 Important and 3 Minor issues. F
 - M2 accepted. Both offline commands import fixtures from the tests. Keep one source of ground truth in this checkout and include these files if the commands are ever packaged separately.
 - M3 accepted as a measurement limit. In the intermittent slip case, 40/200 weak angles were declared mastered too early. Changing the three-success rule after measurement would invalidate the comparison.
 
+Server fixes at `9b21632` support a committed question id on Next to request empty-line diagnosis. The server ignores stale, declined, previously submitted, unmarked, legacy or out-of-course questions. A hold expires at 15 seconds if nothing else can be given. Other work takes priority. A decline of every waiting part or a report releases the hold immediately. Mapped feedback no longer promises an old retest.
+
+Lead typecheck and web build passed at `9b21632`. Default tests had 1 timeout, 1,446 passed and 2 skipped. The 60-step progress test took 5,623 ms with a 5,000 ms limit. Its group passed 10/10 in isolation, with the two longest tests at 1,585 and 1,433 ms. The builder saw both tests time out under load, including before edits, and 1,447 pass with four workers. Address the timing problem separately without changing the scenarios or assertions.
+
 ## Run log
 
 1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
@@ -378,4 +382,5 @@ Review of `831a9ae..2e7f96f` found 0 Critical, 3 Important and 3 Minor issues. F
 33. Reviewer — F8 build marks confirmed. Two Important and four Minor issues in reporting, usage and failure coverage.
 34. Quality — F8 report and judge fixes `2e7f96f`, 25 more tests passed.
 35. Reviewer — Whole branch against F1–F8 through `2e7f96f`. Three Important and three Minor findings.
-36. Back-end — Final review I2, I3 and M1 in progress.
+36. Back-end — Final review I2, I3 and M1 server changes `9b21632`. Default suite hit progress test timeouts.
+37. Front-end — Final review feedback Next and preparing copy in progress.
