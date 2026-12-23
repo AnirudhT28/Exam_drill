@@ -145,9 +145,9 @@ describe("clock and strategies", () => {
     const first = old.next();
     old.committed(first, false);
     expect(first).toMatchObject({ retest: false, purpose: "first", difficulty: "exam" });
-    // Topics 1 and 2 have the same share and level, so they alternate, and the second block on another topic is the third after the miss.
-    const between = [0, 1, 2].map(() => { const b = old.next(); old.committed(b, true); return b; });
-    expect(between.map((b) => [topicOf(b.angleId), b.retest])).toEqual([[2, false], [1, false], [2, false]]);
+    // The two questions already written are on the two other topics, so the retest comes straight after them.
+    const between = [0, 1].map(() => { const b = old.next(); old.committed(b, true); return b; });
+    expect(between.map((b) => [topicOf(b.angleId), b.retest])).toEqual([[2, false], [3, false]]);
     const back = old.next();
     expect(back).toMatchObject({ retest: true, purpose: "variation" });
     expect(COURSE.find((a) => a.id === back.angleId)!.typeId).toBe(COURSE.find((a) => a.id === first.angleId)!.typeId);
@@ -155,14 +155,8 @@ describe("clock and strategies", () => {
     expect(old.next().retest).toBe(false);
   });
 
-  it("the previous scheduler stops serving the third topic once every topic scores zero, which is why its runs do not complete", () => {
-    const old = previousScheduler();
-    const topics = Array.from({ length: 480 }, () => {
-      const block = old.next();
-      old.committed(block, true);
-      return COURSE.find((a) => a.id === block.angleId)!.topicId;
-    });
-    expect([topics.filter((t) => t === 3).length, topics.lastIndexOf(3) + 1]).toEqual([4, 12]);
+  it("the previous scheduler with no weakness takes the topics in turn, 12 blocks each, and is done in 36", () => {
+    expect(run(student(), "previous", { ...plain, plants: [] }, PROTOCOL)).toMatchObject({ blocks: 36, declarations: 12, falseDeclarations: 0, knownBlocks: 36, knownBeyond: 0 });
   });
 });
 

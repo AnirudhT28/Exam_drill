@@ -149,7 +149,7 @@ export function markdownOf({ protocol, marks, cases }: Report): string {
 
   return `# F7 simulation results
 
-Written by \`npm run simulate\`; do not edit. Seed ${protocol.seed}, ${protocol.students} students in each of ${cases.length} cases, the same students for all four strategies. The rules, denominators and marks were fixed first, in [the protocol](f7-protocol.md). Simulated students are stated rules, not people.
+Written by \`npm run simulate\`; do not edit. Seed ${protocol.seed}, ${protocol.students} students in each of ${cases.length} cases, the same students for all four strategies. The rules, denominators and marks were fixed first, in [the protocol](f7-protocol.md), which ends with what was corrected since. Simulated students are stated rules, not people.
 
 ## Marks
 
