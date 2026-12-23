@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { type Middleware } from "@anthropic-ai/sdk";
 import type { Database } from "better-sqlite3";
 import { addSpend, getSetting, setAsideForSets, setSetting, spentThisMonth } from "../db/records.js";
 import type { Effort } from "../types.js";
@@ -99,6 +99,34 @@ function replyOf(message: Anthropic.Message): Reply {
 export const sendToModel: Send = async (body) => {
   client ??= new Anthropic();
   return replyOf(await client.messages.stream(body as unknown as Anthropic.MessageStreamParams).finalMessage());
+};
+
+/** Lets one try through to the network and refuses any later one, whatever in the client library asked for it. */
+function oneTry(): Middleware {
+  let tried = false;
+  return async (request, next) => {
+    if (tried) throw new Error("the request was already sent and is not sent a second time");
+    tried = true;
+    return next(request);
+  };
+}
+
+let onceClient: Anthropic | null = null;
+
+/**
+ * `sendToModel` without repeats, for a caller that must bound what one call can cost: each call posts the body at most once,
+ * and any failure is thrown. A thrown failure can still have been charged for. Its client is opened on the first call.
+ *
+ * Not covered: Node's own fetch posts again, on a new connection, after a 421, which says the server did not take the request.
+ */
+export const sendOnce: Send = async (body) => {
+  onceClient ??= new Anthropic({ maxRetries: 0 });
+  const stream = onceClient.messages.stream(body as unknown as Anthropic.MessageStreamParams, {
+    maxRetries: 0,
+    middleware: [oneTry()],
+    fetchOptions: { redirect: "error" }, // following a 307 or 308 would post the body again
+  });
+  return replyOf(await stream.finalMessage());
 };
 
 /**
