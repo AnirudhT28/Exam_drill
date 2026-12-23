@@ -1,7 +1,9 @@
+import type { Purpose } from "../types.js";
 import type { Difficulty } from "./block.js";
 
-/** 0 to 1 easy, 2 to 3 exam, 4 to 5 stretch. */
-export function difficultyFor(level: number): Difficulty {
+/** 0 to 1 easy, 2 to 3 exam, 4 to 5 stretch. A recheck is always at the exam's own difficulty. */
+export function difficultyFor(level: number, purpose?: Purpose): Difficulty {
+  if (purpose === "recheck") return "exam";
   return level <= 1 ? "easy" : level <= 3 ? "exam" : "stretch";
 }
 

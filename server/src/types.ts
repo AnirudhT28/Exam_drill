@@ -53,6 +53,10 @@ export type QuestionRow = {
   angleId: number;
   /** Not for the page before the commit either. */
   purpose: Purpose;
+  /** Why it was chosen, for the student. Not for the page before the commit; null when the older rules gave it. */
+  reason: string | null;
+  /** Whether it follows up a miss: all of these the page may be told before the commit. */
+  followUp: boolean;
   block: Block; status: QuestionStatus; createdAt: string; servedAt: string | null; committedAt: string | null;
   /** When the student last skipped it; a skipped ready question is only opened by choice. */
   skippedAt: string | null;
@@ -76,6 +80,8 @@ export type SetItem = {
   key: string; topicId: number; typeId: number; figureId: number | null; plain: boolean; difficulty: Difficulty; seed: number;
   /** The angle it is written for; absent in sets stored before angles, whose questions go on the whole-type angle. */
   angleId?: number;
+  /** What it is for, and why it was planned; absent in a course with no angle map. */
+  purpose?: Purpose; reason?: string;
   /** Which of the type's references lead the request, so questions of one type in a set start from different ones. */
   turn: number;
   state: "writing" | "checking" | "ready" | "dropped";

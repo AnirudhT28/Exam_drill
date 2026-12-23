@@ -85,7 +85,7 @@ const FIELDS = SCHEMA.properties.parts.items.required;
 const keyOf = (angleId: number) => `P${angleId}`;
 
 /** A marked block of JSON on one line. No text in it can hold `<`, so none can close the block or open another. */
-const dataBlock = (name: string, value: unknown) => `<${name}>\n${JSON.stringify(value).replace(/</g, "\\u003c")}\n</${name}>`;
+export const dataBlock = (name: string, value: unknown) => `<${name}>\n${JSON.stringify(value).replace(/</g, "\\u003c")}\n</${name}>`;
 
 /**
  * The request about a committed block: every missed part with its key, context and what the student gave. Throws for a block

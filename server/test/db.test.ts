@@ -285,14 +285,14 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(courseByName(db, "c")?.id).toBe(1);
     expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
     db.close();
 
     const again = openDb(path);
-    expect(again.pragma("user_version", { simple: true })).toBe(9);
+    expect(again.pragma("user_version", { simple: true })).toBe(10);
     expect(courseByName(again, "c")?.id).toBe(1);
     again.close();
   });
@@ -313,7 +313,7 @@ describe("migrations", () => {
 
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM course_focus").get()).toEqual({ n: 0 });
   });
@@ -333,7 +333,7 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, hintsShown: {}, block: { setup: "s" } });
     expect(questionById(db, 2)).toMatchObject({ status: "ready", skippedAt: null, requested: false });
     expect(levelsOf(db, 1)[0]).toMatchObject({ level: 3 });
@@ -390,7 +390,7 @@ describe("generated questions", () => {
     const id = add(s, "one", 1);
     expect(questionById(s.db, id)).toEqual({
       id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, angleId: anglesOf(s.db, s.course.id)[0]!.id, figureId: null, difficulty: "exam", block: block("one"),
-      purpose: "first", status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false, retest: false,
+      purpose: "first", reason: null, followUp: false, status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false, retest: false,
       hintsShown: {}, secondsToProduce: 3.5, answers: null, result: null,
     });
     expect(questionById(s.db, 999)).toBeNull();

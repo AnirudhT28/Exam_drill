@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
-  addQuestion, addSet, addSpend, angleKindOf, anglesOf, angleUses, blocksOfType, figureUses, focusOf, latestSet, levelsOf, mapOf, markFigureUsedUp, openSets, partAnglesOf,
-  questionCount, typeForGeneration, updateSet, usedUpFigures,
+  addQuestion, addSet, addSpend, angleKindOf, anglesOf, angleUses, blocksOfType, currentQuestion, figureUses, focusOf, latestSet, levelsOf, mapOf, markFigureUsedUp, openSets, partAnglesOf,
+  partAnglesOfQuestion, questionCount, readyQuestions, typeForGeneration, updateSet, usedUpFigures,
 } from "../db/records.js";
 import {
   BATCH_PRICE, bodyOf, costOf, LIKELY_COST, OverCeiling, readReply, ReplyNotJson, roomLeft, StoppedEarly, type Ask, type BatchSend, type Reply,
@@ -12,10 +12,13 @@ import type { GenerationSource, SetItem, SetRow, SetStage, StoredFigure } from "
 import { parseBlock, type Block } from "./block.js";
 import { recentChatQuestions } from "./chat.js";
 import { checkBlock } from "./checks.js";
+import { aheadOn, assumeRight, briefFor, materialsOf, selectorInput } from "./choose.js";
 import { sourceFor, targetsOf, type PartAngles } from "./figures.js";
-import { generateRequest, summaryOf } from "./generate.js";
+import { generateRequest, kindsFor, summaryOf } from "./generate.js";
+import { foldAngle } from "./learner.js";
 import { isRepeat } from "./repeats.js";
 import { chooseAngle, difficultyFor } from "./schedule.js";
+import { rankTargets, type Target } from "./select.js";
 import { compareBlock, readVerification, verifyRequest } from "./verify.js";
 
 /** The most questions one set may ask for. */
@@ -67,9 +70,10 @@ const partAnglesNow = (db: Db, courseId: number): PartAngles => new Map(partAngl
  * topic with the highest share * (4 - level, at least 0.5) per question it already has in the set, then to that topic's type with
  * the fewest questions stored or planned, for the angle with the fewest among those of the type that still have something to be
  * written from. A figure carries one question per set, and only for an angle it goes with. Questions are stored in this order,
- * which is the order the drill serves them in.
+ * which is the order the drill serves them in. A course with an angle map is planned by `planOnMap` instead.
  */
-export function planSet(db: Db, courseId: number, count: number): SetItem[] {
+export function planSet(db: Db, courseId: number, count: number, now: Date = new Date()): SetItem[] {
+  if (anglesOf(db, courseId).some((a) => a.mapped)) return planOnMap(db, courseId, count, now);
   const focus = new Set(focusOf(db, courseId));
   const angles = anglesOf(db, courseId);
   const partAngles = partAnglesNow(db, courseId);
@@ -129,6 +133,80 @@ export function planSet(db: Db, courseId: number, count: number): SetItem[] {
   }
   return items;
 }
+
+/**
+ * Up to `count` questions for a course with an angle map, each with what it is for. What the student will miss is not known
+ * yet, so an angle's questions are the ones wanted if every answer is right: the one the selector wants now, then its
+ * practice and its recheck. Ready questions that fit count as planned. Every angle in the focus gets one before any gets a
+ * second, in the selector's order and then those that wait for others first. The figure and repeat limits are those of `planSet`.
+ */
+function planOnMap(db: Db, courseId: number, count: number, now: Date): SetItem[] {
+  const materials = materialsOf(db, courseId);
+  const angles = anglesOf(db, courseId);
+  const partAngles = partAnglesNow(db, courseId);
+  const levels = new Map(levelsOf(db, courseId).map((l) => [l.topicId, l.level]));
+  const types = new Map([...materials].map(([typeId, m]) => [typeId, {
+    ...m, source: { ...m.source, figures: m.source.figures.filter(hasImage) },
+    uses: figureUses(db, courseId, typeId), usedUp: usedUpFigures(db, typeId), taken: new Set<number>(), plain: 0,
+  }]));
+  let input = selectorInput(db, courseId, now, materials);
+  const planned = new Map<number, number>();
+  const plannedOn = (angleId: number) => planned.get(angleId) ?? 0;
+  const take = (angleId: number, question: Parameters<typeof assumeRight>[1], from = input) => {
+    input = { ...assumeRight(from, question), now };
+    planned.set(angleId, plannedOn(angleId) + 1);
+  };
+  const waiting = [currentQuestion(db, courseId), ...readyQuestions(db, courseId).filter((q) => q.skippedAt === null)].flatMap((q) => q ?? []);
+  for (const q of waiting) {
+    const angle = input.angles.find((a) => a.id === q.angleId);
+    if (!angle || (q.status === "ready" && aheadOn(input, angle)?.purpose !== q.purpose)) continue;
+    take(angle.id, { questionId: q.id, angleIds: Object.values(partAnglesOfQuestion(db, q.id)), purpose: q.purpose });
+  }
+  const ranking = new Map(rankTargets(input).map((t, i) => [t.angleId, i]));
+  const place = (id: number) => ranking.get(id) ?? Infinity;
+  const inFocus = input.angles.filter((a) => input.focus.length === 0 || input.focus.includes(a.topicId))
+    .sort((a, b) => (place(a.id) === place(b.id) ? b.share - a.share || a.id - b.id : place(a.id) - place(b.id)));
+  const seedBase = questionCount(db, courseId);
+  const items: SetItem[] = [];
+
+  /** The next item on the angle, or null when it wants none or the set can hold no more on its type. */
+  const itemOn = (angle: (typeof inFocus)[number]): { item: SetItem; target: Target; at: Date; parts: number } | null => {
+    const type = types.get(angle.typeId)!;
+    const material = targetsOf(type.source, angles, partAngles, type.uses, type.usedUp, type.taken).find((t) => t.angle.id === angle.id);
+    if (!material || (material.figure === null && type.plain >= PLAIN_PER_TYPE)) return null;
+    const target = aheadOn(input, angle);
+    if (!target) return null;
+    const { figure } = material;
+    return {
+      target, at: target.purpose === "recheck" ? recheckTime(angle.id) : now, parts: type.source.references[0]?.parts.length ?? 1,
+      item: {
+        key: `q${items.length + 1}`, topicId: type.topicId, typeId: angle.typeId, figureId: figure?.id ?? null, plain: figure === null && type.source.needsFigure,
+        difficulty: difficultyFor(levels.get(type.topicId) ?? 2, target.purpose), seed: (seedBase + items.length) * 1000 + angle.typeId, angleId: angle.id,
+        purpose: target.purpose, reason: target.reason, turn: items.filter((i) => i.angleId === angle.id).length,
+        state: "writing", why: null, block: null, order: null, questionId: null,
+      },
+    };
+  };
+  const recheckTime = (angleId: number): Date => {
+    const { recheckAt } = foldAngle(input.evidence.filter((e) => e.angleId === angleId), now);
+    return recheckAt !== null && recheckAt > now ? recheckAt : now;
+  };
+  while (items.length < count) {
+    // The sort is stable, so angles with as many planned stay in the selector's order.
+    let next: ReturnType<typeof itemOn> = null;
+    for (const angle of [...inFocus].sort((a, b) => plannedOn(a.id) - plannedOn(b.id))) if ((next = itemOn(angle))) break;
+    if (!next) break;
+    const { item, at, parts, target } = next;
+    items.push(item);
+    const type = types.get(item.typeId)!;
+    if (item.figureId !== null) type.taken.add(item.figureId);
+    else type.plain++;
+    take(item.angleId!, { questionId: PLANNED_IDS + items.length, angleIds: Array<number>(parts).fill(item.angleId!), purpose: target.purpose }, { ...input, now: at });
+  }
+  return items;
+}
+/** Stands in for the ids of questions not yet written; above any real one, so they come after it. */
+const PLANNED_IDS = 2 ** 50;
 
 /** What an item is written from, read afresh; null when its type, its angle, its figure or the figure's image file is no longer there. */
 function materialFor(db: Db, courseId: number, item: SetItem): { source: GenerationSource; figure: StoredFigure | null } | null {
@@ -207,7 +285,7 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
         continue;
       }
       const { source, figure } = material;
-      if (checkBlock(parsed.block, { kinds: source.kinds, hasFigure: figure !== null, slots: figure?.slots ?? [] }).length > 0) {
+      if (checkBlock(parsed.block, { kinds: kindsFor(source.kinds, item.purpose), hasFigure: figure !== null, slots: figure?.slots ?? [] }).length > 0) {
         drop("failed a format check");
         continue;
       }
@@ -310,6 +388,7 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
           item.questionId = addQuestion(db, {
             courseId: set.courseId, topicId: item.topicId, typeId: item.typeId, ...(item.angleId === undefined ? {} : { angleId: item.angleId }), figureId: item.figureId,
             difficulty: item.difficulty, block: item.block, secondsToProduce: 0, createdAt: now(),
+            ...(item.purpose ? { purpose: item.purpose } : {}), ...(item.reason === undefined ? {} : { reason: item.reason }),
           });
           item.state = "ready";
           ready++;
@@ -338,7 +417,7 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
       // All read with the plan, before anything is awaited, so each item is written for the angle, and from the figure and
       // references, it was planned on.
       const angles = anglesOf(db, courseId);
-      const plan = planSet(db, courseId, Math.min(count, SET_MAX)).flatMap((item) => {
+      const plan = planSet(db, courseId, Math.min(count, SET_MAX), now()).flatMap((item) => {
         const material = materialFor(db, courseId, item);
         return material ? [{ item, ...material, angle: angles.find((a) => a.id === item.angleId) }] : [];
       });
@@ -352,6 +431,7 @@ export function makeSets(db: Db, ask: Ask, batch: BatchSend, now: () => Date = (
           key: item.key,
           body: await bodyOf(generateRequest({
             source, figure, difficulty: item.difficulty, avoid, courseId, asked: recentChatQuestions(db, courseId, item.topicId), ...(angle ? { angle } : {}),
+            ...(item.purpose && item.angleId !== undefined ? { brief: briefFor(db, courseId, { angleId: item.angleId, purpose: item.purpose, owed: null }) } : {}),
           })),
         });
       }

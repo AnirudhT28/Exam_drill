@@ -73,7 +73,7 @@ const REASONS: Record<Cause, (name: string) => string> = {
   method: (name) => `You missed "${name}" because it was not clear which method to use, so this question is only about picking it.`,
   setup: (name) => `You missed "${name}" because of the set-up, so this question is only about setting it up.`,
   slip: (name) => `You missed "${name}" through a slip in otherwise right work, so this is one quick check.`,
-  prerequisite: (name) => `You missed "${name}" because an earlier skill was missing. There is no question to give on that skill now, so this is a new variation.`,
+  prerequisite: (name) => `You missed "${name}" because an earlier skill was missing. This is a new variation of it, not a question on that skill.`,
   misread: (name) => `You missed "${name}" by misreading the question, so this is a new variation.`,
   unknown: (name) => `You missed "${name}" and the cause is not known, so this is a new variation.`,
 };

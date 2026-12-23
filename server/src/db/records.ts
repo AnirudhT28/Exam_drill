@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Angle, Box, ChatExchange, Diagnosis, DiagnosisRow, PartAngle, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Angle, Box, ChatExchange, Diagnosis, DiagnosisRow, PartAngle, Purpose, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -493,6 +493,17 @@ export function topicShares(db: Db, courseId: number): Array<{ topicId: number; 
   return rows.map((r) => ({ topicId: r.topic_id, name: r.name, share: r.weight / total }));
 }
 
+/** Each question type's share of the exam, by type id: the weight of its reference questions over that of all of the course's. */
+export function typeShares(db: Db, courseId: number): Map<number, number> {
+  const rows = db.prepare(
+    `SELECT q.type_id AS id, SUM(p.weight) AS weight
+     FROM source_question q JOIN paper p ON p.id = q.paper_id JOIN question_type t ON t.id = q.type_id JOIN topic o ON o.id = t.topic_id
+     WHERE o.course_id = ? AND p.excluded = 0 AND p.error IS NULL GROUP BY q.type_id`,
+  ).all(courseId) as Array<{ id: number; weight: number }>;
+  const total = rows.reduce((sum, r) => sum + r.weight, 0);
+  return new Map(rows.map((r) => [r.id, total === 0 ? 0 : r.weight / total]));
+}
+
 // ---- generation ----
 
 /** Everything needed to write a new block of one question type, or null when the type does not exist. */
@@ -544,7 +555,7 @@ export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void
 
 function questionRow(r: Row): QuestionRow {
   return {
-    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, angleId: r.angle_id, purpose: r.purpose, figureId: r.figure_id,
+    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, angleId: r.angle_id, purpose: r.purpose, reason: r.reason, followUp: r.follow_up === 1, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
     createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1, retest: r.retest === 1,
     hintsShown: JSON.parse(r.hints_json) as Record<string, number>, secondsToProduce: r.seconds_to_produce,
@@ -554,13 +565,13 @@ function questionRow(r: Row): QuestionRow {
 
 /**
  * Stores a freshly produced block as `ready`; returns its id. `angleId` is the angle it was written for, given to the block
- * and each of its parts; without one that is the angle standing for the whole type.
+ * and each of its parts; without one that is the angle standing for the whole type. `purpose` is `first` when not given.
  */
 export function addQuestion(
   db: Db,
   row: {
     courseId: number; topicId: number; typeId: number; angleId?: number; figureId: number | null; difficulty: Difficulty;
-    block: Block; secondsToProduce: number; createdAt: Date; requested?: boolean;
+    block: Block; secondsToProduce: number; createdAt: Date; requested?: boolean; purpose?: Purpose; reason?: string; followUp?: boolean;
   },
 ): number {
   return db.transaction(() => {
@@ -568,11 +579,11 @@ export function addQuestion(
       .get(row.typeId, row.angleId ?? null, row.angleId ?? null) as { id: number } | undefined;
     if (!angle) throw new Error(`question type ${row.typeId} has no angle ${row.angleId ?? "of its own"}`);
     const info = db.prepare(
-      `INSERT INTO question (course_id, topic_id, type_id, angle_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce, requested)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`,
+      `INSERT INTO question (course_id, topic_id, type_id, angle_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce, requested, purpose, reason, follow_up)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)`,
     ).run(
       row.courseId, row.topicId, row.typeId, angle.id, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce,
-      row.requested === true ? 1 : 0,
+      row.requested === true ? 1 : 0, row.purpose ?? "first", row.reason ?? null, row.followUp === true ? 1 : 0,
     );
     const id = Number(info.lastInsertRowid);
     const assign = db.prepare("INSERT INTO question_part_angle (question_id, label, angle_id) VALUES (?, ?, ?)");
@@ -599,6 +610,11 @@ export function readyQuestions(db: Db, courseId: number): QuestionRow[] {
 
 export function markServed(db: Db, id: number, at: Date): void {
   db.prepare("UPDATE question SET status = 'served', served_at = ? WHERE id = ?").run(at.toISOString(), id);
+}
+
+/** Stores why a question is given to the student now, in place of what was stored when it was planned. */
+export function setReason(db: Db, id: number, why: { reason: string; followUp: boolean }): void {
+  db.prepare("UPDATE question SET reason = ?, follow_up = ? WHERE id = ?").run(why.reason, why.followUp ? 1 : 0, id);
 }
 
 /**

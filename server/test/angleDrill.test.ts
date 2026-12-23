@@ -81,7 +81,7 @@ describe("chooseAngle", () => {
 });
 
 describe("live questions", () => {
-  it("in a mapped course each is written for one angle, stored on it with all its parts, and the angles of a type take turns", async () => {
+  it("in a mapped course each is written for one angle, and stored on it with all its parts", async () => {
     const w = await course(true);
     const writer = new Writer();
     const { call, next } = client(w.db, writer, w.courseId);
@@ -104,8 +104,6 @@ describe("live questions", () => {
       expect(request).toContain(TARGET);
       expect(request).toContain(`${angle.name}: ${angle.description}`);
     }
-    const uses = ofType(w.db, w.courseId, typeId).map((a) => rows.filter((q) => q.angleId === a.id).length);
-    expect(Math.max(...uses) - Math.min(...uses)).toBeLessThanOrEqual(1);
   });
 
   it("in a course with no map the request says nothing of angles and the question is on the whole-type angle", async () => {
@@ -118,7 +116,7 @@ describe("live questions", () => {
     expect(writer.written().join()).not.toContain(TARGET);
   });
 
-  it("no response names an angle or says there is one, before the commit or after", async () => {
+  it("no response names an angle or says there is one, but for the reason given after the commit", async () => {
     const w = await course(true);
     const { call, next, seen } = client(w.db, new Writer(), w.courseId);
     const { questionId } = await next();
@@ -127,9 +125,10 @@ describe("live questions", () => {
     await call("GET", "/questions");
     await call("PUT", "/focus", { topicIds: [] });
     await call("POST", "/open", { questionId });
+    expect(seen.join("\n")).not.toContain("blockReason");
     await call("POST", "/commit", { questionId, answers: [] });
     await call("POST", "/open", { questionId });
-    const all = seen.join("\n");
+    const all = seen.join("\n").replace(/"blockReason":"(?:[^"\\]|\\.)*"/g, "");
     expect(all).not.toMatch(/angle/i);
     for (const a of ANGLES) for (const text of [a.name, a.description, ...a.mistakes]) expect(all).not.toContain(text);
   });

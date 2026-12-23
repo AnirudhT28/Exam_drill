@@ -188,8 +188,7 @@ describe("what a question on an angle is written from", () => {
 
   it("live: a part with no figure is written without one, though another part of its question has one", async () => {
     const w = await world([{ year: 2020, parts: ["A+", "B"] }]);
-    w.store("A", null, 5);
-    const [first] = await drill(w, 1);
+    const first = (await drill(w, 2)).find((s) => s.angle === "B");
     expect(first).toMatchObject({ angle: "B", figure: null });
     expect(first!.text).toContain("Find B of 2020.");
     expect(first!.text).not.toContain("Find A of 2020.");

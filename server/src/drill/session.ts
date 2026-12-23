@@ -2,13 +2,14 @@ import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
   addChatExchange, addQuestion, angleKindOf, angleName, anglesOf, angleUses, blocksOfType, chatOf, claimDiagnoses, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, declineDiagnosis, diagnosesOf, dropRetest, dropRetestCausedBy, figureFile,
-  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, partAngleDetails, partAnglesOf, pointRetest, questionById, questionCount, questionsOfCourse,
-  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, settleDiagnoses, showNextHint, skipQuestion, typeForGeneration,
+  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, partAngleDetails, partAnglesOf, partAnglesOfQuestion, pointRetest, questionById, questionCount, questionsOfCourse,
+  queueRetest, readyQuestions, reportQuestion, retestsOf, setReason, setFocus as storeFocus, setLevel, setQuestionResult, settleDiagnoses, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
 import type { Angle, Cause, Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
+import { assumeRight, briefFor, materialsOf, pickNext, selectorInput, type Brief, type Materials, type Picked } from "./choose.js";
 import { chatReplyOf, chatRequestAfterCommit, chatRequestBeforeCommit, recentChatQuestions, turnsOf, type ChatTurn } from "./chat.js";
 import { diagnoseBlock, hasSignal, missedParts } from "./diagnose.js";
 import { isMarked, isSelfMarked } from "./evidence.js";
@@ -18,6 +19,7 @@ import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
 import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
 import { chooseAngle, chooseTopic, chooseType, difficultyFor } from "./schedule.js";
+import { rankTargets, selectNext, type SelectorInput, type Target as Aim } from "./select.js";
 
 /** The hint rungs of one part the student has been shown, in order, and how many more can be asked for (0 when the part has none). */
 export type ShownHints = { shown: string[]; left: number };
@@ -34,6 +36,11 @@ export type StudentBlock = {
   parts: Array<{ label: string; kind: Kind; prompt: string; choices: string[]; unit: string; hints: ShownHints }>;
   /** Whether the block is served as a retest: a new question of a type the student got something wrong on earlier. */
   retest: boolean;
+  /**
+   * In a course with an angle map only, where it takes the place of `retest`: whether the block follows up an earlier miss.
+   * Which one, and what the block is for, would be a cue.
+   */
+  followUp?: boolean;
   /** The block's side chat so far, oldest first; empty on a block nothing was asked about. */
   chat: ChatTurn[];
 };
@@ -47,7 +54,7 @@ export type Feedback = {
     selfMarked?: boolean;
   }>;
   level: { topic: string; before: number; after: number };
-  /** Whether this block put its question type on the retest queue. Absent from feedback stored before retests. */
+  /** Whether this block put its question type on the retest queue. Absent from feedback stored before retests, and in a course with an angle map, which has no such queue. */
   retestQueued?: boolean;
   /** The deepest hint rung shown before the commit; rung 3 or 4 makes the block one answered with a hint. Absent when none was shown. */
   hint?: HintUse;
@@ -55,6 +62,8 @@ export type Feedback = {
   chat?: true;
   /** Why the missed parts were missed. Read fresh each time and never in the stored result; absent in a course with no angle map, and when there is nothing to ask. */
   diagnosis?: DiagnosisView;
+  /** Why the student was given this block, in full. Added when the feedback is sent, never stored in it; absent when no reason is on record. */
+  blockReason?: string;
 };
 /**
  * The missed parts of a committed block, each with what the student typed and what came of it; a right or ungraded part is not
@@ -84,7 +93,11 @@ export type NextResult =
   | { state: "block"; block: StudentBlock }
   | { state: "preparing"; topic: string; sinceSeconds: number }
   | { state: "failed"; reason: string }
-  | { state: "over ceiling" };
+  | { state: "over ceiling" }
+  /** With an angle map only. Every angle in the focus is mastered or answered well enough to be left until a later check, the first at `until` (ISO). */
+  | { state: "waiting"; until: string }
+  /** With an angle map only. Every angle in the focus is mastered. */
+  | { state: "mastered" };
 /** Every question of the course, by topic (in exam-share order) and question type, for the student to choose from. */
 export type QuestionList = {
   topics: Array<{
@@ -164,6 +177,10 @@ export type Session = {
 /** How many produced, unshown blocks the session keeps ready. */
 export const BUFFER = 2;
 const START_LEVEL = 2;
+/** After this many angles in a row have given no block, the failure is reported before more is spent. */
+const FAILED_IN_A_ROW = 3;
+const ASKED_FOR = "You asked for a question of this type.";
+const CHOSEN = "You chose this question from the list.";
 /** How many other blocks are committed after a miss before its retest is due. */
 export const RETEST_GAP = 2;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
@@ -192,6 +209,8 @@ type Plan = {
   figureUsedBefore: boolean;
   /** What the student asked the side chat on recent blocks of the topic. */
   asked: string[];
+  /** What the block is for, in a course with an angle map. */
+  aim?: Aim & { brief: Brief };
 };
 
 /** A question type the student asked for. */
@@ -212,6 +231,8 @@ type CourseState = {
   overCeiling: boolean;
   /** Angles whose production ended with no block this run; not chosen again. A type has failed once each of its angles that could be written for has. */
   failedAngles: Set<number>;
+  /** How many angles in a row have given no block since one did, or since that was reported. */
+  failedInARow: number;
   /** A topic left out of the next choice only. */
   skip: number | null;
   /** Commits being graded, by question id, so a repeated commit waits for the first. */
@@ -397,12 +418,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   const openTargets = (courseId: number, c: CourseState, source: GenerationSource, map: AngleMap): Target[] =>
     targetsFor(courseId, source, map).filter((t) => !c.failedAngles.has(t.angle.id));
 
+  /** Whether the course has an angle map: what is served and written is then chosen by `select.ts`, and the retest queue is not used. */
+  const isMapped = (courseId: number): boolean => anglesOf(db, courseId).some((a) => a.mapped);
+
   const stateOf = (courseId: number): CourseState => {
     let c = courses.get(courseId);
     if (!c) {
       c = {
         running: null, preparing: null, request: null, requestFailure: null, failure: null, failedTopicId: null, overCeiling: false,
-        failedAngles: new Set(), skip: null, commits: new Map(), chats: new Set(), diagnoses: new Map(),
+        failedAngles: new Set(), failedInARow: 0, skip: null, commits: new Map(), chats: new Set(), diagnoses: new Map(),
       };
       courses.set(courseId, c);
     }
@@ -431,31 +455,33 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
   function studentBlock(row: QuestionRow): StudentBlock {
     const name = namesOf(row.courseId).get(row.typeId);
+    const mapped = isMapped(row.courseId);
     return {
       questionId: row.id, topic: name?.topic ?? "", type: name?.type ?? "", difficulty: row.difficulty,
       figure: row.figureId === null ? null : { id: row.figureId }, setup: row.block.setup,
       parts: row.block.parts.map((part) => studentPart(part, row.hintsShown[part.label] ?? 0)),
-      retest: row.retest, chat: turnsOf(chatOf(db, row.id)),
+      retest: row.retest && !mapped, ...(mapped ? { followUp: row.followUp } : {}), chat: turnsOf(chatOf(db, row.id)),
     };
   }
 
   /**
    * The angle, figure, difficulty and earlier blocks for a block of `source` on the topic; null when the type has nothing left
-   * to write on. The angle is one that has not failed this run, unless all of them have.
+   * to write on. The angle is the aim's when there is one; otherwise one that has not failed this run, unless all of them have.
    */
-  function planOf(courseId: number, c: CourseState, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan | null {
+  function planOf(courseId: number, c: CourseState, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number, aim?: Aim): Plan | null {
     const map = angleMapOf(courseId);
     const open = openTargets(courseId, c, source, map);
-    const targets = open.length > 0 ? open : targetsFor(courseId, source, map);
+    const targets = (open.length > 0 ? open : targetsFor(courseId, source, map)).filter((t) => aim === undefined || t.angle.id === aim.angleId);
     if (targets.length === 0) return null;
     const uses = angleUses(db, courseId);
     const angleId = chooseAngle(targets.map((t) => ({ angleId: t.angle.id, uses: uses.get(t.angle.id) ?? 0 })));
     const { angle, figure } = targets.find((t) => t.angle.id === angleId)!;
     return {
-      angle, topicId, topicName, source: sourceFor(source, angle, map.partAngles, figure), figure, difficulty: difficultyFor(level), earlier,
+      angle, topicId, topicName, source: sourceFor(source, angle, map.partAngles, figure), figure, difficulty: difficultyFor(level, aim?.purpose), earlier,
       seed: questionCount(db, courseId) + source.typeId,
       figureUsedBefore: figure !== null && (figureUses(db, courseId, source.typeId).get(figure.id) ?? 0) > 0,
       asked: recentChatQuestions(db, courseId, topicId),
+      ...(aim ? { aim: { ...aim, brief: briefFor(db, courseId, aim) } } : {}),
     };
   }
 
@@ -467,6 +493,131 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const source = typeForGeneration(db, r.typeId);
     if (source === null) return null;
     return planOf(courseId, c, r.topicId, r.topicName, source, blocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
+  }
+
+  // ---- the choice in a course with an angle map ----
+  //
+  // Nothing of it is kept in the session: what is owed, due or waiting is worked out from the database each time, so a restart,
+  // a report, a skip or a late diagnosis needs nothing undone. Only a failure to produce lasts as long as this run.
+
+  type Choosing = { input: SelectorInput; materials: Materials; ready: QuestionRow[]; writable: Set<number> };
+
+  /** The history as it is, the ready blocks that may be served by themselves, and the angles a block can be written for now. */
+  function choosing(courseId: number, c: CourseState): Choosing {
+    const materials = materialsOf(db, courseId);
+    const input = selectorInput(db, courseId, now(), materials);
+    // Asked-for blocks are served ahead of the choice, not by it. One on an angle that has left the map fits no target.
+    const ready = readyQuestions(db, courseId).filter((q) => q.skippedAt === null && !q.requested && !figureGone(q));
+    const over = stillOver(c);
+    return { input, materials, ready, writable: new Set(input.angles.filter((a) => a.available && !over && !c.failedAngles.has(a.id)).map((a) => a.id)) };
+  }
+
+  /** The asked-for block to serve now: one still on the map. */
+  function askedFor(courseId: number): QuestionRow | null {
+    const mapped = isMapped(courseId);
+    const here = new Set(anglesOf(db, courseId).map((a) => a.id));
+    return firstShowable(servable(courseId).filter((q) => q.requested && (!mapped || here.has(q.angleId))));
+  }
+
+  /**
+   * The missed blocks whose follow-up must wait, as why they were missed is about to be known: those with a request out, and,
+   * until the student moves on from its feedback, the block just committed with a part not yet explained.
+   */
+  function undecided(courseId: number, c: CourseState, input: SelectorInput, movedOn: boolean): Set<number> {
+    const held = new Set(c.diagnoses.keys());
+    const last = input.blocks.reduce<SelectorInput["blocks"][number] | null>((a, b) =>
+      (a === null || b.at > a.at || (b.at.getTime() === a.at.getTime() && b.questionId > a.questionId) ? b : a), null);
+    if (movedOn || last === null || currentQuestion(db, courseId)) return held;
+    const stored = diagnosesOf(db, last.questionId);
+    if (missedParts(questionById(db, last.questionId)!).some((p) => !stored.has(p.label))) held.add(last.questionId);
+    return held;
+  }
+
+  const answered = (input: SelectorInput, row: QuestionRow): SelectorInput =>
+    assumeRight(input, { questionId: row.id, angleIds: Object.values(partAnglesOfQuestion(db, row.id)), purpose: row.purpose });
+
+  const planAim = (courseId: number, c: CourseState, { input, materials }: Choosing, aim: Aim): Plan | null => {
+    const material = materials.get(input.angles.find((a) => a.id === aim.angleId)!.typeId)!;
+    const { topicId, topicName, source } = material;
+    return planOf(courseId, c, topicId, topicName, source, blocksOfType(db, courseId, source.typeId), levelOf(courseId, topicId), aim);
+  };
+
+  /**
+   * The plan for the first of the next BUFFER blocks that is not ready, or null when all of them are, or nothing is to be
+   * given. The block being answered, and each block before the one planned, is taken to be answered right: a miss changes
+   * what comes next on its own angle, and that is written once it is known.
+   */
+  function planAhead(courseId: number, c: CourseState, movedOn: boolean): Plan | null {
+    const ch = choosing(courseId, c);
+    const held = undecided(courseId, c, ch.input, movedOn);
+    let { input, ready } = ch;
+    const current = currentQuestion(db, courseId);
+    if (current) input = answered(input, current);
+    const asked = askedFor(courseId);
+    if (asked) input = answered(input, asked);
+    for (let ahead = asked ? 1 : 0; ahead < BUFFER; ahead++) {
+      const picked = pickNext(input, { ready, writable: ch.writable, held, passOver: c.skip });
+      if (picked.kind === "write") return planAim(courseId, c, ch, picked.target);
+      if (picked.kind !== "serve") return null;
+      const { row } = picked;
+      ready = ready.filter((q) => q.id !== row.id);
+      input = answered(input, row);
+    }
+    return null;
+  }
+
+  /** The plan for a type the student asked for, on the angle and for the purpose that fit best within it, whatever the focus; null when nothing is left to write on. */
+  function planAsked(courseId: number, c: CourseState, r: Request): Plan | null {
+    const ch = choosing(courseId, c);
+    const current = currentQuestion(db, courseId);
+    const input = { ...(current ? answered(ch.input, current) : ch.input), request: r.typeId };
+    const open = ch.input.angles.filter((a) => a.typeId === r.typeId && a.available);
+    const left = open.filter((a) => !c.failedAngles.has(a.id));
+    const writable = new Set((left.length > 0 ? left : open).map((a) => a.id));
+    const picked = pickNext(input, { ready: [], writable, held: new Set(), passOver: null });
+    return picked.kind === "write" ? planAim(courseId, c, ch, picked.target) : null;
+  }
+
+  /**
+   * Works out afresh why the student is given a block that the choice did not bring: the selector's reason when it would give
+   * this angle for this purpose now, whatever comes before it; else `otherwise`. Stores it and returns the block with it.
+   */
+  function withReason(row: QuestionRow, otherwise: string): QuestionRow {
+    if (!isMapped(row.courseId)) return row;
+    const input = selectorInput(db, row.courseId, now());
+    const all = { ...input, focus: [], angles: input.angles.map((a) => ({ ...a, available: true })) };
+    const aim = [all, { ...all, request: row.typeId }].flatMap(rankTargets).find((t) => t.angleId === row.angleId && t.purpose === row.purpose);
+    return explained(row, aim ?? { reason: otherwise, followUp: false });
+  }
+
+  function explained(row: QuestionRow, { reason, followUp }: Pick<Aim, "reason" | "followUp">): QuestionRow {
+    setReason(db, row.id, { reason, followUp });
+    return { ...row, reason, followUp };
+  }
+
+  /** What comes next in a course with an angle map, once no block is being answered and none asked for is to come. */
+  function nextOnMap(courseId: number, c: CourseState): NextResult {
+    const ch = choosing(courseId, c);
+    const picked: Picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, held: undecided(courseId, c, ch.input, true), passOver: c.skip });
+    if (picked.kind === "serve") {
+      c.skip = null;
+      return serve(courseId, explained(picked.row, picked.target));
+    }
+    if (!c.running && c.failure !== null) return takeFailure(c);
+    if (picked.kind === "idle") {
+      if (stillOver(c) && selectNext(ch.input).kind === "target") return { state: "over ceiling" };
+      if (picked.why === "waiting") return { state: "waiting", until: picked.until!.toISOString() };
+      if (picked.why === "mastered") return { state: "mastered" };
+      return { state: "failed", reason: ch.input.focus.length > 0 ? NO_FOCUSED_TOPIC : NO_TOPIC };
+    }
+    if (picked.kind === "write" && !c.running) {
+      start(courseId, true);
+      if (!c.running) return takeFailure(c);
+    }
+    if (c.preparing) return { state: "preparing", topic: c.preparing.topic, sinceSeconds: secondsSince(c.preparing.since) };
+    // Waiting for the reply about a miss, with nothing else to give.
+    const topicId = ch.input.angles.find((a) => a.id === picked.target.angleId)!.topicId;
+    return { state: "preparing", topic: [...ch.materials.values()].find((m) => m.topicId === topicId)!.topicName, sinceSeconds: 0 };
   }
 
   /** For every topic of the course, its name and the types a question can be produced for now: not excluded, and with an angle that has material left and has not failed this run. */
@@ -572,12 +723,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     else dropRetestCausedBy(db, question.id);
   }
 
-  /** Puts the block's type on the queue or takes off the retest the block caused, by `needsRetest`; returns which. */
-  function applyRetestRule(question: QuestionRow, parts: Feedback["parts"], hint: boolean): boolean {
+  /** Puts the block's type on the queue or takes off the retest the block caused, by `needsRetest`; returns which, for the feedback. Nothing in a course with an angle map. */
+  function applyRetestRule(question: QuestionRow, parts: Feedback["parts"], hint: boolean): Pick<Feedback, "retestQueued"> {
+    if (isMapped(question.courseId)) return {};
     const queued = needsRetest(parts, hint);
     if (queued) queueRetest(db, question.courseId, question.typeId, question.id);
     else dropRetestOf(question);
-    return queued;
+    return { retestQueued: queued };
   }
 
   /**
@@ -589,7 +741,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return db.transaction(() => {
       if (!skipQuestion(db, question.id, now())) return false;
       const helped = withHint({ hint: hintUse(question.block, question.hintsShown), chat: chatOf(db, question.id).some((e) => e.beforeCommit) });
-      if (helped) queueRetest(db, question.courseId, question.typeId, question.id);
+      if (helped && !isMapped(question.courseId)) queueRetest(db, question.courseId, question.typeId, question.id);
       return true;
     })();
   }
@@ -627,11 +779,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   /**
    * Starts one production unless one is running: the requested type when one is waiting, else a waiting retest that has no
    * block yet, else by the focus and the topic rule. A block it produces is stored as ready, and the buffer keeps filling.
+   * With an angle map it is the requested type, else what `planAhead` finds missing, which may be nothing; `movedOn` is
+   * whether the student has asked for the next block.
    */
-  function start(courseId: number): void {
+  function start(courseId: number, movedOn = false): void {
     const c = stateOf(courseId);
     if (c.running) return;
-    c.failure = null;
+    const mapped = isMapped(courseId);
     const asked = c.request;
     c.request = null;
     let chosen: Plan | { none: string } | null;
@@ -639,9 +793,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     let forRetest = false;
     const skipped = c.skip;
     try {
-      const retest = asked ? null : planRetest(courseId, c);
-      forRetest = retest !== null;
-      chosen = asked ? planRequest(courseId, c, asked) : retest ?? plan(courseId, c);
+      if (mapped) {
+        chosen = asked ? planAsked(courseId, c, asked) : planAhead(courseId, c, movedOn);
+        if (chosen === null && !asked) return;
+      } else {
+        const retest = asked ? null : planRetest(courseId, c);
+        forRetest = retest !== null;
+        chosen = asked ? planRequest(courseId, c, asked) : retest ?? plan(courseId, c);
+      }
+      c.failure = null;
     } catch (error) {
       log(`preparing a question failed: ${messageOf(error)}`);
       if (asked) c.requestFailure = SOMETHING_WRONG;
@@ -661,6 +821,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       let again = false;
       // Whether the topic map was replaced while the block was being written. Its ids then say nothing about the new map.
       const mapGone = () => angleKindOf(db, p.angle.id, p.source.typeId) === null;
+      /** Whether the angle left the map meanwhile: a block for it is kept, and is not served by itself. */
+      const offMap = () => isMapped(courseId) && !anglesOf(db, courseId).some((a) => a.id === p.angle.id);
       /** The production gave no block: another angle of the type is tried if one is left, and only then has the type failed. */
       const noBlock = (reason: string): void => {
         if (mapGone()) {
@@ -670,6 +832,18 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           return;
         }
         c.failedAngles.add(p.angle.id);
+        if (mapped && !asked) {
+          c.failedInARow++;
+          if (c.failedInARow < FAILED_IN_A_ROW && planAhead(courseId, c, movedOn) !== null) {
+            log(`no block for angle ${p.angle.id}; the next choice goes on:\n${reason}`);
+            again = true;
+          } else {
+            c.failedInARow = 0;
+            c.failure = reason;
+            c.failedTopicId = p.topicId;
+          }
+          return;
+        }
         const source = typeForGeneration(db, p.source.typeId);
         if (source !== null && openTargets(courseId, c, source, angleMapOf(courseId)).length > 0) {
           log(`no block for angle ${p.angle.id} of question type ${p.source.typeId}; its other angles go on:\n${reason}`);
@@ -690,14 +864,18 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
         const produced = await produceBlock({
           db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
           seed: p.seed, courseId, ask, angle: p.angle, figureUsedBefore: p.figureUsedBefore, ...(p.asked.length > 0 ? { asked: p.asked } : {}),
+          ...(p.aim ? { brief: p.aim.brief } : {}),
         });
         c.overCeiling = false;
         if (produced.served) {
           addQuestion(db, {
             courseId, topicId: p.topicId, typeId: p.source.typeId, angleId: p.angle.id, figureId: produced.figureId, difficulty: p.difficulty, block: produced.served,
             secondsToProduce: produced.attempts.reduce((sum, a) => sum + a.seconds, 0), createdAt: now(), requested: asked !== null,
+            ...(p.aim ? { purpose: p.aim.purpose, reason: p.aim.reason, followUp: p.aim.followUp } : {}),
           });
           c.failedTopicId = null;
+          c.failedInARow = 0;
+          if (asked && offMap()) c.request ??= asked;
           stored = true;
         } else if (produced.figureUsedUp && produced.figureId !== null && !mapGone()) {
           // Nothing new came out of this figure. It is not chosen again, and the type goes on with another figure, with
@@ -763,6 +941,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   function fill(courseId: number): void {
     const c = stateOf(courseId);
     if (c.running || stillOver(c)) return;
+    if (isMapped(courseId)) return start(courseId);
     if (c.request || servable(courseId).length < BUFFER || planRetest(courseId, c) !== null) start(courseId);
   }
 
@@ -806,8 +985,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (c.failure === null) fill(courseId);
       return { state: "block", block: studentBlock(current) };
     }
-    const asked = firstShowable(servable(courseId).filter((q) => q.requested));
-    if (asked) return serve(courseId, asked);
+    const asked = askedFor(courseId);
+    if (asked) return serve(courseId, withReason(asked, ASKED_FOR));
     if (c.requestFailure !== null) {
       const reason = c.requestFailure;
       c.requestFailure = null;
@@ -823,6 +1002,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const r = c.preparing?.requested ? c.preparing : c.request!;
       return { state: "preparing", topic: "topic" in r ? r.topic : r.topicName, sinceSeconds: secondsSince(r.since) };
     }
+    if (isMapped(courseId)) return nextOnMap(courseId, c);
     const due = dueRetest(courseId, c);
     if (due) return serveRetest(courseId, due.row);
     // Ready blocks are not held back for a retest that is not due yet: one of its type may be served before then as an
@@ -866,7 +1046,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (fresh.retest) dropRetest(db, courseId, question.typeId);
       const feedback: Feedback = {
         questionId: question.id, evidence: graded.evidence, parts, level: { topic: topic?.name ?? "", before, after: moved.level },
-        retestQueued: applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}), ...(askedChat ? { chat: true as const } : {}),
+        ...applyRetestRule(question, parts, helped), ...(used ? { hint: used } : {}), ...(askedChat ? { chat: true as const } : {}),
       };
       commitQuestion(db, question.id, answers, feedback, now());
       setLevel(db, courseId, question.topicId, moved.level, moved.streak);
@@ -898,11 +1078,12 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return parts.length + unmarked.length === 0 ? null : { parts, unmarked };
   }
 
-  /** Stored feedback as the page gets it: with the block's diagnosis as it is now. */
-  function withDiagnosis(feedback: Feedback): Feedback {
+  /** Stored feedback as the page gets it: with the block's diagnosis as it is now, and why the block was given. */
+  function forStudent(feedback: Feedback): Feedback {
     const question = questionById(db, feedback.questionId);
-    const diagnosis = question ? diagnosisView(question) : null;
-    return diagnosis ? { ...feedback, diagnosis } : feedback;
+    if (question?.status !== "committed") return feedback;
+    const diagnosis = diagnosisView(question);
+    return { ...feedback, ...(diagnosis ? { diagnosis } : {}), ...(question.reason === null ? {} : { blockReason: question.reason }) };
   }
 
   async function diagnose(courseId: number, questionId: number, lines: Map<string, string>): Promise<DiagnosisView | NotAllowed | BadLabel> {
@@ -931,6 +1112,8 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       }
     }
     await c.diagnoses.get(questionId);
+    // What follows the miss can be written now.
+    if (fresh.length > 0 && isMapped(courseId) && c.failure === null) fill(courseId);
     const after = questionById(db, questionId);
     return (after && diagnosisView(after)) ?? NOT_ALLOWED;
   }
@@ -938,12 +1121,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   function decline(courseId: number, questionId: number, label: string): DiagnosisView | NotAllowed {
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId || diagnosisView(question) === null || !declineDiagnosis(db, questionId, label)) return NOT_ALLOWED;
+    if (stateOf(courseId).failure === null) fill(courseId);
     return diagnosisView(question)!;
   }
 
   async function commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent> {
     const result = await commitOnce(courseId, questionId, answers);
-    return "error" in result ? result : withDiagnosis(result);
+    return "error" in result ? result : forStudent(result);
   }
 
   async function commitOnce(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent> {
@@ -1012,7 +1196,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const stored = question.result as Feedback;
     const part = stored.parts.find((p) => p.label === label);
     if (!part) return NOT_ALLOWED;
-    if (part.selfMarked) return withDiagnosis(stored);
+    if (part.selfMarked) return forStudent(stored);
     const c = stateOf(courseId);
     const result = db.transaction((): Feedback => {
       const parts = stored.parts.map((p) => (p.label === label
@@ -1022,13 +1206,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       // Stored before the replay, which reads each block's evidence from its stored result.
       setQuestionResult(db, questionId, { ...stored, evidence, parts });
       const { before, after } = recomputeLevel(courseId, question.topicId, questionId);
-      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after }, retestQueued: applyRetestRule(question, parts, withHint(stored)) };
+      const feedback: Feedback = { ...stored, evidence, parts, level: { ...stored.level, before, after }, ...applyRetestRule(question, parts, withHint(stored)) };
       setQuestionResult(db, questionId, feedback);
       return feedback;
     })();
     // A retest that has just been queued gets its block prepared.
     if (c.failure === null) fill(courseId);
-    return withDiagnosis(result);
+    return forStudent(result);
   }
 
   function hint(courseId: number, questionId: number, label: string): HintResult | NotCurrent | BadLabel {
@@ -1117,7 +1301,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const c = stateOf(courseId);
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId || question.status === "reported") return NOT_FOUND;
-    if (question.status === "committed") return { state: "done", block: studentBlock(question), feedback: withDiagnosis(question.result as Feedback) };
+    if (question.status === "committed") return { state: "done", block: studentBlock(question), feedback: forStudent(question.result as Feedback) };
     if (question.status === "served") return { state: "block", block: studentBlock(question) };
     if (figureGone(question)) return NOT_FOUND;
     const current = currentQuestion(db, courseId);
@@ -1127,8 +1311,9 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       for (let served = currentQuestion(db, courseId); served; served = currentQuestion(db, courseId)) putBack(served);
       markServed(db, questionId, now());
     })();
+    const given = withReason(question, CHOSEN);
     fill(courseId);
-    return { state: "block", block: studentBlock({ ...question, status: "served" }) };
+    return { state: "block", block: studentBlock({ ...given, status: "served" }) };
   }
 
   function request(courseId: number, typeId: number): NextResult | BadType {
@@ -1166,7 +1351,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const rows = questionsOfCourse(db, courseId);
     const statusOf = (q: QuestionRow) => (q.status === "ready" ? (q.skippedAt === null ? "new" : "skipped")
       : q.status === "served" ? "current" : q.status === "committed" ? "done" : "reported") as QuestionList["topics"][number]["types"][number]["questions"][number]["status"];
-    const waiting = new Set(retestsOf(db, courseId).map((r) => r.typeId));
+    const waiting = new Set(isMapped(courseId) ? [] : retestsOf(db, courseId).map((r) => r.typeId));
     // The retest being answered is not waiting.
     const answering = currentQuestion(db, courseId);
     if (answering?.retest) waiting.delete(answering.typeId);

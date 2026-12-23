@@ -566,8 +566,8 @@ describe("upgrading a database made at version 8", () => {
     const kept = rows(old);
     old.close();
     const db = openDb(path);
-    expect(rows(db)).toEqual(kept);
-    expect(db.pragma("user_version", { simple: true })).toBe(9);
+    expect(rows(db)).toMatchObject(kept);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(diagnosesOf(db, 1).size).toBe(0);
     expect(missesOf(db, 1)).toMatchObject([{ questionId: 1, angleId: 6, state: "open", cause: "unknown" }]);
     db.close();
