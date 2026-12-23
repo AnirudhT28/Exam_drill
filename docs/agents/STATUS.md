@@ -176,12 +176,18 @@ After any withdrawal, a skipped question suppresses quoted last reasons conserva
 
 ### F6
 
-Lead checks at `e33e9c3` passed typecheck, 1,259 tests in 55 files (2 skipped, 0 failed) and web build with the existing chunk warning. Review pending.
+Lead checks at `e33e9c3` passed typecheck, 1,259 tests in 55 files (2 skipped, 0 failed) and web build with the existing chunk warning. Review confirmed all three marks with 0 Critical, 1 Important and 6 Minor findings.
 
 - Diagnosis states 4/4 covered, including decline after reopening. Private text visible before commit 0 occurrences in the page, title, labels or live region.
 - The builder compared 17 legacy steps before and after F6 with 17 identical HTML, focus and title snapshots. This one-off comparison is not part of the suite. The initial map failure message introduced with F2 remains.
 - F2 Minor 5 and both F3 screen findings corrected. Newer map and focus results take priority. Drafts survive in-app navigation and the live region announces the cause without raw maths. Mapped chat and hint notes describe how help affects mastery.
 - Component coverage only. No real browser, phone layout, screen reader or focus checks. Demo mode omits diagnosis.
+
+F6 review, open for fixes
+
+- Important 1. A late report reply can replace newer marking, put an error on the wrong question or request another block after leaving the course.
+- Minor 2–6. A pending focus change can lose keyboard focus, an older response can revert the limit, and out-of-order self-marks and focus changes can leave a stale announcement, list or server selection.
+- Minor 7. Coverage gaps for legacy maths announcements, merged self-marks, repeated commits, list reads and focus replies.
 
 F7 and F8 have no measurements yet. Real-model work is outside this build.
 
@@ -211,4 +217,5 @@ F7 and F8 have no measurements yet. Real-model work is outside this build.
 22. Reviewer — F5 prior objections 2–5 closed, one residual Critical case and one Minor limit.
 23. Back-end — F5 stored explanation fix `9d3cece`, nine regressions passed.
 24. Front-end — F6 screen integration `1134e98` and `e33e9c3`, 30 new tests.
-25. Reviewer — F6 independent review in progress.
+25. Reviewer — F6 marks confirmed with seven findings.
+26. Front-end — F6 late replies and regression fixes in progress.
