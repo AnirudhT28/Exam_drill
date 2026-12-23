@@ -1,5 +1,5 @@
 import type { Ask, AskRequest, Content } from "../llm/ask.js";
-import type { GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../types.js";
+import type { Angle, GenerationSource, StoredFigure, StoredPart, StoredQuestion } from "../types.js";
 import { BLOCK_SCHEMA, type Block, type Difficulty } from "./block.js";
 
 /** Bump when the instructions or schema change in a way that should redo stored blocks. */
@@ -49,13 +49,17 @@ type GenerateArgs = {
   source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; courseId: number;
   /** What the student typed into the side chat on recent blocks of this topic, newest first; absent or empty adds nothing. */
   asked?: string[];
+  /** The angle the block is stored on. Only a mapped one is told to the writer: a whole-type angle says no more than the type. */
+  angle?: Angle;
 };
+
+const ANGLE = "Every part must test this one idea, whatever else the references test; do not name it or announce it in the question";
 
 const ASKED = "What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat)";
 
 /** The request for one new block of the source's question type. */
 export function generateRequest(args: GenerateArgs): AskRequest {
-  const { source, figure, difficulty, avoid, courseId, asked = [] } = args;
+  const { source, figure, difficulty, avoid, courseId, asked = [], angle } = args;
   const sections = [INSTRUCTIONS];
   if (figure) {
     sections.push(WITH_FIGURE);
@@ -75,6 +79,7 @@ export function generateRequest(args: GenerateArgs): AskRequest {
   if (figure) {
     sections.push(`Printed on the figure:\n${list(figure.printed ?? [])}\nWhat the figure shows: ${figure.description ?? ""}`);
   }
+  if (angle?.mapped) sections.push(`${ANGLE}:\n  ${angle.name}: ${angle.description}`);
   if (asked.length > 0) sections.push(`${ASKED}:\n${list(asked.map((a) => a.replace(/\s+/g, " ").trim()))}`);
   sections.push(`Difficulty: ${difficulty}`, `Questions already asked, which you must not repeat:\n${list(avoid)}`);
 

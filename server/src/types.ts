@@ -67,6 +67,8 @@ export type Retest = { typeId: number; topicId: number; questionId: number };
 /** One planned question of a prepared set. `plain` means it is written without a figure from the type's figure-less references. */
 export type SetItem = {
   key: string; topicId: number; typeId: number; figureId: number | null; plain: boolean; difficulty: Difficulty; seed: number;
+  /** The angle it is written for; absent in sets stored before angles, whose questions go on the whole-type angle. */
+  angleId?: number;
   /** Which of the type's references lead the request, so questions of one type in a set start from different ones. */
   turn: number;
   state: "writing" | "checking" | "ready" | "dropped";

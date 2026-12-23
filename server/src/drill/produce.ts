@@ -1,6 +1,6 @@
 import type { Db } from "../db/open.js";
 import { ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
-import type { GenerationSource, StoredFigure } from "../types.js";
+import type { Angle, GenerationSource, StoredFigure } from "../types.js";
 import { parseBlock, type Block, type Difficulty } from "./block.js";
 import { checkBlock } from "./checks.js";
 import { generateBlock, summaryOf } from "./generate.js";
@@ -32,6 +32,8 @@ type Args = {
   figureUsedBefore?: boolean;
   /** What the student asked the side chat on recent blocks of the topic, for the writer; see `generateRequest`. */
   asked?: string[];
+  /** The angle the block is written for; see `generateRequest`. */
+  angle?: Angle;
   onAttempt?: (attempt: Attempt) => void;
 };
 
@@ -40,7 +42,7 @@ type Args = {
  * JSON, ends the attempt; only other errors propagate.
  */
 async function attempt(args: Args): Promise<Attempt> {
-  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask, asked } = args;
+  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask, asked, angle } = args;
   const started = Date.now();
   const result: Attempt = { outcome: "served", reasons: [], block: null, verification: null, judged: [], seconds: 0 };
   const end = (outcome: Outcome, reasons: string[]): Attempt => {
@@ -52,7 +54,7 @@ async function attempt(args: Args): Promise<Attempt> {
   // The request a ReplyNotJson came from.
   let stage: "generate" | "verify" | "judge" = "generate";
   try {
-    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask, ...(asked ? { asked } : {}) }));
+    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask, ...(asked ? { asked } : {}), ...(angle ? { angle } : {}) }));
     if ("problems" in parsed) return end("unparsable", parsed.problems);
     const block = parsed.block;
     result.block = block;

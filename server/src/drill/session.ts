@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
-  addChatExchange, addQuestion, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
+  addChatExchange, addQuestion, anglesOf, angleUses, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
   figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, pointRetest, questionById, questionCount, questionsOfCourse,
   queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
-import type { Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
+import type { Angle, Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
 import { chatReplyOf, chatRequestAfterCommit, chatRequestBeforeCommit, recentChatQuestions, turnsOf, type ChatTurn } from "./chat.js";
 import { chooseMaterial, type Material } from "./figures.js";
@@ -15,7 +15,7 @@ import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
 import { applyEvidence, evidenceOf } from "./level.js";
 import { produceBlock, type Attempt, type Outcome } from "./produce.js";
-import { chooseTopic, chooseType, difficultyFor } from "./schedule.js";
+import { chooseAngle, chooseTopic, chooseType, difficultyFor } from "./schedule.js";
 
 /** The hint rungs of one part the student has been shown, in order, and how many more can be asked for (0 when the part has none). */
 export type ShownHints = { shown: string[]; left: number };
@@ -153,6 +153,8 @@ type Plan = {
   /** Every stored block of the type, shown or not, newest first: a new block must differ from the ones waiting too. */
   earlier: Block[];
   seed: number;
+  /** The one angle the block is written for, fixed here: the block is stored on it even when the map is rebuilt meanwhile. */
+  angle: Angle;
   /** Whether a stored question of the type was already written on the figure. */
   figureUsedBefore: boolean;
   /** What the student asked the side chat on recent blocks of the topic. */
@@ -397,8 +399,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   function planOf(courseId: number, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan | null {
     const material = materialOf(courseId, source);
     if (material === null) return null;
+    const angles = anglesOf(db, courseId).filter((a) => a.typeId === source.typeId);
+    const uses = angleUses(db, courseId);
+    const angleId = chooseAngle(angles.map((a) => ({ angleId: a.id, uses: uses.get(a.id) ?? 0 })));
     return {
-      topicId, topicName, source: material.source, figure: material.figure, difficulty: difficultyFor(level), earlier,
+      angle: angles.find((a) => a.id === angleId)!, topicId, topicName, source: material.source, figure: material.figure, difficulty: difficultyFor(level), earlier,
       seed: questionCount(db, courseId) + source.typeId,
       figureUsedBefore: material.figure !== null && (figureUses(db, courseId, source.typeId).get(material.figure.id) ?? 0) > 0,
       asked: recentChatQuestions(db, courseId, topicId),
@@ -606,12 +611,12 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       try {
         const produced = await produceBlock({
           db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
-          seed: p.seed, courseId, ask, figureUsedBefore: p.figureUsedBefore, ...(p.asked.length > 0 ? { asked: p.asked } : {}),
+          seed: p.seed, courseId, ask, angle: p.angle, figureUsedBefore: p.figureUsedBefore, ...(p.asked.length > 0 ? { asked: p.asked } : {}),
         });
         c.overCeiling = false;
         if (produced.served) {
           addQuestion(db, {
-            courseId, topicId: p.topicId, typeId: p.source.typeId, figureId: produced.figureId, difficulty: p.difficulty, block: produced.served,
+            courseId, topicId: p.topicId, typeId: p.source.typeId, angleId: p.angle.id, figureId: produced.figureId, difficulty: p.difficulty, block: produced.served,
             secondsToProduce: produced.attempts.reduce((sum, a) => sum + a.seconds, 0), createdAt: now(), requested: asked !== null,
           });
           c.failedTopicId = null;

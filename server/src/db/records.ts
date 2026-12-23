@@ -321,6 +321,11 @@ export function pastAnglesOf(db: Db, typeId: number): Array<{ id: number; name: 
     .all(typeId) as Array<{ id: number; name: string; description: string }>;
 }
 
+/** Whether the angle is, or has been, one of the question type's. */
+export function isAngleOf(db: Db, angleId: number, typeId: number): boolean {
+  return db.prepare("SELECT 1 FROM angle WHERE id = ? AND type_id = ?").get(angleId, typeId) !== undefined;
+}
+
 /** The one angle of every reference part whose question has a type: the mapped one, or its type's whole-type angle. */
 export function partAnglesOf(db: Db, courseId: number): Array<{ partId: number; angleId: number }> {
   return db.prepare(

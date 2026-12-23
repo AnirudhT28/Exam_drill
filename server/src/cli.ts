@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { openDb } from "./db/open.js";
 import { courseByName } from "./db/records.js";
+import { AngleMapRejected, buildAngles } from "./ingest/angles.js";
 import { exportSpikeShape } from "./ingest/export.js";
 import { ingestCourse } from "./ingest/pipeline.js";
-import { isCeiling, makeAsk, setCeiling } from "./llm/ask.js";
+import { isCeiling, makeAsk, OverCeiling, setCeiling } from "./llm/ask.js";
 import { folderNameOf, runGentest } from "./measure/gentest.js";
 
 const USAGE = `\
@@ -12,6 +13,7 @@ usage:
   npm run ingest -- --course "<name>" <blank.pdf>... [--pair <blank.pdf>=<solution.pdf>]... [--data <dir>]
   npm run export -- --course "<name>" --out <file> [--data <dir>]
   npm run gentest -- --course "<name>" [--types 6] [--per-type 4] [--type-ids 3,7,9] [--plant] [--out <dir>] [--data <dir>]
+  npx tsx server/src/cli.ts angles --course "<name>" [--data <dir>]
   npm run ceiling -- <dollars> [--data <dir>]`;
 
 type Args = {
@@ -117,6 +119,26 @@ async function main(argv: string[]): Promise<number> {
     writeFileSync(out, `${JSON.stringify(exportSpikeShape(db, course.id), null, 2)}\n`);
     console.log(`wrote ${out}`);
     return 0;
+  }
+
+  if (command === "angles") {
+    if (args.files.length > 0) throw new UsageError("angles takes no files");
+    const dbPath = join(dataDir, "exam-drill.sqlite");
+    const db = existsSync(dbPath) ? openDb(dbPath) : null;
+    const course = db && courseByName(db, args.course);
+    if (!db || !course) {
+      console.error(`no course named "${args.course}" in ${dataDir}`);
+      return 1;
+    }
+    try {
+      const report = await buildAngles(db, course.id, makeAsk(db), (line) => console.log(line));
+      console.log(JSON.stringify(report, null, 2));
+      return 0;
+    } catch (error) {
+      if (!(error instanceof AngleMapRejected) && !(error instanceof OverCeiling)) throw error;
+      console.error(`the angle map was not stored: ${error.message}`);
+      return 1;
+    }
   }
 
   if (command === "gentest") {

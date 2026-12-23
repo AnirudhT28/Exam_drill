@@ -27,6 +27,13 @@ export function chooseTopic(topics: TopicState[], lastTopicId: number | null): n
   return best ? best.topicId : null;
 }
 
+/** The angle with the fewest questions written for it; the first of those that tie. */
+export function chooseAngle(angles: Array<{ angleId: number; uses: number }>): number {
+  const first = angles[0];
+  if (!first) throw new Error("no angles to choose from");
+  return angles.reduce((best, a) => (a.uses < best.uses ? a : best), first).angleId;
+}
+
 /** The type served least; ties by more references, then lower id. */
 export function chooseType(types: Array<{ typeId: number; references: number; servedCount: number }>): number {
   const sorted = [...types].sort((a, b) => a.servedCount - b.servedCount || b.references - a.references || a.typeId - b.typeId);
