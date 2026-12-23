@@ -4,7 +4,11 @@ export type Kind = "choice" | "value" | "expression" | "self_marked";
 export type Difficulty = "easy" | "exam" | "stretch";
 
 export type Course = { id: number; name: string; topics: number; questions: number };
-export type MapTopic = { topicId: number; name: string; share: number; level: number };
+export type MapTopic = {
+  topicId: number; name: string; share: number; level: number;
+  /** How many of the topic's angles are mastered, of all it has. Absent in a course without an angle map. */
+  mastery?: { mastered: number; total: number };
+};
 /** `focus` holds the topic ids the student chose to drill; empty means every topic. */
 export type CourseMap = { topics: MapTopic[]; spentThisMonth: number; ceiling: number; focus: number[] };
 

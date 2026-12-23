@@ -363,6 +363,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
   const [note, setNote] = useState<string | null>(notice ?? null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [map, setMap] = useState<CourseMap | null>(null);
+  const [mapFailed, setMapFailed] = useState(false);
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
   const [skipping, setSkipping] = useState(false);
@@ -393,6 +394,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
       if (alive.current) setMap(m);
       return m;
     } catch {
+      if (alive.current) setMapFailed(true);
       return null;
     }
   }, [api, course.id]);
@@ -777,7 +779,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
             <button type="button" className="sidetab" aria-pressed={side === "chat"} onClick={() => chooseSide("chat")}>Chat</button>
           </div>
           <SkillMap
-            map={map} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
+            map={map} failed={mapFailed} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
             onFocus={(ids) => void changeFocus(ids)} focusProblem={focusProblem}
           />
           {onPage ? (

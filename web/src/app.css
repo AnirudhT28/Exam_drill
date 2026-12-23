@@ -209,6 +209,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .map td { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); vertical-align: baseline; }
 .map td.n { font-variant-numeric: lining-nums tabular-nums; color: var(--quiet); padding-left: 8px; white-space: nowrap; }
 .map td.lv { white-space: nowrap; padding-left: 8px; font-variant-numeric: lining-nums tabular-nums; }
+.map .angles { display: block; font-size: var(--t-xs); line-height: 16px; font-weight: 400; color: var(--quiet); }
 .map tr.here td { font-weight: 600; }
 .map tr.here td:first-child { box-shadow: inset 2px 0 0 var(--pen); padding-left: 8px; }
 .map .spendline { margin: calc(var(--u) * 2) 0 0; font: 400 var(--t-xs)/16px var(--sans); color: var(--quiet); font-variant-numeric: lining-nums tabular-nums; }
