@@ -6,8 +6,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
-| F3 Diagnosis | In progress | `9b03781..fc29dac` |
-| F4 Selection | Not started | — |
+| F3 Diagnosis | Done | `9b03781..2e9ec36` |
+| F4 Selection | In progress | — |
 | F5 Progress | Not started | — |
 | F6 Screens | Not started | — |
 | F7 Simulation | Not started | — |
@@ -49,6 +49,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 
 - Wait for self-marks and require explicit submission to avoid freezing empty lines by accident. Next stays available. Leaving the screen discards unsent explanation drafts.
 - On a lost response allow the page to rejoin the original request. A later self-mark in another tab can supply a line but cannot trigger a second paid diagnosis.
+
+- Require equal normalized descriptions for recurring mistakes. This protects differences in formulas and qualifiers but can undercount equivalent notation and paraphrases. The article “a” can still be confused with a variable.
 
 ## Marks and review
 
@@ -114,7 +116,7 @@ Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped,
 
 F3 review
 
-- Important, recurrence mark failed on all 5 counterexamples. Four pairs of distinct formulas or inequalities merged into 1 group of 2 each. Three circle descriptions yielded 1 or 2 groups depending on order. Fix in progress.
+- Important, recurrence mark failed on all 5 counterexamples. Four pairs of distinct formulas or inequalities merged into 1 group of 2 each. Three circle descriptions yielded 1 or 2 groups depending on order. Closed by `2e9ec36`. All 5 cases now separate. All 6 circle permutations give three singletons. All 120 five-item permutations give counts of 1, 2 and 2. Lead checks passed typecheck, 951 tests (2 skipped, 0 failed) and web build with the chunk warning.
 - Minor, F6 to preserve unsent drafts through navigation and avoid announcing raw TeX in the live region.
 
 F4 through F8 have no measurements yet. Real-model work is outside this build.
@@ -131,4 +133,5 @@ F4 through F8 have no measurements yet. Real-model work is outside this build.
 8. Back-end — F3 diagnosis and storage, `af2bc48` and `a58ed54`. 47 new server tests.
 9. Front-end — F3 feedback and component tests, `568f3f1` and `fc29dac`.
 10. Reviewer — F3 identified five false merges and two screen issues.
-11. Back-end — F3 recurring mistake fix in progress.
+11. Back-end — F3 recurrence regressions `a16fbb7` and fix `2e9ec36`, Important finding closed.
+12. Back-end — F4 pure selector and tests in progress.
