@@ -9,8 +9,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
 | F4 Selection | Done | `e1f1714..ebb02c3` |
 | F5 Progress | Done | `96a120f..9d3cece` |
-| F6 Screens | In progress | `546ea31..e33e9c3` |
-| F7 Simulation | Not started | — |
+| F6 Screens | Done | `546ea31..3cd3339` |
+| F7 Simulation | In progress | — |
 | F8 Budgeted check | Not started | — |
 
 ## Decisions
@@ -183,11 +183,15 @@ Lead checks at `e33e9c3` passed typecheck, 1,259 tests in 55 files (2 skipped, 0
 - F2 Minor 5 and both F3 screen findings corrected. Newer map and focus results take priority. Drafts survive in-app navigation and the live region announces the cause without raw maths. Mapped chat and hint notes describe how help affects mastery.
 - Component coverage only. No real browser, phone layout, screen reader or focus checks. Demo mode omits diagnosis.
 
-F6 review, open for fixes
+F6 review, all seven closed in `3cd3339`
 
 - Important 1. A late report reply can replace newer marking, put an error on the wrong question or request another block after leaving the course.
 - Minor 2–6. A pending focus change can lose keyboard focus, an older response can revert the limit, and out-of-order self-marks and focus changes can leave a stale announcement, list or server selection.
 - Minor 7. Coverage gaps for legacy maths announcements, merged self-marks, repeated commits, list reads and focus replies.
+
+Late reports now clear only the original drafts, never advance another question and avoid new requests after unmount. Failed late reports are silent. Focus writes are serialized per course within a window. Lost replies can delay subsequent saves and separate windows still act independently. The tally, list, limit and keyboard focus have regression tests.
+
+Lead rerun passed typecheck, 1,277 tests in 55 files (2 skipped, 0 failed) and web build with the chunk warning. The builder saw a single unreproduced failure before edits, likely in the preview ordering test in nextQuestion.test.ts. That test passed 3/3 additional isolated lead reruns. The original failure detail was not captured.
 
 F7 and F8 have no measurements yet. Real-model work is outside this build.
 
@@ -218,4 +222,5 @@ F7 and F8 have no measurements yet. Real-model work is outside this build.
 23. Back-end — F5 stored explanation fix `9d3cece`, nine regressions passed.
 24. Front-end — F6 screen integration `1134e98` and `e33e9c3`, 30 new tests.
 25. Reviewer — F6 marks confirmed with seven findings.
-26. Front-end — F6 late replies and regression fixes in progress.
+26. Front-end — F6 late replies and regression fixes `3cd3339`, 18 more tests passed.
+27. Quality — F7 measurement and seeded simulation in progress.
