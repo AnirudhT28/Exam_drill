@@ -265,9 +265,17 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json({ ...result, ...setOf(opts.sets, id) }, result.error === "over ceiling" ? 402 : 409);
   });
 
+  /**
+   * The question to show now. `?diagnose=<questionId>` is for the Next button of a question's feedback alone, never a load or a
+   * poll: the student moves on from that question without a line, and why it was missed may be worked out from the choice
+   * made. The server decides from what is stored whether to; an id it has no use for changes nothing of the answer.
+   */
   api.post("/courses/:id/next", (c) => {
     const id = courseOf(c);
-    return id === null ? notFound(c) : c.json(forPage(session.next(id)));
+    if (id === null) return notFound(c);
+    const leaving = c.req.query("diagnose");
+    if (leaving !== undefined && !(/^[1-9]\d*$/.test(leaving) && Number.isSafeInteger(Number(leaving)))) throw new BadBody("diagnose must be a question id");
+    return c.json(forPage(session.next(id, leaving === undefined ? undefined : Number(leaving))));
   });
 
   api.post("/courses/:id/skip-topic", (c) => {

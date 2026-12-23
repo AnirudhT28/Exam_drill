@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addQuestion, anglesOf, latestSet, mapOf, questionById, questionsOfCourse, readyQuestions, retestsOf, setFocus, setLevel, setTypeExcluded,
+  addQuestion, anglesOf, diagnosesOf, latestSet, mapOf, questionById, questionsOfCourse, readyQuestions, retestsOf, setFocus, setLevel, setTypeExcluded,
   storeAngles, typeForGeneration, typeShares,
 } from "../src/db/records.js";
+import type { Part } from "../src/drill/block.js";
+import { mistakesOf } from "../src/drill/diagnose.js";
 import { evidenceOfCourse } from "../src/drill/evidence.js";
 import { generateRequest, kindsFor } from "../src/drill/generate.js";
 import { selectorInput } from "../src/drill/choose.js";
@@ -978,6 +980,323 @@ describe("what the progress view says is next", () => {
   it("is nothing in a course with no angle map", async () => {
     const w = await world({ mapped: false });
     expect(w.session.upcoming(w.courseId)).toBeNull();
+  });
+});
+
+/** The routes of a server of its own over the world's database. */
+function serverOf(w: World) {
+  const app = makeApp(w.db, w.model.ask, { now: w.now, log: (l) => w.logs.push(l) });
+  const post = async (path: string, body: unknown = {}, course = w.courseId) => {
+    const res = await app.request(`/api/courses/${course}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, json: await res.json() as Record<string, any> };
+  };
+  /** Presses Next with `query`, then polls with a bare request until there is something other than a wait. */
+  const block = async (query = ""): Promise<StudentBlock> => {
+    let r = await post(`/next${query}`);
+    for (let i = 0; i < 400 && r.json.state === "preparing"; i++) {
+      await new Promise((go) => setTimeout(go, 1));
+      r = await post("/next");
+    }
+    if (r.json.state !== "block") throw new Error(JSON.stringify(r.json));
+    return r.json.block as StudentBlock;
+  };
+  return { post, block };
+}
+type Server = ReturnType<typeof serverOf>;
+
+const TOOK_FIRST = "SECRET-TOOK took the first change alone";
+
+/** Stores a plain question on the angle with one choice part, whose first choice is wrong, and any more parts. */
+function storeChoice(w: World, key: string, mistake: string | null = TOOK_FIRST, more: Part[] = []): number {
+  const id = w.store(key, "first");
+  const c: Part = { kind: "choice", label: "c", prompt: "Pick one.", steps: ["KEY-STEP"], decidingStep: "KEY-STEP", choices: ["one", "two", "three"], correct: 1, mistakes: [mistake, null, "other"] };
+  w.db.prepare("UPDATE question SET block_json = ? WHERE id = ?").run(JSON.stringify({ setup: `Case ${id}: choose.`, parts: [c, ...more] }), id);
+  w.db.prepare("DELETE FROM question_part_angle WHERE question_id = ?").run(id);
+  for (const label of ["c", ...more.map((p) => p.label)]) w.db.prepare("INSERT INTO question_part_angle (question_id, label, angle_id) VALUES (?, ?, ?)").run(id, label, w.row(id).angleId);
+  return id;
+}
+
+/** Serves the stored question by its turn and commits it with the wrong choice. */
+async function missChoice(w: World, s: Server, id: number, choice = 0) {
+  expect((await s.block()).questionId).toBe(id);
+  w.time.ms += 60_000;
+  const { status, json } = await s.post("/commit", { questionId: id, answers: [{ label: "c", choice }] });
+  expect(status).toBe(200);
+  return json as unknown as Feedback;
+}
+
+const requestsMade = (w: World) => w.model.steps.filter((s) => s === "diagnose").length;
+/** Lets what has just been started or released run to its end. */
+const settled = () => new Promise((go) => setTimeout(go, 20));
+
+/** Holds every diagnosis request until the function returned is called. */
+function holdDiagnosis(w: World): () => void {
+  let release = () => {};
+  w.model.hold = { step: "diagnose", until: new Promise<void>((go) => (release = go)) };
+  return release;
+}
+
+/** Leaves the first angle as the only one a question can be on. */
+async function onlyOneAngle() {
+  const w = await world({ focus: [0] });
+  setTypeExcluded(w.db, w.typeOf("solve-time"), true);
+  storeOnly(w, S);
+  return w;
+}
+
+describe("moving on from a miss with a named mistake and no line", () => {
+  it("has the cause worked out without waiting, once, and the follow-up, the mistakes and the writer have it", async () => {
+    const w = await world();
+    const s = serverOf(w);
+    const id = storeChoice(w, S);
+    const feedback = await missChoice(w, s, id);
+    expect(feedback.diagnosis?.parts).toMatchObject([{ label: "c", state: "open" }]);
+    await settled();
+    expect(requestsMade(w)).toBe(0);
+    const release = holdDiagnosis(w);
+    w.model.why = { cause: "setup" };
+
+    // Both answers come while the request is still out.
+    const [first, twice] = await Promise.all([s.post(`/next?diagnose=${id}`), s.post(`/next?diagnose=${id}`)]);
+    expect([first.status, twice.status]).toEqual([200, 200]);
+    expect(JSON.stringify([first.json, twice.json])).not.toMatch(/SECRET|KEY-|cause|reason/);
+    expect(requestsMade(w)).toBe(1);
+    expect([...diagnosesOf(w.db, id)]).toMatchObject([["c", { state: "waiting", line: "", asked: true }]]);
+    const other = await s.block(`?diagnose=${id}`);
+    expect(w.aim(w.row(other.questionId))).toEqual([R, "first"]);
+    release();
+    await settled();
+    expect(diagnosesOf(w.db, id).get("c")).toMatchObject({ state: "done", cause: "setup", description: TOOK_FIRST });
+    expect(mistakesOf(w.db, w.courseId)).toMatchObject([{ angleId: w.angle(S).id, cause: "setup", description: TOOK_FIRST, count: 1 }]);
+
+    const n = Number(/^Case (\d+)/.exec(other.setup)![1]);
+    await s.post("/commit", { questionId: other.questionId, answers: ["a", "b"].map((label, i) => ({ label, text: String(n * 7 + i) })) });
+    const followUp = await s.block(`?diagnose=${other.questionId}`);
+    expect(followUp.followUp).toBe(true);
+    expect(w.row(followUp.questionId)).toMatchObject({ angleId: w.angle(S).id, purpose: "setup", reason: expect.stringContaining(TOOK_FIRST) as string });
+    expect(w.model.written.filter((t) => t.includes(`  ${nameOfKey(S)}: `))).toEqual([expect.stringContaining(TOOK_FIRST)]);
+    expect(requestsMade(w)).toBe(1);
+  });
+
+  it("goes on, with the cause unknown, when the request fails", async () => {
+    const w = await world();
+    const s = serverOf(w);
+    const id = storeChoice(w, S);
+    await missChoice(w, s, id);
+    w.model.why = { cause: "setup", description: "x".repeat(1000) };
+    expect(w.aim(w.row((await s.block(`?diagnose=${id}`)).questionId))).toEqual([R, "first"]);
+    await settled();
+    expect(diagnosesOf(w.db, id).get("c")).toMatchObject({ state: "failed", cause: "unknown" });
+    await s.post(`/next?diagnose=${id}`);
+    expect(requestsMade(w)).toBe(1);
+  });
+
+  const selfMarked: Part = { kind: "self_marked", label: "w", prompt: "Explain.", answer: "KEY", steps: ["KEY-STEP"], decidingStep: "KEY-STEP" };
+  /** Each leaves things so that Next with the id returned must ask nothing about it. */
+  const none: Array<[string, (w: World, s: Server) => Promise<string>]> = [
+    ["no id is given, as on a load or a poll", async (w, s) => { await missChoice(w, s, storeChoice(w, S)); return ""; }],
+    ["the wrong choice has no named mistake", async (w, s) => { const id = storeChoice(w, S, null); await missChoice(w, s, id); return `?diagnose=${id}`; }],
+    ["no choice was made", async (w, s) => { const id = storeChoice(w, S); await missChoice(w, s, id, 9); return `?diagnose=${id}`; }],
+    ["nothing was missed", async (w, s) => { const id = storeChoice(w, S); await missChoice(w, s, id, 1); return `?diagnose=${id}`; }],
+    ["a part is still to be marked by the student", async (w, s) => { const id = storeChoice(w, S, TOOK_FIRST, [selfMarked]); await missChoice(w, s, id); return `?diagnose=${id}`; }],
+    ["the question was reported", async (w, s) => { const id = storeChoice(w, S); await missChoice(w, s, id); await s.post("/report", { questionId: id }); return `?diagnose=${id}`; }],
+    ["another block has been committed since", async (w, s) => {
+      const id = storeChoice(w, S);
+      await missChoice(w, s, id);
+      const other = await s.block();
+      w.time.ms += 60_000;
+      await s.post("/commit", { questionId: other.questionId, answers: [] });
+      return `?diagnose=${id}`;
+    }],
+    ["another block has been committed since, and reported", async (w, s) => {
+      const id = storeChoice(w, S);
+      await missChoice(w, s, id);
+      const other = await s.block();
+      w.time.ms += 60_000;
+      await s.post("/commit", { questionId: other.questionId, answers: [] });
+      await s.post("/report", { questionId: other.questionId });
+      return `?diagnose=${id}`;
+    }],
+    ["the next block is being answered", async (w, s) => { const id = storeChoice(w, S); await missChoice(w, s, id); await s.block(); return `?diagnose=${id}`; }],
+    ["the question is not committed", async (w, s) => { const id = storeChoice(w, S); expect((await s.block()).questionId).toBe(id); return `?diagnose=${id}`; }],
+    ["there is no such question", async (w, s) => { await missChoice(w, s, storeChoice(w, S)); return "?diagnose=99999"; }],
+    ["the question was given before the course had a map", async (w, s) => {
+      const id = storeChoice(w, S);
+      await missChoice(w, s, id);
+      w.db.prepare("UPDATE question SET reason = NULL WHERE id = ?").run(id);
+      return `?diagnose=${id}`;
+    }],
+    ["the angle missed has left the map", async (w, s) => {
+      const id = storeChoice(w, S);
+      await missChoice(w, s, id);
+      w.db.prepare("UPDATE angle SET kind = 'retired' WHERE id = ?").run(w.angle(S).id);
+      return `?diagnose=${id}`;
+    }],
+  ];
+  it.each(none)("asks nothing when %s, and still answers", async (_, arrange) => {
+    const w = await world();
+    const s = serverOf(w);
+    const query = await arrange(w, s);
+    const stored = w.db.prepare("SELECT * FROM diagnosis").all();
+    expect((await s.post(`/next${query}`)).status).toBe(200);
+    expect((await s.block(query)).questionId).toBeGreaterThan(0);
+    await settled();
+    expect(requestsMade(w)).toBe(0);
+    expect(w.db.prepare("SELECT * FROM diagnosis").all()).toEqual(stored);
+  });
+
+  it("asks nothing more once the student has submitted, with or without a line, or declined", async () => {
+    const w = await world();
+    const s = serverOf(w);
+    const id = storeChoice(w, S);
+    await missChoice(w, s, id);
+    w.model.why = { cause: "slip" };
+    await s.post("/diagnose", { questionId: id, lines: { c: "my own words" } });
+    await s.post("/diagnose/decline", { questionId: id, label: "c" });
+    await s.block(`?diagnose=${id}`);
+    await settled();
+    expect(requestsMade(w)).toBe(1);
+    expect(diagnosesOf(w.db, id).get("c")).toMatchObject({ state: "declined", cause: "unknown", line: "my own words" });
+  });
+
+  it("asks nothing about another course's question, a course's from before its map, or in a course with none", async () => {
+    const w = await world();
+    const s = serverOf(w);
+    const id = storeChoice(w, S);
+    await missChoice(w, s, id);
+    const other = await world({ db: w.db, name: "Other", prefix: 500 });
+    expect((await s.post(`/next?diagnose=${id}`, {}, other.courseId)).status).toBe(200);
+
+    const plain = await world({ mapped: false });
+    const p = serverOf(plain);
+    const block = await p.block();
+    plain.db.prepare("UPDATE question SET block_json = ? WHERE id = ?").run(JSON.stringify(w.row(id).block), block.questionId);
+    await p.post("/commit", { questionId: block.questionId, answers: [{ label: "c", choice: 0 }] });
+    expect((await p.post(`/next?diagnose=${block.questionId}`)).status).toBe(200);
+    // Put aside, so that nothing but its age keeps the question from being asked about.
+    await settled();
+    await buildAngles(plain.db, plain.courseId, async (r) => fixtureReply(r));
+    plain.db.prepare("DELETE FROM question WHERE id != ?").run(block.questionId);
+    expect((await p.post(`/next?diagnose=${block.questionId}`)).status).toBe(200);
+    await settled();
+    expect([requestsMade(w), requestsMade(other), requestsMade(plain)]).toEqual([0, 0, 0]);
+    expect(plain.db.prepare("SELECT * FROM diagnosis").all()).toEqual([]);
+  });
+
+  it.each(["", "x", "1.5", "-1", "1e3", "0x1", " 1", "99999999999999999999"])("refuses the id %j", async (id) => {
+    const w = await world();
+    expect((await serverOf(w).post(`/next?diagnose=${encodeURIComponent(id)}`)).status).toBe(400);
+    expect(w.model.steps).toEqual([]);
+  });
+});
+
+describe("a request about a miss that gets no reply", () => {
+  const second: Part = { kind: "choice", label: "d", prompt: "And here.", steps: ["KEY-STEP"], decidingStep: "KEY-STEP", choices: ["one", "two"], correct: 1, mistakes: [TOOK_FIRST, null] };
+  /** Misses both parts of a question on the only angle there is and moves on, with the request held. */
+  async function stalled() {
+    const w = await onlyOneAngle();
+    const s = serverOf(w);
+    const id = storeChoice(w, S, TOOK_FIRST, [second]);
+    await s.block();
+    await s.post("/commit", { questionId: id, answers: [{ label: "c", choice: 0 }, { label: "d", choice: 0 }] });
+    const release = holdDiagnosis(w);
+    w.model.why = { cause: "method" };
+    const since = w.time.ms;
+    expect((await s.post(`/next?diagnose=${id}`)).json).toEqual({ state: "preparing", topic: w.topics[0]!.name, sinceSeconds: 0 });
+    return { w, s, id, release, since };
+  }
+
+  it("holds the only follow-up for 15 seconds and no longer, and a late reply changes nothing of the block given", async () => {
+    const { w, s, id, release, since } = await stalled();
+    w.time.ms = since + 14_999;
+    expect((await s.post("/next")).json).toEqual({ state: "preparing", topic: w.topics[0]!.name, sinceSeconds: 14 });
+    await settled();
+    expect(w.model.written).toEqual([]);
+    w.time.ms = since + 15_000;
+    const block = await s.block();
+    const given = w.row(block.questionId);
+    expect(given).toMatchObject({ angleId: w.angle(S).id, purpose: "variation", followUp: true });
+    expect(diagnosesOf(w.db, id).get("c")).toMatchObject({ state: "waiting" });
+    release();
+    await settled();
+    expect(diagnosesOf(w.db, id).get("c")).toMatchObject({ state: "done", cause: "method" });
+    expect(w.row(block.questionId)).toEqual(given);
+    expect((await s.post(`/next?diagnose=${id}`)).json).toEqual({ state: "block", block });
+    expect(JSON.stringify(block)).not.toMatch(/SECRET|reason|cause|purpose|variation|KEY-/);
+    expect(requestsMade(w)).toBe(1);
+  });
+
+  it("is what the progress view says too, before and after the 15 seconds", async () => {
+    const w = await onlyOneAngle();
+    const missed = await w.block();
+    await w.commit(missed, false);
+    holdDiagnosis(w);
+    void w.session.diagnose(w.courseId, missed.questionId, new Map([["a", "x"]]));
+    w.time.ms += 14_999;
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "deciding" });
+    w.time.ms += 1;
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: true });
+    expect((await w.block()).followUp).toBe(true);
+  });
+
+  it("holds nothing once every part waiting is declined, and the late reply brings no cause back", async () => {
+    const { w, s, id, release } = await stalled();
+    await s.post("/diagnose/decline", { questionId: id, label: "c" });
+    await settled();
+    expect((await s.post("/next")).json.state).toBe("preparing");
+    await settled();
+    expect(w.model.written).toEqual([]);
+    await s.post("/diagnose/decline", { questionId: id, label: "d" });
+    const block = await s.block();
+    expect(w.row(block.questionId)).toMatchObject({ purpose: "variation", followUp: true });
+    release();
+    await settled();
+    expect([...diagnosesOf(w.db, id).values()].map((d) => [d.state, d.cause])).toEqual([["declined", "unknown"], ["declined", "unknown"]]);
+    expect(mistakesOf(w.db, w.courseId)).toEqual([]);
+    expect(requestsMade(w)).toBe(1);
+  });
+
+  it("holds nothing once the question is reported", async () => {
+    const { w, s, id, release } = await stalled();
+    await s.post("/report", { questionId: id });
+    const block = await s.block();
+    expect(w.row(block.questionId)).toMatchObject({ purpose: "first", followUp: false });
+    release();
+    await settled();
+    expect(mistakesOf(w.db, w.courseId)).toEqual([]);
+  });
+
+  it("lets other work go first for as long as there is some", async () => {
+    const w = await world();
+    const missed = await w.block();
+    await w.commit(missed, false);
+    holdDiagnosis(w);
+    void w.session.diagnose(w.courseId, missed.questionId, new Map([["a", "x"]]));
+    for (let i = 0; i < 3; i++) {
+      w.time.ms += 20_000;
+      const block = await w.block();
+      expect(w.row(block.questionId).angleId).not.toBe(w.angle(S).id);
+      await w.commit(block, true);
+    }
+  });
+});
+
+describe("feedback from before the course had a map", () => {
+  it("does not speak of a retest once there is one, on opening it or marking a part of it, and is as it was until then", async () => {
+    const w = await world({ mapped: false });
+    const block = await w.block();
+    const stored = w.row(block.questionId).block;
+    w.db.prepare("UPDATE question SET block_json = ? WHERE id = ?").run(JSON.stringify({
+      ...stored, parts: [stored.parts[0]!, { kind: "self_marked", label: "b", prompt: "Explain.", answer: "KEY", steps: ["KEY-STEP"], decidingStep: "KEY-STEP" }],
+    }), block.questionId);
+    await w.commit(block, false);
+    const feedback = () => (w.session.open(w.courseId, block.questionId) as { feedback: Feedback }).feedback;
+    expect(feedback().retestQueued).toBe(true);
+    await w.session.idle();
+    await buildAngles(w.db, w.courseId, async (r) => fixtureReply(r));
+    expect(feedback()).not.toHaveProperty("retestQueued");
+    expect(w.session.selfMark(w.courseId, block.questionId, "b", false)).not.toHaveProperty("retestQueued");
+    expect(w.session.selfMark(w.courseId, block.questionId, "b", false)).not.toHaveProperty("retestQueued");
   });
 });
 

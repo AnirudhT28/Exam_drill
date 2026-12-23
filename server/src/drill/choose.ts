@@ -78,6 +78,8 @@ export type Supply = {
   writable: Set<number>;
   /** Missed questions whose follow-up must not be given yet, by id. */
   held: Set<number>;
+  /** Those of `held` that have waited long enough: their follow-up is given when nothing else can be. */
+  overdue?: Set<number>;
   /** A topic left out unless nothing else can be given. */
   passOver: number | null;
 };
@@ -88,14 +90,14 @@ export type Supply = {
  * waiting for it does not wait for ever.
  */
 export function pickNext(input: SelectorInput, supply: Supply): Picked {
-  const { ready, writable, held, passOver } = supply;
+  const { ready, writable, held, overdue, passOver } = supply;
   const attempt = (skipTopic: number | null): Picked => {
     let left: SelectorInput = {
       ...input, angles: input.angles.map((a) => ({ ...a, available: a.topicId !== skipTopic && (writable.has(a.id) || ready.some((q) => q.angleId === a.id)) })),
     };
     for (;;) {
       const targets = rankTargets(left);
-      const target = targets.find((t) => t.owed === null || !held.has(t.owed.questionId));
+      const target = targets.find((t) => t.owed === null || !held.has(t.owed.questionId)) ?? targets.find((t) => overdue?.has(t.owed!.questionId));
       if (!target) return targets[0] ? { kind: "held", target: targets[0] } : (selectNext(left) as Idle);
       const row = ready.find((q) => q.angleId === target.angleId && q.purpose === target.purpose);
       if (row) return { kind: "serve", target, row };

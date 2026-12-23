@@ -140,8 +140,13 @@ type NotFound = { error: "not found" };
 type BadType = { error: "bad type" };
 type BadLabel = { error: "bad label" };
 export type Session = {
-  /** The block to show now, or why there is none. Never waits on a model request and never throws for a model failure. */
-  next(courseId: number): NextResult;
+  /**
+   * The block to show now, or why there is none. Never waits on a model request and never throws for a model failure.
+   * `leaving` is the committed block whose feedback the student moves on from, given once and not on a load or a poll: when
+   * the last block committed is that one and a wrong choice in it has a named mistake, its one request is made as by
+   * `diagnose` with no line. Any other id is ignored.
+   */
+  next(courseId: number, leaving?: number): NextResult;
   commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent>;
   report(courseId: number, questionId: number): { ok: boolean };
   /**
@@ -200,6 +205,8 @@ const ASKED_FOR = "You asked for a question of this type.";
 const CHOSEN = "You chose this question from the list.";
 /** How many other blocks are committed after a miss before its retest is due. */
 export const RETEST_GAP = 2;
+/** How long after a diagnosis request was made it can hold back the follow-up of its miss when nothing else can be given. */
+export const DIAGNOSIS_HOLD_MS = 15_000;
 const SOMETHING_WRONG = "something went wrong while preparing a question";
 const NO_TOPIC = "no topic has a question type that a question can be prepared from";
 const NOTHING_LEFT = "the question type asked for has nothing left to write a question from";
@@ -256,8 +263,8 @@ type CourseState = {
   commits: Map<number, Promise<Feedback | NotCurrent>>;
   /** Questions with a chat message waiting for its reply. */
   chats: Set<number>;
-  /** Diagnosis requests that are out, by question id. */
-  diagnoses: Map<number, Promise<void>>;
+  /** Diagnosis requests that are out, by question id, and when each was made. */
+  diagnoses: Map<number, { run: Promise<void>; since: Date }>;
 };
 
 /** The course's angles and which of them each reference part is on, read together. */
@@ -539,17 +546,23 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   }
 
   /**
-   * The missed blocks whose follow-up must wait, as why they were missed is about to be known: those with a request out, and,
-   * until the student moves on from its feedback, the block just committed with a part not yet explained.
+   * The missed blocks whose follow-up must wait, as why they were missed is about to be known: those with a request out for a
+   * part not declined, and, until the student moves on from its feedback, the block just committed with a part not yet
+   * explained. `overdue` are those held only by a request made DIAGNOSIS_HOLD_MS ago or more.
    */
-  function undecided(courseId: number, c: CourseState, input: SelectorInput, movedOn: boolean): Set<number> {
-    const held = new Set(c.diagnoses.keys());
+  function undecided(courseId: number, c: CourseState, input: SelectorInput, movedOn: boolean): { held: Set<number>; overdue: Set<number> } {
+    const out = [...c.diagnoses].filter(([id]) => [...diagnosesOf(db, id).values()].some((d) => d.state === "waiting"));
+    const held = new Set(out.map(([id]) => id));
+    const overdue = new Set(out.filter(([, { since }]) => now().getTime() - since.getTime() >= DIAGNOSIS_HOLD_MS).map(([id]) => id));
     const last = input.blocks.reduce<SelectorInput["blocks"][number] | null>((a, b) =>
       (a === null || b.at > a.at || (b.at.getTime() === a.at.getTime() && b.questionId > a.questionId) ? b : a), null);
-    if (movedOn || last === null || currentQuestion(db, courseId)) return held;
+    if (movedOn || last === null || currentQuestion(db, courseId)) return { held, overdue };
     const stored = diagnosesOf(db, last.questionId);
-    if (missedParts(questionById(db, last.questionId)!).some((p) => !stored.has(p.label))) held.add(last.questionId);
-    return held;
+    if (missedParts(questionById(db, last.questionId)!).some((p) => !stored.has(p.label))) {
+      held.add(last.questionId);
+      overdue.delete(last.questionId);
+    }
+    return { held, overdue };
   }
 
   const answered = (input: SelectorInput, row: QuestionRow): SelectorInput =>
@@ -568,14 +581,14 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
    */
   function planAhead(courseId: number, c: CourseState, movedOn: boolean): Plan | null {
     const ch = choosing(courseId, c);
-    const held = undecided(courseId, c, ch.input, movedOn);
+    const waiting = undecided(courseId, c, ch.input, movedOn);
     let { input, ready } = ch;
     const current = currentQuestion(db, courseId);
     if (current) input = answered(input, current);
     const asked = askedFor(courseId);
     if (asked) input = answered(input, asked);
     for (let ahead = asked ? 1 : 0; ahead < BUFFER; ahead++) {
-      const picked = pickNext(input, { ready, writable: ch.writable, held, passOver: c.skip });
+      const picked = pickNext(input, { ready, writable: ch.writable, ...waiting, passOver: c.skip });
       if (picked.kind === "write") return planAim(courseId, c, ch, picked.target);
       if (picked.kind !== "serve") return null;
       const { row } = picked;
@@ -617,7 +630,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   /** What comes next in a course with an angle map, once no block is being answered and none asked for is to come. */
   function nextOnMap(courseId: number, c: CourseState): NextResult {
     const ch = choosing(courseId, c);
-    const picked: Picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, held: undecided(courseId, c, ch.input, true), passOver: c.skip });
+    const picked: Picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, ...undecided(courseId, c, ch.input, true), passOver: c.skip });
     if (picked.kind === "serve") {
       c.skip = null;
       return serve(courseId, explained(picked.row, picked.target));
@@ -634,9 +647,10 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       if (!c.running) return takeFailure(c);
     }
     if (c.preparing) return { state: "preparing", topic: c.preparing.topic, sinceSeconds: secondsSince(c.preparing.since) };
-    // Waiting for the reply about a miss, with nothing else to give.
+    // Waiting for the reply about a miss, with nothing else to give, for DIAGNOSIS_HOLD_MS at most.
+    const since = c.diagnoses.get(picked.target.owed!.questionId)!.since;
     const topicId = ch.input.angles.find((a) => a.id === picked.target.angleId)!.topicId;
-    return { state: "preparing", topic: [...ch.materials.values()].find((m) => m.topicId === topicId)!.topicName, sinceSeconds: 0 };
+    return { state: "preparing", topic: [...ch.materials.values()].find((m) => m.topicId === topicId)!.topicName, sinceSeconds: secondsSince(since) };
   }
 
   function upcoming(courseId: number): Upcoming | null {
@@ -649,14 +663,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (c.request || c.preparing?.requested) return { state: over ? "over ceiling" : "asked for" };
     const ch = choosing(courseId, c, figureExcluded, over);
     // The same choice as in `nextOnMap`.
-    const picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, held: undecided(courseId, c, ch.input, true), passOver: c.skip });
+    const picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, ...undecided(courseId, c, ch.input, true), passOver: c.skip });
     if (picked.kind === "idle") {
       if (over && selectNext(ch.input).kind === "target") return { state: "over ceiling" };
       return picked.why === "waiting" ? { state: "waiting", until: picked.until!.toISOString() } : { state: picked.why };
     }
     const { followUp, owed } = picked.target;
     // The student may still say why the last block was missed, which would change what this one is for.
-    if (picked.kind === "held" || (owed && undecided(courseId, c, ch.input, false).has(owed.questionId))) return { state: "deciding" };
+    const { held, overdue } = undecided(courseId, c, ch.input, false);
+    if (picked.kind === "held" || (owed && held.has(owed.questionId) && !overdue.has(owed.questionId))) return { state: "deciding" };
     return { state: "question", followUp };
   }
 
@@ -1024,8 +1039,10 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return { state: "failed", reason };
   }
 
-  function next(courseId: number): NextResult {
+  function next(courseId: number, leaving?: number): NextResult {
     const c = stateOf(courseId);
+    // Before the choice, so that the follow-up waits for the cause. The answer does not wait for the request.
+    if (leaving !== undefined) diagnoseOnLeaving(courseId, leaving);
     const current = currentQuestion(db, courseId);
     if (current) {
       // A failure stays to be reported; production starts again on the next commit.
@@ -1125,10 +1142,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return parts.length + unmarked.length === 0 ? null : { parts, unmarked };
   }
 
-  /** Stored feedback as the page gets it: with the block's diagnosis as it is now, and why the block was given. */
-  function forStudent(feedback: Feedback): Feedback {
-    const question = questionById(db, feedback.questionId);
-    if (question?.status !== "committed") return feedback;
+  /**
+   * Stored feedback as the page gets it: with the block's diagnosis as it is now, and why the block was given. A retest queued
+   * before the course had an angle map is not spoken of, as the queue is not used any more.
+   */
+  function forStudent(stored: Feedback): Feedback {
+    const question = questionById(db, stored.questionId);
+    if (question?.status !== "committed") return stored;
+    const { retestQueued: _, ...rest } = stored;
+    const feedback: Feedback = isMapped(question.courseId) ? rest : stored;
     const diagnosis = diagnosisView(question);
     return { ...feedback, ...(diagnosis ? { diagnosis } : {}), ...(question.reason === null ? {} : { blockReason: question.reason }) };
   }
@@ -1154,15 +1176,40 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           question, topic: names?.topic ?? "", type: names?.type ?? "", lines: typed, angles: partAngleDetails(db, courseId, questionId),
           figurePath: figurePathOf(question),
         };
+        const since = now();
         const run = diagnoseBlock(input, ask, log).then((found) => settleDiagnoses(db, questionId, found)).finally(() => c.diagnoses.delete(questionId));
-        c.diagnoses.set(questionId, run);
+        c.diagnoses.set(questionId, { run, since });
       }
     }
-    await c.diagnoses.get(questionId);
+    await c.diagnoses.get(questionId)?.run;
     // What follows the miss can be written now.
     if (fresh.length > 0 && isMapped(courseId) && c.failure === null) fill(courseId);
     const after = questionById(db, questionId);
     return (after && diagnosisView(after)) ?? NOT_ALLOWED;
+  }
+
+  /**
+   * Whether moving on from the block's feedback may have its misses explained from the choices made: it is the last block
+   * committed, given with the map (a block from before it has no reason stored), none is being answered, nothing has been
+   * submitted for it, no part is still to be marked, and a wrong choice on an angle now on the map has a named mistake.
+   */
+  function explainsItself(courseId: number, questionId: number): boolean {
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || question.reason === null || currentQuestion(db, courseId)) return false;
+    const view = diagnosisView(question);
+    if (view === null || view.unmarked.length > 0 || diagnosesOf(db, questionId).size > 0) return false;
+    // A reported block still shows that the student has gone past this one.
+    const at = (q: QuestionRow) => new Date(q.committedAt!).getTime();
+    if (questionsOfCourse(db, courseId).some((q) => q.committedAt !== null && (at(q) > at(question) || (at(q) === at(question) && q.id > questionId)))) return false;
+    const angles = partAnglesOfQuestion(db, questionId);
+    const here = new Set(anglesOf(db, courseId).map((a) => a.id));
+    return missedParts(question).some((p) => hasSignal(p, undefined) && here.has(angles[p.label]!));
+  }
+
+  function diagnoseOnLeaving(courseId: number, questionId: number): void {
+    if (!explainsItself(courseId, questionId)) return;
+    // The lines are stored and the request is out by the time this returns; see `diagnose`.
+    diagnose(courseId, questionId, new Map()).catch((error: unknown) => log(`a diagnosis failed: ${messageOf(error)}`));
   }
 
   function decline(courseId: number, questionId: number, label: string): DiagnosisView | NotAllowed {
