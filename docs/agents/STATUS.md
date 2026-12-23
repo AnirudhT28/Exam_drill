@@ -56,7 +56,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - For multiple causes, prefer a usable prerequisite, method, setup, misread, slip, then unknown. Retain low-confidence causes to respect the diagnosis.
 - Ask for a new prerequisite success even if previously mastered. If unavailable or outside focus, offer a variation on the original.
 - An explicit type request overrides automatic waits, focus and prerequisites to preserve manual choice.
-- Hold an angle after two qualifying successes until its recheck. If later skills depend on it the student may have to wait up to 48 hours.
+- Hold an angle after two qualifying successes until its recheck. For unlocking dependent angles only, two unaided successes since a miss establish readiness equivalent to the first-contact shortcut. This avoids a forced two-day wait after early help or a miss while retaining F2’s stricter flag and mastery criteria. Decided before F7.
 
 - Use question counts per type for exam share. Recompute the reason at serve time to reflect the latest history.
 - Prepare up to two blocks ahead assuming correct answers. Under the ceiling constraint use the highest-ranked ready match available. Stop after three consecutive failed angles.
@@ -134,7 +134,13 @@ F3 review
 
 ### F4
 
-Selector tests at `8da6e7e` cover 7/7 table rows, two successive slips, stepback with return through a chain and skipped follow-up debt. Six of six seeded fixture walks reached mastery after switching to all correct answers. These are unit checks only. Server integration at `f42bbf3` covers live stepback and return, a skip followed by a fresh block on the owed target, writer isolation across 2 courses and 0 reason leaks across 14 pre-commit calls plus failures. There is only 1 student, so cross-student isolation cannot be measured. F2 Minor 2–4 now have regression tests. Lead checks at `193f0ca` passed typecheck, 1,085 tests across 50 files (2 skipped, 0 failed) and web build with the chunk warning. A component test supplied 3 private fields and displayed 0 of them before commit. Review pending.
+Selector tests at `8da6e7e` cover 7/7 table rows, two successive slips, stepback with return through a chain and skipped follow-up debt. Six of six seeded fixture walks reached mastery after switching to all correct answers. These are unit checks only. Server integration at `f42bbf3` covers live stepback and return, a skip followed by a fresh block on the owed target, writer isolation across 2 courses and 0 reason leaks across 14 pre-commit calls plus failures. There is only 1 student, so cross-student isolation cannot be measured. F2 Minor 2–4 now have regression tests. Lead checks at `193f0ca` passed typecheck, 1,085 tests across 50 files (2 skipped, 0 failed) and web build with the chunk warning. A component test supplied 3 private fields and displayed 0 of them before commit. Review found 0 Critical, 1 Important and 6 Minor findings.
+
+F4 review, open for the back-end fix round
+
+- Important 1. After 9 blocks the selector waited 48 hours with 9 of 12 angles unseen. The fixture took 194 hours after early misses versus 50 hours without misses.
+- Minor 2–3. Unavailable work could be reported as waiting. Lower-id prepared blocks could reorder assumed successes.
+- Minor 4–7. Missing regression coverage for allowed choice parts, passing over a topic, exam-level rechecks and refilling after declining a cause.
 
 F5 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -154,4 +160,5 @@ F5 through F8 have no measurements yet. Real-model work is outside this build.
 12. Back-end — F4 pure selector `8da6e7e`, 59 tests passed.
 13. Back-end — F4 live and prepared questions `f42bbf3`, 42 more tests.
 14. Front-end — F4 marker, reasons and idle states `193f0ca`, 33 component tests. Mapped hint wording carried into F6.
-15. Reviewer — F4 independent review in progress.
+15. Reviewer — F4 marks confirmed with seven findings.
+16. Back-end — F4 readiness and regression fixes in progress.
