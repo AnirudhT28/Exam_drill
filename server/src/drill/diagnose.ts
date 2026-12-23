@@ -188,33 +188,45 @@ export function missesOf(db: Db, courseId: number): Miss[] {
 /** A mistake made on one angle, in the words it was first given, and each time it was made, oldest first. */
 export type Mistake = { angleId: number; cause: Cause; description: string; count: number; occurrences: Array<{ questionId: number; label: string; at: Date }> };
 
-const NEGATIONS = new Set(["not", "no", "never", "without", "non", "nor", "neither"]);
+/** Words that say nothing of which mistake it was, dropped outside formulas. Kept short: a word that could narrow the mistake is not one. */
+const FILLERS = new Set(["the", "an", "accidentally", "actually", "basically", "mistakenly"]);
 
-/**
- * The words of a description that carry its meaning, in order. Case, punctuation, articles and plurals are dropped; the case of a
- * single letter, digits and the signs of a formula are kept, since those can be the whole difference between two mistakes.
- */
-function wordsOf(description: string): string[] {
-  const text = description.normalize("NFKC").replace(/[−–]/g, "-").replace(/(?<=\p{L})n['’]t\b/gu, " not")
-    .replace(/(?<=\p{L}{2})[-'’](?=\p{L})/gu, " ").replace(/^A\s|(?<=\s)a(?=\s\p{L}{2})/gu, " ");
-  return (text.match(/\p{L}+|\p{N}+|[-+*/^=<>'’]/gu) ?? [])
-    .map((w) => (w.length === 1 ? w : w.toLowerCase()))
-    .filter((w) => w !== "the" && w !== "an")
-    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w));
+/** A `$…$` or `$$…$$` formula, or an escaped dollar sign, which opens none. */
+const FORMULA = /(\\\$|\$\$(?:\\.|[^\\])+?\$\$|\$(?:\\.|[^\\$])+\$)/su;
+
+/** The words after a lone "a" that show it to be a quantity ("multiplied a by b", "a sin t") and not an article. */
+const AFTER_QUANTITY = "(?:by|to|in|as|and|or|of|on|at|is|was|with|from|for|into|per|but|like|equal|alone|instead|than|then|when|where|not|over|under|"
+  + "after|before|inside|outside|twice|again|times|squared|cubed|divided|multiplied|raised|(?:plus|minus)(?!\\s+sign)|"
+  + "sin|cos|tan|cot|sec|csc|ln|log|exp|sqrt)";
+const ARTICLE = new RegExp(`(?<=\\p{L}{2}\\s+)a(?=\\s+(?!${AFTER_QUANTITY}\\b)\\p{L}{2})`, "gu");
+const FIRST_ARTICLE = new RegExp(`^\\s*(?:an|a(?=\\s+(?!${AFTER_QUANTITY}\\b)\\p{L}{2}))(?=\\s)`, "iu");
+
+/** Greek letters written out, whose capital is another symbol. */
+const GREEK = new Set(["Gamma", "Delta", "Theta", "Lambda", "Sigma", "Upsilon", "Phi", "Psi", "Omega"]);
+
+/** The words and signs of the text around the formulas. Every sign is kept, as a formula may be written without `$`. */
+function wordsOf(text: string): string[] {
+  return (text.replace(/(?<=\p{L})n't\b/gu, " not").replace(ARTICLE, " ").replace(/[.,;:?]+(?=\s|$)/gu, " ")
+    .match(/\\\p{L}+|\p{L}+|\p{N}+|\S/gu) ?? [])
+    .map((w) => (/^\p{Lu}\p{Ll}{2,}$/u.test(w) && !GREEK.has(w) ? w.toLowerCase() : w))
+    .filter((w, i, all) => !FILLERS.has(w) || (w === "the" && all[i - 1] === "only")) // "only the root" is not "the only root"
+    .map((w) => (/^\p{Ll}{3,}s$/u.test(w) && !w.endsWith("ss") ? w.slice(0, -1) : w));
 }
 
-/** The fewest words a description must have for one more word to be a detail of wording and not another mistake. */
-const LONG_ENOUGH = 5;
-
-/** Whether two descriptions say the same but for wording: the same words in order, or one plain word more in a longer one. A swapped word is another mistake. */
-function nearIdentical(a: string[], b: string[]): boolean {
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  let i = 0;
-  while (i < short.length && short[i] === long[i]) i++;
-  if (short.length === long.length) return i === short.length;
-  const extra = long[i]!;
-  return long.length === short.length + 1 && short.length >= LONG_ENOUGH && /^\p{L}{3,}$/u.test(extra) && !NEGATIONS.has(extra)
-    && short.slice(i).every((w, k) => w === long[i + 1 + k]);
+/**
+ * What a description says, less its wording: two are near-identical when this is equal, so no third description can join them.
+ * Outside formulas, sentence case, punctuation, articles, plurals, fillers and a closing "only" are dropped. A formula is kept
+ * whole but for its spacing, since any sign in it can be the whole difference between two mistakes. When in doubt they differ.
+ */
+function meaningOf(description: string): string {
+  const pieces = description.normalize("NFC").replace(/[−–]/g, "-").replace(/’/g, "'").split(FORMULA);
+  const said = pieces.flatMap((piece, i) => {
+    if (i % 2 === 0) return wordsOf(i === 0 ? piece.replace(FIRST_ARTICLE, " ") : piece);
+    return [`$${(piece.replace(/^\$+|\$+$/g, "").match(/\\\p{L}+|\\.|\S/gsu) ?? []).join(" ")}`];
+  });
+  // "Did not do it only" is not "did not do it".
+  if (said.at(-1) === "only" && !said.some((w) => ["not", "no", "never", "cannot", "without"].includes(w))) said.pop();
+  return JSON.stringify(said);
 }
 
 /**
@@ -222,18 +234,18 @@ function nearIdentical(a: string[], b: string[]): boolean {
  * near-identical description, counted once for each missed part. A miss of unknown cause is not one.
  */
 export function groupMistakes(misses: Miss[]): Mistake[] {
-  const groups: Array<Mistake & { words: string[] }> = [];
+  const groups: Array<Mistake & { meaning: string }> = [];
   for (const m of misses) {
     if (m.cause === "unknown" || m.description === null) continue;
-    const words = wordsOf(m.description);
-    let group = groups.find((g) => g.angleId === m.angleId && g.cause === m.cause && nearIdentical(g.words, words));
-    if (!group) groups.push(group = { angleId: m.angleId, cause: m.cause, description: m.description, count: 0, occurrences: [], words });
+    const meaning = meaningOf(m.description);
+    let group = groups.find((g) => g.angleId === m.angleId && g.cause === m.cause && g.meaning === meaning);
+    if (!group) groups.push(group = { angleId: m.angleId, cause: m.cause, description: m.description, count: 0, occurrences: [], meaning });
     group.count++;
     group.occurrences.push({ questionId: m.questionId, label: m.label, at: m.at });
   }
   const last = (g: Mistake) => g.occurrences.at(-1)!;
   return groups.sort((a, b) => b.count - a.count || last(b).at.getTime() - last(a).at.getTime() || last(b).questionId - last(a).questionId)
-    .map(({ words: _, ...mistake }) => mistake);
+    .map(({ meaning: _, ...mistake }) => mistake);
 }
 
 /** The student's mistakes in the course, or on one of its angles; see `groupMistakes`. */
