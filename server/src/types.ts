@@ -88,3 +88,14 @@ export type SetRow = {
   id: number; courseId: number; stage: SetStage; remoteId: string | null; items: SetItem[]; asked: number; ready: number; reserve: number;
   createdAt: string; finishedAt: string | null; note: string | null;
 };
+
+/** Why a part was missed; `unknown` is an ordinary result. */
+export type Cause = "method" | "setup" | "slip" | "prerequisite" | "misread" | "unknown";
+/** `description` names the mistake and is null when the cause is `unknown`; `prerequisiteAngleId` is only ever set for `prerequisite`. */
+export type Diagnosis = { cause: Cause; description: string | null; confident: boolean; prerequisiteAngleId: number | null };
+/** See the `diagnosis` table. */
+export type DiagnosisState = "waiting" | "done" | "failed" | "declined";
+/** The stored diagnosis of one missed part, with the student's line exactly as typed. */
+export type DiagnosisRow = Diagnosis & { line: string; state: DiagnosisState; asked: boolean };
+/** What an angle is, for a request about it, with the angles needed first. */
+export type PartAngle = { name: string; description: string; mistakes: string[]; requires: Array<{ id: number; name: string; description: string }> };

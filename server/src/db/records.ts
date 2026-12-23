@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Angle, Box, ChatExchange, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Angle, Box, ChatExchange, Diagnosis, DiagnosisRow, PartAngle, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -347,6 +347,29 @@ export function partAnglesOf(db: Db, courseId: number): Array<{ partId: number; 
 export function partAnglesOfQuestion(db: Db, questionId: number): Record<string, number> {
   const rows = db.prepare("SELECT label, angle_id FROM question_part_angle WHERE question_id = ?").all(questionId) as Row[];
   return Object.fromEntries(rows.map((r) => [r.label, r.angle_id]));
+}
+
+/**
+ * What the angle of each part of a generated question is, by part label, with the angles of this course it requires. An angle
+ * no longer on the map requires none.
+ */
+export function partAngleDetails(db: Db, courseId: number, questionId: number): Map<string, PartAngle> {
+  const here = new Map(anglesOf(db, courseId).map((a) => [a.id, a]));
+  const past = db.prepare("SELECT name, description, mistakes_json FROM angle WHERE id = ?");
+  return new Map(Object.entries(partAnglesOfQuestion(db, questionId)).map(([label, id]): [string, PartAngle] => {
+    const angle = here.get(id);
+    if (angle) {
+      const requires = angle.requires.flatMap((r) => here.get(r) ?? []).map((r) => ({ id: r.id, name: r.name, description: r.description }));
+      return [label, { name: angle.name, description: angle.description, mistakes: angle.mistakes, requires }];
+    }
+    const row = past.get(id) as Row;
+    return [label, { name: row.name, description: row.description, mistakes: JSON.parse(row.mistakes_json) as string[], requires: [] }];
+  }));
+}
+
+/** The angle's name, whether or not it is still on the map; null when there is no such angle. */
+export function angleName(db: Db, angleId: number): string | null {
+  return (db.prepare("SELECT name FROM angle WHERE id = ?").get(angleId) as { name: string } | undefined)?.name ?? null;
 }
 
 /** How many generated questions of the course, of any status, have each angle as their primary one. */
@@ -747,6 +770,56 @@ export function chatQuestionsOfTopic(db: Db, courseId: number, topicId: number, 
        ORDER BY b.committed_at DESC, b.id DESC LIMIT ?)
      ORDER BY q.committed_at DESC, q.id DESC, e.id DESC`,
   ).all(courseId, topicId, blocks) as Row[]).map((r) => r.asked as string);
+}
+
+// ---- why parts were missed ----
+
+/** The stored diagnosis of each missed part of a question, by part label; a part nothing was submitted for has none. */
+export function diagnosesOf(db: Db, questionId: number): Map<string, DiagnosisRow> {
+  const rows = db.prepare("SELECT * FROM diagnosis WHERE question_id = ?").all(questionId) as Row[];
+  return new Map(rows.map((r) => [r.label as string, {
+    line: JSON.parse(r.line_json) as string, state: r.state, asked: r.asked === 1, cause: r.cause, description: r.description,
+    confident: r.confident === 1, prerequisiteAngleId: r.prerequisite_angle_id,
+  }]));
+}
+
+/**
+ * Stores what the student typed for missed parts of a committed block, all or nothing, before any request: a part in
+ * `asked` waits for its reply, any other is settled as `unknown`. False, and no change, when the block is not committed or
+ * one of the parts is stored already, so a block is never asked about twice.
+ */
+export function claimDiagnoses(db: Db, questionId: number, lines: Array<{ label: string; line: string; asked: boolean }>, at: Date): boolean {
+  return db.transaction(() => {
+    const stored = diagnosesOf(db, questionId);
+    if (questionById(db, questionId)?.status !== "committed" || lines.some((l) => stored.has(l.label))) return false;
+    if (lines.some((l) => l.asked) && [...stored.values()].some((d) => d.asked)) return false;
+    const insert = db.prepare("INSERT INTO diagnosis (question_id, label, line_json, state, asked, at) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const l of lines) insert.run(questionId, l.label, json(l.line), l.asked ? "waiting" : "done", l.asked ? 1 : 0, at.toISOString());
+    return true;
+  }).immediate();
+}
+
+/** Stores the reply for the parts still waiting; null marks them failed. A part the student declined meanwhile stays declined. */
+export function settleDiagnoses(db: Db, questionId: number, found: Map<string, Diagnosis> | null): void {
+  db.transaction(() => {
+    if (found !== null) {
+      // The prerequisite can have gone with its map since the request was made; its name is then lost and the cause stays.
+      const settle = db.prepare(
+        `UPDATE diagnosis SET state = 'done', cause = ?, description = ?, confident = ?, prerequisite_angle_id = (SELECT id FROM angle WHERE id = ?)
+         WHERE question_id = ? AND label = ? AND state = 'waiting'`,
+      );
+      for (const [label, d] of found) settle.run(d.cause, d.description, d.confident ? 1 : 0, d.prerequisiteAngleId, questionId, label);
+    }
+    db.prepare("UPDATE diagnosis SET state = 'failed' WHERE question_id = ? AND state = 'waiting'").run(questionId);
+  })();
+}
+
+/** Takes back the cause of one part because the student says it is wrong; the line stays. False when nothing is stored for the part. */
+export function declineDiagnosis(db: Db, questionId: number, label: string): boolean {
+  return db.prepare(
+    `UPDATE diagnosis SET state = 'declined', cause = 'unknown', description = NULL, confident = 0, prerequisite_angle_id = NULL
+     WHERE question_id = ? AND label = ?`,
+  ).run(questionId, label).changes === 1;
 }
 
 const DEFAULT_LEVEL = 2;

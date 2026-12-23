@@ -6,6 +6,7 @@ import {
   courseById, courseSummaries, figureFile, figuresForReview, focusOf, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
 } from "../db/records.js";
 import { CHAT_MAX_MESSAGE } from "../drill/chat.js";
+import { LINE_MAX } from "../drill/diagnose.js";
 import { topicMastery } from "../drill/evidence.js";
 import type { Answer } from "../drill/grade.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
@@ -98,6 +99,16 @@ function answersOf(body: Record<string, unknown>): Answer[] {
     }
     return answer;
   });
+}
+
+/** The typed lines by part label, as they came. The caller checks that each label is one a line may be given for. */
+function linesOf(body: Record<string, unknown>): Map<string, string> {
+  if (body.lines === undefined) return new Map();
+  if (!isRecord(body.lines)) throw new BadBody("lines must be an object");
+  return new Map(Object.entries(body.lines).map(([label, line]): [string, string] => {
+    if (typeof line !== "string" || line.length > LINE_MAX) throw new BadBody(`each of lines must be a string of at most ${LINE_MAX} characters`);
+    return [label, line];
+  }));
 }
 
 /** The file for a request path inside `webDir`, falling back to index.html; null when the path leaves the folder. */
@@ -303,6 +314,31 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     if (result.error === "over ceiling") return c.json(result, 402);
     if (result.error === "bad reply") return c.json({ error: CHAT_FAILED }, 502);
     return c.json(result, 409);
+  });
+
+  /**
+   * Why the missed parts of a committed block were missed, from one optional typed line per missed part. Which parts those
+   * are is read from the stored marks, never from the body. Refused for any block that is not committed.
+   */
+  api.post("/courses/:id/diagnose", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const result = await session.diagnose(id, integerField(body, "questionId"), linesOf(body));
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "bad label") throw new BadBody("lines must be keyed by the labels of parts marked wrong");
+    return c.json(result, 409);
+  });
+
+  /** "That's not it": the cause given for one part is taken back and stays unknown. */
+  api.post("/courses/:id/diagnose/decline", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    if (typeof body.label !== "string") throw new BadBody("label must be a string");
+    const result = session.declineDiagnosis(id, questionId, body.label);
+    return "error" in result ? c.json(result, 409) : c.json(result);
   });
 
   api.post("/courses/:id/report", async (c) => {

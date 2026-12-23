@@ -1,15 +1,17 @@
 import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
-  addChatExchange, addQuestion, angleKindOf, anglesOf, angleUses, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
-  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, partAnglesOf, pointRetest, questionById, questionCount, questionsOfCourse,
-  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
+  addChatExchange, addQuestion, angleKindOf, angleName, anglesOf, angleUses, blocksOfType, chatOf, claimDiagnoses, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, declineDiagnosis, diagnosesOf, dropRetest, dropRetestCausedBy, figureFile,
+  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, partAngleDetails, partAnglesOf, pointRetest, questionById, questionCount, questionsOfCourse,
+  queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, settleDiagnoses, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
 import { hasRoomFor, OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
-import type { Angle, Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
+import type { Angle, Cause, Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
 import { chatReplyOf, chatRequestAfterCommit, chatRequestBeforeCommit, recentChatQuestions, turnsOf, type ChatTurn } from "./chat.js";
+import { diagnoseBlock, hasSignal, missedParts } from "./diagnose.js";
+import { isMarked, isSelfMarked } from "./evidence.js";
 import { sourceFor, targetsOf, type PartAngles, type Target } from "./figures.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
@@ -51,6 +53,28 @@ export type Feedback = {
   hint?: HintUse;
   /** True when the student asked the side chat before the commit, which makes the block one answered with a hint. Absent otherwise. */
   chat?: true;
+  /** Why the missed parts were missed. Read fresh each time and never in the stored result; absent in a course with no angle map, and when there is nothing to ask. */
+  diagnosis?: DiagnosisView;
+};
+/**
+ * The missed parts of a committed block, each with what the student typed and what came of it; a right or ungraded part is not
+ * here. `open`: nothing submitted yet, so the student can be asked. `pending`: the request is out. The other states are final:
+ * `failed` and `declined` always have the cause `unknown`, and `done` may.
+ */
+export type DiagnosisView = {
+  parts: Array<{
+    label: string; state: "open" | "pending" | "done" | "failed" | "declined";
+    /** Exactly as typed; null while `open`. */
+    line: string | null;
+    /** Null while `open` or `pending`. */
+    cause: Cause | null; confident: boolean | null;
+    /** The mistake in one sentence; null when the cause is unknown. */
+    description: string | null;
+    /** The missing earlier skill, when the cause is one on the map. */
+    prerequisite: { angleId: number; name: string } | null;
+  }>;
+  /** Self-marked parts still to be marked. One marked wrong after the block's request has been made gets no request of its own. */
+  unmarked: string[];
 };
 /** The reply to a chat message, and the block's whole chat with it. */
 export type ChatResult = { reply: string; exchanges: ChatTurn[] };
@@ -107,6 +131,15 @@ export type Session = {
    * commit the request holds only what the student sees, and the stored exchange counts as help at the commit.
    */
   chat(courseId: number, questionId: number, message: string): Promise<ChatResult | ChatRefused>;
+  /**
+   * Why the missed parts of a committed block were missed, from the lines the student typed (by part label, any may be left
+   * out). The first call stores the lines of every missed part and makes the block's one request; a call while that is out
+   * waits for it, and a later one returns what is stored. A part marked wrong since is added when it is named. Never fails
+   * for a model failure: the cause is then `unknown`.
+   */
+  diagnose(courseId: number, questionId: number, lines: Map<string, string>): Promise<DiagnosisView | NotAllowed | BadLabel>;
+  /** The student says the cause given for a part is wrong: it becomes `unknown`, for good. */
+  declineDiagnosis(courseId: number, questionId: number, label: string): DiagnosisView | NotAllowed;
   /** After a failure: the next block is prepared on another topic. */
   skipTopic(courseId: number): void;
   /** Puts the served, uncommitted block back as skipped (no evidence, no cost) and returns what comes next. */
@@ -185,6 +218,8 @@ type CourseState = {
   commits: Map<number, Promise<Feedback | NotCurrent>>;
   /** Questions with a chat message waiting for its reply. */
   chats: Set<number>;
+  /** Diagnosis requests that are out, by question id. */
+  diagnoses: Map<number, Promise<void>>;
 };
 
 /** The course's angles and which of them each reference part is on, read together. */
@@ -367,7 +402,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (!c) {
       c = {
         running: null, preparing: null, request: null, requestFailure: null, failure: null, failedTopicId: null, overCeiling: false,
-        failedAngles: new Set(), skip: null, commits: new Map(), chats: new Set(),
+        failedAngles: new Set(), skip: null, commits: new Map(), chats: new Set(), diagnoses: new Map(),
       };
       courses.set(courseId, c);
     }
@@ -841,7 +876,77 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     return result;
   }
 
+  // ---- why parts were missed ----
+
+  /** The view of a committed block's diagnosis, or null in a course with no angle map and when no part was missed or is still to be marked. */
+  function diagnosisView(question: QuestionRow): DiagnosisView | null {
+    if (question.status !== "committed" || !anglesOf(db, question.courseId).some((a) => a.mapped)) return null;
+    const stored = diagnosesOf(db, question.id);
+    const parts = missedParts(question).map(({ label }): DiagnosisView["parts"][number] => {
+      const d = stored.get(label);
+      const nothing = { cause: null, confident: null, description: null, prerequisite: null };
+      if (!d) return { label, state: "open", line: null, ...nothing };
+      // One that waits for a request this run did not make was cut off by a restart.
+      if (d.state === "waiting" && stateOf(question.courseId).diagnoses.has(question.id)) return { label, state: "pending", line: d.line, ...nothing };
+      const name = d.prerequisiteAngleId === null ? null : angleName(db, d.prerequisiteAngleId);
+      return {
+        label, state: d.state === "waiting" ? "failed" : d.state, line: d.line, cause: d.cause, confident: d.confident, description: d.description,
+        prerequisite: name === null ? null : { angleId: d.prerequisiteAngleId!, name },
+      };
+    });
+    const unmarked = (question.result as Feedback).parts?.filter((p) => isSelfMarked(question, p.label) && !isMarked(question, p)).map((p) => p.label) ?? [];
+    return parts.length + unmarked.length === 0 ? null : { parts, unmarked };
+  }
+
+  /** Stored feedback as the page gets it: with the block's diagnosis as it is now. */
+  function withDiagnosis(feedback: Feedback): Feedback {
+    const question = questionById(db, feedback.questionId);
+    const diagnosis = question ? diagnosisView(question) : null;
+    return diagnosis ? { ...feedback, diagnosis } : feedback;
+  }
+
+  async function diagnose(courseId: number, questionId: number, lines: Map<string, string>): Promise<DiagnosisView | NotAllowed | BadLabel> {
+    const c = stateOf(courseId);
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || diagnosisView(question) === null) return NOT_ALLOWED;
+    const missed = missedParts(question);
+    if ([...lines.keys()].some((label) => !missed.some((p) => p.label === label))) return BAD_LABEL;
+    if (missed.length === 0) return NOT_ALLOWED;
+
+    const stored = diagnosesOf(db, questionId);
+    const fresh = missed.filter((p) => !stored.has(p.label) && (stored.size === 0 || lines.has(p.label)));
+    if (fresh.length > 0) {
+      const mayAsk = ![...stored.values()].some((d) => d.asked);
+      const claims = fresh.map((p) => ({ label: p.label, line: lines.get(p.label) ?? "", asked: mayAsk && hasSignal(p, lines.get(p.label)) }));
+      // The lines are stored before the request goes out, so whatever becomes of it they are kept and it is not made again.
+      if (claimDiagnoses(db, questionId, claims, now()) && claims.some((l) => l.asked)) {
+        const names = namesOf(courseId).get(question.typeId);
+        const typed = new Map([...[...stored].map(([label, d]): [string, string] => [label, d.line]), ...claims.map((l): [string, string] => [l.label, l.line])]);
+        const input = {
+          question, topic: names?.topic ?? "", type: names?.type ?? "", lines: typed, angles: partAngleDetails(db, courseId, questionId),
+          figurePath: figurePathOf(question),
+        };
+        const run = diagnoseBlock(input, ask, log).then((found) => settleDiagnoses(db, questionId, found)).finally(() => c.diagnoses.delete(questionId));
+        c.diagnoses.set(questionId, run);
+      }
+    }
+    await c.diagnoses.get(questionId);
+    const after = questionById(db, questionId);
+    return (after && diagnosisView(after)) ?? NOT_ALLOWED;
+  }
+
+  function decline(courseId: number, questionId: number, label: string): DiagnosisView | NotAllowed {
+    const question = questionById(db, questionId);
+    if (!question || question.courseId !== courseId || diagnosisView(question) === null || !declineDiagnosis(db, questionId, label)) return NOT_ALLOWED;
+    return diagnosisView(question)!;
+  }
+
   async function commit(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent> {
+    const result = await commitOnce(courseId, questionId, answers);
+    return "error" in result ? result : withDiagnosis(result);
+  }
+
+  async function commitOnce(courseId: number, questionId: number, answers: Answer[]): Promise<Feedback | NotCurrent> {
     const c = stateOf(courseId);
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId) return NOT_CURRENT;
@@ -907,7 +1012,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const stored = question.result as Feedback;
     const part = stored.parts.find((p) => p.label === label);
     if (!part) return NOT_ALLOWED;
-    if (part.selfMarked) return stored;
+    if (part.selfMarked) return withDiagnosis(stored);
     const c = stateOf(courseId);
     const result = db.transaction((): Feedback => {
       const parts = stored.parts.map((p) => (p.label === label
@@ -923,7 +1028,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     })();
     // A retest that has just been queued gets its block prepared.
     if (c.failure === null) fill(courseId);
-    return result;
+    return withDiagnosis(result);
   }
 
   function hint(courseId: number, questionId: number, label: string): HintResult | NotCurrent | BadLabel {
@@ -1012,7 +1117,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const c = stateOf(courseId);
     const question = questionById(db, questionId);
     if (!question || question.courseId !== courseId || question.status === "reported") return NOT_FOUND;
-    if (question.status === "committed") return { state: "done", block: studentBlock(question), feedback: question.result as Feedback };
+    if (question.status === "committed") return { state: "done", block: studentBlock(question), feedback: withDiagnosis(question.result as Feedback) };
     if (question.status === "served") return { state: "block", block: studentBlock(question) };
     if (figureGone(question)) return NOT_FOUND;
     const current = currentQuestion(db, courseId);
@@ -1095,5 +1200,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, selfMark, hint, chat, skipTopic, skip, setFocus, open, request, questions, idle };
+  return { next, commit, report, selfMark, hint, chat, diagnose, declineDiagnosis: decline, skipTopic, skip, setFocus, open, request, questions, idle };
 }

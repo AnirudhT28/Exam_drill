@@ -12,8 +12,18 @@ import type { Feedback } from "./session.js";
  */
 
 /**
- * The attempts of one committed block, a part each. A part is left out when it could not be graded, and when the student marks
- * it and has not yet: a mark sent with the answers was made before the model answer was shown, and is not one.
+ * Whether a part of a committed block has a mark that counts: it could be graded, and a part the student marks has been
+ * marked since the commit. A mark sent with the answers was made before the model answer was shown, and is not one.
+ */
+export function isMarked(question: Pick<QuestionRow, "block">, part: Feedback["parts"][number]): boolean {
+  return part.reason !== NOT_GRADED && (part.selfMarked === true || !isSelfMarked(question, part.label));
+}
+
+export const isSelfMarked = (question: Pick<QuestionRow, "block">, label: string): boolean =>
+  question.block.parts.some((p) => p.label === label && p.kind === "self_marked");
+
+/**
+ * The attempts of one committed block, a part each, leaving out those with no mark that counts.
  *
  * Help is judged part by part: hint rung 3 or 4 on the part itself, or any chat reply the student had before the commit, as
  * the whole block shares one chat. The stored result says whether there was one, and not the stored chat, which also holds a
@@ -23,8 +33,7 @@ function attemptsOf(question: QuestionRow, angles: Record<string, number>): Part
   const result = question.result as Partial<Feedback> | null;
   return (result?.parts ?? []).flatMap((part, position) => {
     const angleId = angles[part.label];
-    const selfMarked = question.block.parts.find((p) => p.label === part.label)?.kind === "self_marked";
-    if (angleId === undefined || part.reason === NOT_GRADED || (selfMarked && part.selfMarked !== true)) return [];
+    if (angleId === undefined || !isMarked(question, part)) return [];
     return [{
       angleId, questionId: question.id, label: part.label, position, at: new Date(question.committedAt!), purpose: question.purpose, right: part.right,
       helped: result?.chat === true || (question.hintsShown[part.label] ?? 0) >= HELP_RUNG,
