@@ -10,8 +10,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F4 Selection | Done | `e1f1714..ebb02c3` |
 | F5 Progress | Done | `96a120f..9d3cece` |
 | F6 Screens | Done | `546ea31..3cd3339` |
-| F7 Simulation | In progress | `81e7c8c..35fa1c4` |
-| F8 Budgeted check | Not started | — |
+| F7 Simulation | Parked | `81e7c8c..e38faaa` |
+| F8 Budgeted check | In progress | — |
 
 ## Decisions
 
@@ -263,6 +263,10 @@ Lead checks at `35fa1c4` passed typecheck, 1,319 tests in 56 files (2 skipped, 0
 
 Protocol correction after the first run. Model the actual legacy scheduler’s two prepared questions, topic exclusions and retest preparation. Compare it with a real session driven by a fake writer. No change to the frozen students, marks, clock, seeds, adaptive, fixed or random strategies. Record the earlier counting optimization. The optional fixed-order variant is outside the four predeclared comparisons. Repeating mastered angles limits what the fixed comparison can say about diagnosis.
 
+Correction closed at `e38faaa`. The previous scheduler finishes 200/200 in all 20 cases. All 10 parity tests pass, including 90 correct blocks with 30 on each topic. The original 0/200 claim is invalid. The lead compared both JSON reports and found 48/48 mark results, the frozen protocol and all 60 other strategy summaries unchanged. Lead checks passed typecheck, 1,329 tests in 57 files (2 skipped, 0 failed) and web build with a chunk warning.
+
+F7 is parked because marks 1 and 2a fail. The measurement remains isolated from the app behind the explicit offline simulate command for reproducibility. Earlier prerequisite testing would conflict with F4 gating. Making ties into wins would change the fixed mark. Keep the three-success mastery rule and report the slip risk. No change to student behavior or pass thresholds.
+
 F8 has no measurements yet. Real-model work is outside this build.
 
 ## Run log
@@ -295,4 +299,5 @@ F8 has no measurements yet. Real-model work is outside this build.
 26. Front-end — F6 late replies and regression fixes `3cd3339`, 18 more tests passed.
 27. Quality — F7 protocol and simulation `7051dc7` through `35fa1c4`. Two marks failed.
 28. Reviewer — F7 confirmed the two failed marks and found the previous-scheduler approximation materially wrong.
-29. Quality — F7 baseline correction and rerun in progress.
+29. Quality — F7 baseline corrected at `d34c7cd` and `e38faaa`. Marks 1 and 2a still fail.
+30. Quality — F8 command and fake-only checks in progress.
