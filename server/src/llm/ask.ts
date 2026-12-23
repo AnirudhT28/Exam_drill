@@ -74,6 +74,15 @@ export function roomLeft(db: Database, now: Date): number {
   return Math.max(0, ceilingOf(db) - HELD_BACK - spentThisMonth(db, now) - setAsideForSets(db));
 }
 
+/** Throws OverCeiling, before anything is sent, unless the month has room for `count` requests of this step at their likely cost. */
+export function requireRoomFor(db: Database, step: Exclude<Step, "judge">, count: number, now: Date): void {
+  const cost = count * LIKELY_COST[step];
+  if (cost <= roomLeft(db, now) + 1e-9) return;
+  throw new OverCeiling(
+    `spent $${spentThisMonth(db, now).toFixed(2)} with $${setAsideForSets(db).toFixed(2)} set aside for prepared questions; ${count} ${step} request${count === 1 ? "" : "s"} could cost $${cost.toFixed(2)}; ceiling $${ceilingOf(db).toFixed(2)} less $${HELD_BACK} held back`,
+  );
+}
+
 /** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
 let client: Anthropic | null = null;
 

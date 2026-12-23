@@ -5,6 +5,7 @@ import {
 } from "../src/db/records.js";
 import type { Block } from "../src/drill/block.js";
 import { chooseAngle } from "../src/drill/schedule.js";
+import { makeSession } from "../src/drill/session.js";
 import { makeSets, planSet } from "../src/drill/sets.js";
 import { makeApp } from "../src/http/app.js";
 import { buildAngles } from "../src/ingest/angles.js";
@@ -213,19 +214,61 @@ describe("prepared questions", () => {
     expect(ready.find((q) => q.id === stored[1]!.questionId)!.angleId).toBe(whole.id);
   });
 
-  it("a question whose angle went with the topic map is dropped, and the set still finishes", async () => {
+  it("a set that is out when the topics are reversed and mapped again puts no question on another angle", async () => {
     const w = await course(true);
     const { batch } = batchOf(new Writer());
     const sets = makeSets(w.db, refuse, batch);
     await sets.start(w.courseId, 12);
-    // The same topics, types and questions again: the type ids come back, their mapped angles do not.
-    const map = mapOf(w.db, w.courseId);
-    replaceMap(w.db, w.courseId, map);
-    expect(mapOf(w.db, w.courseId)).toEqual(map);
+    const before = new Set(anglesOf(w.db, w.courseId).map((a) => a.id));
+    await remap(w.db, w.courseId);
+    // The new map's angles are none of the old ones, though the question types' ids come round again.
+    expect(anglesOf(w.db, w.courseId).filter((a) => before.has(a.id))).toEqual([]);
     await sets.tick();
     await sets.tick();
-    expect(sets.status(w.courseId)).toMatchObject({ stage: "done" });
-    const ofItsType = new Map(anglesOf(w.db, w.courseId).map((a) => [a.id, a.typeId]));
-    for (const q of readyQuestions(w.db, w.courseId)) expect(ofItsType.get(q.angleId)).toBe(q.typeId);
+    expect(sets.status(w.courseId)).toMatchObject({ stage: "done", ready: 0, dropped: 12 });
+    expect(questionsOfCourse(w.db, w.courseId)).toEqual([]);
+  });
+});
+
+/** Replaces the topic map with the same topics and types in reverse, and builds the angle map again. */
+async function remap(db: Db, courseId: number) {
+  const { topics } = mapOf(db, courseId);
+  replaceMap(db, courseId, { topics: [...topics].reverse().map((t) => ({ ...t, types: [...t.types].reverse() })) });
+  await buildAngles(db, courseId, async (r) => fixtureReply(r));
+}
+
+describe("a live question that is being written when the topics are reversed and mapped again", () => {
+  it.each([["chosen by the drill", false], ["asked for by its type", true]])("%s: is not stored on another angle", async (_name, asked) => {
+    const w = await course(true);
+    const writer = new Writer();
+    let release = () => {};
+    const held = new Promise<void>((go) => (release = go));
+    let first = true;
+    const session = makeSession(w.db, async (request) => {
+      if (first) {
+        first = false;
+        await held;
+      }
+      return writer.ask(request);
+    });
+    if (asked) session.request(w.courseId, w.typeIds[TOPICS[0]!.types[0]!]!);
+    else session.next(w.courseId);
+    await remap(w.db, w.courseId);
+    release();
+    await session.idle();
+    if (asked) expect(session.next(w.courseId)).toMatchObject({ state: "failed" });
+    for (let i = 0; i < 3; i++) {
+      session.next(w.courseId);
+      await session.idle();
+    }
+    const rows = questionsOfCourse(w.db, w.courseId);
+    expect(rows.length).toBeGreaterThan(0);
+    const angles = anglesOf(w.db, w.courseId);
+    for (const q of rows) {
+      // The request the question came from named the angle it is stored on.
+      const angle = angles.find((a) => a.id === q.angleId)!;
+      const n = Number(/^Case (\d+)/.exec(q.block.setup)![1]);
+      expect(writer.written()[n - 1]).toContain(`${angle.name}: ${angle.description}`);
+    }
   });
 });

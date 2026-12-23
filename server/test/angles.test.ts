@@ -10,7 +10,7 @@ import {
 import type { Block } from "../src/drill/block.js";
 import { AngleMapRejected, buildAngles, findCycle } from "../src/ingest/angles.js";
 import { makeAsk, OverCeiling, type Ask, type AskRequest, type Send } from "../src/llm/ask.js";
-import { ANGLES, PART_ANGLES, QUESTIONS, seedAngleFixture, TOPICS } from "./angleFixture.js";
+import { ANGLES, PART_ANGLES, QUESTIONS, seedAngleFixture, TOPICS, type SeededAngleFixture } from "./angleFixture.js";
 import { fixtureReply, inputOf } from "./angleModel.js";
 import { tmpDir } from "./fixtures.js";
 
@@ -91,7 +91,8 @@ describe("upgrading a database made before angles", () => {
       INSERT INTO course_focus (course_id, topic_id) VALUES (1, 1);
       INSERT INTO step_done (course_id, scope, step, signature) VALUES (1, 'course', 'map', 'sig');
       INSERT INTO spend (at, course_id, step, tokens_in, tokens_out, dollars) VALUES ('2026-12-01T00:00:00.000Z', 1, 'map', 1, 1, 0.5);
-      INSERT INTO prepared_set (id, course_id, stage, items_json, asked, reserve, created_at) VALUES (1, 1, 'checking', '[]', 3, 0.2, 't')`);
+      INSERT INTO prepared_set (id, course_id, stage, items_json, asked, reserve, created_at) VALUES
+        (1, 1, 'checking', '[{"key":"q1","typeId":2,"block":{"setup":"s"},"order":[[1,0]]},{"key":"q2","typeId":1,"block":null}]', 3, 0.2, 't')`);
     const insert = old.prepare(`INSERT INTO question (id, course_id, topic_id, type_id, difficulty, block_json, status, created_at, seconds_to_produce, answers_json, result_json, hints_json)
       VALUES (?, 1, 1, ?, 'exam', ?, ?, 't1', 4, ?, ?, '{"a":2}')`);
     insert.run(1, 1, JSON.stringify({ setup: "s", parts: [part("a"), part("b")] }), "committed", "[1]", '{"evidence":"miss"}');
@@ -105,7 +106,7 @@ describe("upgrading a database made before angles", () => {
 
     const db = openDb(path);
     expect(db.pragma("user_version", { simple: true })).toBe(7);
-    for (const t of tables) expect(rows(db)[t], t).toMatchObject(kept[t] as object[]);
+    for (const t of tables.filter((t) => t !== "prepared_set")) expect(rows(db)[t], t).toMatchObject(kept[t] as object[]);
     for (const t of tables) expect(rows(db)[t], t).toHaveLength(kept[t]!.length);
     const angles = anglesOf(db, 1);
     expect(angles.map((a) => [a.typeId, a.name, a.mapped])).toEqual([[1, "one", false], [2, "two", false]]);
@@ -115,6 +116,10 @@ describe("upgrading a database made before angles", () => {
     expect(partAnglesOfQuestion(db, 2)).toEqual({ "(i)": angles[1]!.id });
     expect(partAnglesOf(db, 1)).toEqual([{ partId: 1, angleId: angles[1]!.id }]);
     expect([levelsOf(db, 1)[0]!.level, focusOf(db, 1), retestsOf(db, 1).length, chatOf(db, 1).length, latestSet(db, 1)!.stage]).toEqual([4, [1], 1, 1, "checking"]);
+    // A set already out is tied to the angles its question types have now, and is otherwise as it was.
+    expect(latestSet(db, 1)!.items).toEqual([
+      { key: "q1", typeId: 2, block: { setup: "s" }, order: [[1, 0]], angleId: angles[1]!.id }, { key: "q2", typeId: 1, block: null, angleId: angles[0]!.id },
+    ]);
     db.close();
 
     const again = openDb(path);
@@ -181,7 +186,7 @@ describe("buildAngles on a fresh course", () => {
     expect(findCycle(new Map(anglesOf(db, s.courseId).map((a) => [String(a.id), a.requires.map(String)])))).toBeNull();
   });
 
-  it("shows the type's own questions with their answers, and only earlier types' angles as possible prerequisites", async () => {
+  it("shows the type's own questions with their answers, and every other type's parts, without answers, as possible prerequisites", async () => {
     const db = openDb(":memory:");
     const s = seedAngleFixture(db);
     const m = model();
@@ -189,7 +194,11 @@ describe("buildAngles on a fresh course", () => {
     m.requests.forEach((request, i) => {
       const input = inputOf(request);
       expect(input.questions.map((q) => q.setup).sort()).toEqual(QUESTIONS.filter((q) => q.type === TYPES[i]).map((q) => q.setup).sort());
-      expect(input.earlier_angles.map((a) => a.name)).toEqual(ANGLES.filter((a) => TYPES.indexOf(a.type) < i).map((a) => a.name));
+      expect(input.other_types.map((t) => t.question_type)).toEqual(TYPES.filter((t) => t !== TYPES[i]));
+      const others = input.other_types.flatMap((t) => t.questions.flatMap((q) => q.parts));
+      expect(others.map((p) => p.id).sort()).toEqual(
+        s.parts.filter((p) => ANGLES.find((a) => a.key === p.angle)!.type !== TYPES[i]).map((p) => `x${p.partId}`).sort());
+      for (const p of others) expect(p).not.toHaveProperty("answer");
       for (const p of input.questions.flatMap((q) => q.parts)) expect(p.answer).toBeTruthy();
     });
   });
@@ -241,6 +250,94 @@ describe("buildAngles on a fresh course", () => {
   });
 });
 
+/** The fixture's topics, and the types in each, the other way round: every type now comes before those it builds on. */
+function reversed(db: Db): SeededAngleFixture {
+  const s = seedAngleFixture(db);
+  const { topics } = mapOf(db, s.courseId);
+  replaceMap(db, s.courseId, { topics: [...topics].reverse().map((t) => ({ ...t, types: [...t.types].reverse() })) });
+  const types = mapOf(db, s.courseId).topics.flatMap((t) => t.types);
+  return { ...s, typeIds: Object.fromEntries(types.map((t) => [t.name, t.id])) };
+}
+const byName = <T extends { name: string }>(list: T[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+
+describe("types in an order other than teaching order", () => {
+  it("one request per type still stores every link, and a second run makes none", async () => {
+    const db = openDb(":memory:");
+    const s = reversed(db);
+    const m = model();
+    expect(await buildAngles(db, s.courseId, m.ask)).toMatchObject({ asked: [...TYPES].reverse(), angles: 12, links: 9, parts: PART_ANGLES.length });
+    expect(m.requests).toHaveLength(6);
+    const stored = storedMap(db, s.courseId);
+    expect(byName(stored.angles)).toEqual(byName(ANGLES.map((a) => ({
+      type: a.type, name: a.name, description: a.description, mistakes: a.mistakes, requires: a.requires.map(nameOfKey).sort(),
+    }))));
+    expect(stored.parts).toEqual(s.parts.map((p) => [p.partId, nameOfKey(p.angle)]));
+
+    const before = dump(db);
+    const again = model();
+    expect(await buildAngles(db, s.courseId, again.ask)).toMatchObject({ asked: [], links: 9 });
+    expect(again.requests).toEqual([]);
+    expect(dump(db)).toEqual(before);
+  });
+
+  it("two parts on the same angle make one link", async () => {
+    const db = openDb(":memory:");
+    const s = seedAngleFixture(db);
+    const both = s.parts.filter((p) => p.angle === "successive-changes").map((p) => `x${p.partId}`);
+    expect(both.length).toBeGreaterThan(1);
+    const m = model((r, type) => {
+      if (type === TYPES[1]) r.angles[0].requires = both;
+      return r;
+    });
+    expect(await buildAngles(db, s.courseId, m.ask)).toMatchObject({ links: 9 });
+  });
+
+  it("a cycle through two types is found over the whole graph, naming its angles, and nothing is stored", async () => {
+    const db = openDb(":memory:");
+    const s = seedAngleFixture(db);
+    const before = dump(db);
+    // The first type requires a part of the second, before anything is known of the second, which requires the first.
+    const later = s.parts.find((p) => p.angle === "growth-periods")!;
+    const m = model((r, type) => {
+      if (type === TYPES[0]) r.angles[0].requires = [`x${later.partId}`];
+      return r;
+    });
+    const failure = await buildAngles(db, s.courseId, m.ask).then(() => null, (e: unknown) => e as Error);
+    expect(failure).toBeInstanceOf(AngleMapRejected);
+    expect(failure!.message).toMatch(/cycle/);
+    for (const key of ["successive-changes", "growth-periods"]) expect(failure!.message).toContain(nameOfKey(key));
+    // Found as soon as both replies are in, before the next is paid for.
+    expect(m.requests).toHaveLength(2);
+    expect(dump(db)).toEqual(before);
+  });
+
+  it("a cycle between a new reply and a type that was not asked again is found too", async () => {
+    const db = openDb(":memory:");
+    const s = seedAngleFixture(db);
+    await buildAngles(db, s.courseId, model().ask);
+    setPartAnswers(db, s.parts[0]!.partId, { officialAnswer: "61.20 crowns" });
+    const before = dump(db);
+    const later = s.parts.find((p) => p.angle === "growth-periods")!;
+    const m = model((r) => ((r.angles[0].requires = [`x${later.partId}`]), r));
+    await expect(buildAngles(db, s.courseId, m.ask)).rejects.toThrow(/cycle/);
+    expect(m.types()).toEqual([TYPES[0]]);
+    expect(dump(db)).toEqual(before);
+  });
+
+  it("tells a later request which parts already need the type's own, so that it can avoid a circle", async () => {
+    const db = openDb(":memory:");
+    const s = reversed(db);
+    const m = model();
+    await buildAngles(db, s.courseId, m.ask);
+    // Compound growth was asked first and needs a part of the percentage type, which is asked after it.
+    const input = inputOf(m.requests.find((r) => inputOf(r).question_type === TYPES[0])!);
+    const parts = input.other_types.find((t) => t.question_type === TYPES[1])!.questions.flatMap((q) => q.parts);
+    expect(parts.length).toBeGreaterThan(0);
+    for (const p of parts) expect(p.needs?.length).toBeGreaterThan(0);
+    expect(input.other_types.find((t) => t.question_type === TYPES[2])!.questions.flatMap((q) => q.parts).every((p) => p.needs === undefined)).toBe(true);
+  });
+});
+
 describe("a reply that cannot be used", () => {
   const second = TYPES[1]!;
   /** Each bad reply is the second type's, so a good reply is already in hand when it comes. */
@@ -257,7 +354,7 @@ describe("a reply that cannot be used", () => {
     ["a mistake that is not text", (r) => ((r.angles[0].mistakes = [3]), r), /names no mistakes/],
     ["prerequisites that are not a list", (r) => ((r.angles[0].requires = "x1"), r), /requires must be a list/],
     ["the same key twice", (r) => ((r.angles[1].key = r.angles[0].key), r), /key ".*" is used twice/],
-    ["the key of an earlier angle", (r) => ((r.angles[0].key = "x1"), r), /key "x1" is used twice/],
+    ["the id of another type's part as a key", (r) => ((r.angles[0].key = "x1"), r), /key "x1" is used twice/],
     ["the same name twice", (r) => ((r.angles[1].name = r.angles[0].name.toUpperCase()), r), /name ".*" is used twice/],
     ["an unknown prerequisite", (r) => ((r.angles[0].requires = ["nowhere"]), r), /requires unknown angle "nowhere"/],
     ["a repeated prerequisite", (r) => ((r.angles[0].requires = ["x1", "x1"]), r), /requires "x1" twice/],
@@ -323,6 +420,45 @@ describe("a reply that cannot be used", () => {
     await expect(buildAngles(db, s.courseId, makeAsk(db, never.send))).rejects.toBeInstanceOf(OverCeiling);
     expect(never.sent()).toBe(0);
     expect(dump(db)).toEqual(before);
+  });
+
+  it("sends nothing when the limit has room for some of the requests but not all", async () => {
+    const { db, s } = seeded();
+    setSetting(db, "spend_ceiling", "1.5");
+    const send = sender((_n, text) => good(text));
+    await expect(buildAngles(db, s.courseId, makeAsk(db, send.send))).rejects.toThrow(/6 angles requests could cost \$0\.90; ceiling \$1\.50/);
+    expect(send.sent()).toBe(0);
+    setSetting(db, "spend_ceiling", "1.9");
+    expect(await buildAngles(db, s.courseId, makeAsk(db, send.send))).toMatchObject({ angles: 12 });
+    // With nothing to ask, a spent limit does not matter.
+    setSetting(db, "spend_ceiling", "1");
+    expect(await buildAngles(db, s.courseId, makeAsk(db, send.send))).toMatchObject({ asked: [] });
+  });
+
+  it("counts the types that may have to be asked again because of a change", async () => {
+    const { db, s } = seeded();
+    await buildAngles(db, s.courseId, model().ask);
+    setPartAnswers(db, s.parts[0]!.partId, { officialAnswer: "61.20 crowns" });
+    // The percentage type changed, and compound growth builds on it: two requests at $0.15.
+    setSetting(db, "spend_ceiling", "1.2");
+    const m = model();
+    await expect(buildAngles(db, s.courseId, m.ask)).rejects.toThrow(/2 angles requests could cost \$0\.30/);
+    expect(m.requests).toEqual([]);
+    setSetting(db, "spend_ceiling", "1.3");
+    expect(await buildAngles(db, s.courseId, m.ask)).toMatchObject({ asked: [TYPES[0]] });
+  });
+
+  it("each request is still held to the limit on its own, when replies cost more than was set aside", async () => {
+    const { db, s } = seeded();
+    setSetting(db, "spend_ceiling", "1.9");
+    let n = 0;
+    const dear: Send = async (body) => {
+      n++;
+      return { stopReason: "end_turn", ...good(body.messages[0]!.content[0]!.text as string), tokensIn: 0, tokensOut: 20_000 };
+    };
+    await expect(buildAngles(db, s.courseId, makeAsk(db, dear))).rejects.toBeInstanceOf(OverCeiling);
+    expect(n).toBe(2);
+    expect(anglesOf(db, s.courseId).some((a) => a.mapped)).toBe(false);
   });
 
   it("stores nothing when the course changed while the requests were out", async () => {
@@ -425,6 +561,50 @@ describe("rebuilding after the input changed", () => {
     expect(anglesOf(w.db, w.s.courseId)).toEqual(before);
     expect(partAnglesOf(w.db, w.s.courseId)).toHaveLength(PART_ANGLES.length);
   });
+
+  it("reports the angles a rebuild takes off the map, with the questions that stay on them", async () => {
+    const w = await built();
+    const gone = w.angle("successive-changes").id;
+    w.add(gone);
+    w.add(gone);
+    w.touch("61.20 crowns");
+    const lines: string[] = [];
+    const m = model((r, type) => {
+      if (type === TYPES[0]) for (const a of r.angles) a.description = "Reworded.";
+      return r;
+    });
+    const report = await buildAngles(w.db, w.s.courseId, m.ask, (line) => lines.push(line));
+    expect(report.retired).toEqual([
+      { type: TYPES[0], name: nameOfKey("successive-changes"), questions: 2 }, { type: TYPES[0], name: nameOfKey("reverse-percentage"), questions: 0 },
+    ]);
+    expect(lines.filter((l) => /no longer on the map/.test(l))).toHaveLength(2);
+    expect(lines.join("\n")).toContain(`"${nameOfKey("successive-changes")}" is no longer on the map; 2 questions`);
+    expect((await buildAngles(w.db, w.s.courseId, model().ask)).retired).toEqual([]);
+  });
+
+  it.each([["excluded", "UPDATE paper SET excluded = 1 WHERE id = ?"], ["not readable", "UPDATE paper SET error = 'x' WHERE id = ?"]])(
+    "a paper that is %s has no assignments, before a rebuild or after", async (_name, sql) => {
+      const w = await built();
+      const paper = papersOf(w.db, w.s.courseId)[0]!;
+      const left = PART_ANGLES.length - questionsOf(w.db, paper.id).flatMap((q) => q.parts).length;
+      w.db.prepare(sql).run(paper.id);
+      expect(partAnglesOf(w.db, w.s.courseId)).toHaveLength(left);
+      const m = model((r) => {
+        // An angle only the lost paper tested goes.
+        const used = new Set(r.parts.map((p: any) => p.angle));
+        r.angles = r.angles.filter((a: any) => used.has(a.key));
+        for (const a of r.angles) a.requires = a.requires.filter((k: string) => used.has(k) || /^x\d/.test(k));
+        return r;
+      });
+      expect((await buildAngles(w.db, w.s.courseId, m.ask)).parts).toBe(left);
+      const onMap = new Set(anglesOf(w.db, w.s.courseId).map((a) => a.id));
+      const listed = partAnglesOf(w.db, w.s.courseId);
+      expect(listed).toHaveLength(left);
+      expect(listed.every((p) => onMap.has(p.angleId))).toBe(true);
+      // Counted again without a rebuild, the paper's parts have no angle yet: they are not put on one that is off the map.
+      w.db.prepare("UPDATE paper SET excluded = 0, error = NULL").run();
+      expect(partAnglesOf(w.db, w.s.courseId)).toEqual(listed);
+    });
 
   it("a new topic map starts again with whole-type angles", () => {
     const db = openDb(":memory:");

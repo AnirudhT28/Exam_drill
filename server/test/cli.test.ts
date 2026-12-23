@@ -87,7 +87,7 @@ describe("cli", () => {
     const r = cli(dir, "angles", "--course", COURSE_NAME, "--data", "store");
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.out.slice(r.out.indexOf("{\n")))).toMatchObject({ types: 6, asked: [], angles: 12, links: 9, parts: 30, requests: 0, dollars: 0 });
+    expect(JSON.parse(r.out.slice(r.out.indexOf("{\n")))).toMatchObject({ types: 6, asked: [], angles: 12, links: 9, parts: 30, retired: [], requests: 0, dollars: 0 });
   }, 30_000);
 
   it("angles says in one line why no map was stored, and exits 1", () => {
