@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type {
-  Api, ChatResult, CommitResult, Course, CourseMap, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
+  Api, ChatResult, CommitResult, Course, CourseMap, Diagnosis, DiagnosisPart, DiagnosisResult, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
@@ -65,6 +65,13 @@ export const feedback: Feedback = {
   level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 },
 };
 
+/** Why one missed part was missed; nothing submitted for it yet unless told otherwise. */
+export const why = (label: string, over: Partial<DiagnosisPart> = {}): DiagnosisPart => ({
+  label, state: "open", line: null, cause: null, confident: null, description: null, prerequisite: null, ...over,
+});
+/** The feedback of a course with an angle map. */
+export const withWhy = (diagnosis: Diagnosis): Feedback => ({ ...feedback, diagnosis });
+
 /** Every status, in two topics (listed in exam-share order: Flux first), and a type that cannot generate. */
 export const questionList: QuestionList = {
   topics: [
@@ -113,6 +120,8 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
       },
     })),
     report: vi.fn(async () => ({ ok: true })),
+    diagnose: vi.fn(async (_c: number, _q: number, _lines?: Record<string, string>): Promise<DiagnosisResult> => ({ state: "not allowed" })),
+    declineDiagnosis: vi.fn(async (_c: number, _q: number, _label: string): Promise<DiagnosisResult> => ({ state: "not allowed" })),
     hint: fakeHints(),
     chat: vi.fn(async (_c: number, _q: number, message: string): Promise<ChatResult> => ({
       state: "replied", reply: "A flux is $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$.",
