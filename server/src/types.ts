@@ -41,11 +41,18 @@ export type Angle = { id: number; typeId: number; name: string; description: str
 export type Evidence = "correct" | "miss" | "neutral";
 /** One block in a topic's recent evidence. `hint` is true when it was answered after hint rung 3 or 4; absent means no hint. */
 export type StreakEntry = { evidence: Evidence; typeId: number; difficulty: Difficulty; hint?: boolean };
+/**
+ * What a block is for: `first` is a plain question on its angle, `recheck` looks again at one that was right earlier, and the
+ * rest answer a miss.
+ */
+export type Purpose = "first" | "recognise" | "setup" | "check" | "stepback" | "variation" | "recheck";
 export type QuestionStatus = "ready" | "served" | "committed" | "reported";
 export type QuestionRow = {
   id: number; courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
   /** The angle it was written for. Not for the page: before the commit it would be a cue. */
   angleId: number;
+  /** Not for the page before the commit either. */
+  purpose: Purpose;
   block: Block; status: QuestionStatus; createdAt: string; servedAt: string | null; committedAt: string | null;
   /** When the student last skipped it; a skipped ready question is only opened by choice. */
   skippedAt: string | null;
