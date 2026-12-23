@@ -219,6 +219,12 @@ export function Questions({ api, course, onDrill, chatDrafts }: {
     try {
       const result = await api.request(course.id, type.typeId);
       if (!alive.current) return;
+      if (result.state === "waiting" || result.state === "mastered") {
+        // Nothing came of the request. The drill screen would only say that nothing is due, which is why the student is here.
+        setProblem(`No new question on ${type.name} could be prepared just now. Open one from the list, or ask for another type.`);
+        void load();
+        return;
+      }
       onDrill(result.state === "block" ? `Your question on ${topic.name} is being prepared. It will come next.` : null);
     } catch (error) {
       if (alive.current) failure(error, "No question was asked for; try again.");

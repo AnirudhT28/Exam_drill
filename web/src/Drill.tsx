@@ -23,12 +23,19 @@ type Screen =
   | { kind: "preparing"; topic: string; sinceSeconds: number }
   | { kind: "failed"; reason: string; topic: string | null }
   | { kind: "over ceiling" }
+  /** `changed`: the student has picked other topics since, so what the server said no longer answers for them. */
+  | { kind: "waiting"; until: string; changed: boolean }
+  | { kind: "mastered"; changed: boolean }
   | { kind: "offline" }
   | { kind: "server error" };
 
 const SERVER_ERROR = "Something went wrong on the server.";
 /** Said above a question that is served as a retest. */
 export const RETEST_NOTE = "Retest: you missed a question of this type earlier, or needed a hint on it.";
+/** Said above a question that follows up an earlier miss. It says no more: which miss, and why, would be a cue. */
+export const FOLLOW_UP_NOTE = "Follow-up question.";
+const NOTHING_DUE = "No question is due yet.";
+const ALL_MASTERED = "Nothing is left to master here.";
 /** Said beside the hint button before the first hint that counts. */
 export const HELP_NOTE = "Hints 3 and 4 count as help: the question will come back later.";
 const SIDE_KEY = "drill-side";
@@ -347,6 +354,50 @@ function Stop({ title, heading, children, form, actions }: {
   );
 }
 
+/** The time a check is due, to the minute; rounded up, so it is never before the check can be had. */
+function dueTime(iso: string): string {
+  const minute = 60_000;
+  const due = new Date(Math.ceil(new Date(iso).getTime() / minute) * minute);
+  return due.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+/** The topics being drilled, as a place: "this course", "the 2 topics you are drilling". `focus` is null while it is not known. */
+const drilled = (focus: number[] | null) => (focus === null ? "the topics you are drilling"
+  : focus.length === 0 ? "this course"
+  : focus.length === 1 ? "the topic you are drilling"
+  : `the ${focus.length} topics you are drilling`);
+
+/**
+ * Nothing to give for now: what is left is not due yet, or all of it is mastered. The page does not ask again by itself. The
+ * student goes on by choosing a question, by drilling every topic when only some are picked, or by asking again.
+ */
+function Resting({ screen, focus, heading, problem, onNext, onAllTopics }: {
+  screen: Extract<Screen, { kind: "waiting" | "mastered" }>; focus: number[] | null; heading: Heading; problem: string | null;
+  onNext: () => void; onAllTopics: () => void;
+}) {
+  const { changed } = screen;
+  const some = focus !== null && focus.length > 0;
+  const style = (main: boolean) => (main ? "btn" : "btn secondary");
+  return (
+    <>
+      <Stop
+        title={changed ? "You changed the topics to drill." : screen.kind === "waiting" ? NOTHING_DUE : ALL_MASTERED} heading={heading}
+        actions={<>
+          {some && <button type="button" className={style(!changed)} onClick={onAllTopics}>Drill all topics</button>}
+          <a className={style(!changed && !some)} href="#questions">Choose a question</a>
+          <button type="button" className={style(changed)} onClick={onNext}>{changed ? "Next question" : "Check again"}</button>
+        </>}
+      >
+        {changed ? "Go on to see what is next in them."
+          : screen.kind === "waiting"
+            ? `Nothing in ${drilled(focus)} needs another question before ${dueTime(screen.until)}. A question then checks that you still know what you got right. Until then you can choose one yourself.`
+            : `You have mastered everything in ${drilled(focus)}. To keep in practice, choose a question yourself.`}
+      </Stop>
+      {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+    </>
+  );
+}
+
 /**
  * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
  * shown with the first block, and said in its place, when the student asked for a question while answering this one.
@@ -438,6 +489,13 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
         say("This month’s spending limit is reached.");
         setScreen({ kind: "over ceiling" });
         break;
+      case "waiting":
+      case "mastered":
+        // What was said during a wait that ended here is over.
+        setProblem(null);
+        say(result.state === "waiting" ? NOTHING_DUE : ALL_MASTERED);
+        setScreen(result.state === "waiting" ? { kind: "waiting", until: result.until, changed: false } : { kind: "mastered", changed: false });
+        break;
     }
   }, [loadMap, say, notice, kept]);
 
@@ -474,7 +532,9 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
   const closedElsewhere = async (lead = "This question was closed in another tab.") => {
     const result = await next();
     if (!alive.current) return;
-    setProblem(`${lead} ${result?.state === "preparing" ? "The next one is being prepared." : "Here is the next one."}`);
+    const then = result?.state === "waiting" || result?.state === "mastered" ? ""
+      : result?.state === "preparing" ? " The next one is being prepared." : " Here is the next one.";
+    setProblem(`${lead}${then}`);
   };
 
   useEffect(() => {
@@ -670,11 +730,33 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
       const stored = await api.setFocus(course.id, topicIds);
       if (!alive.current) return;
       setMap(stored);
+      setScreen((s) => (s.kind === "waiting" || s.kind === "mastered" ? { ...s, changed: true } : s));
       say(`${drilling(stored.focus.length)}.`);
     } catch {
       if (!alive.current) return;
       setMap((m) => (m ? { ...m, focus: before } : m));
       setFocusProblem("The focus was not saved. Try again.");
+    }
+  };
+
+  /** Clears the focus and goes on. The button that does it stays until the server has stored the change. */
+  const drillAll = async () => {
+    if (busy.current) return;
+    const pressed = document.activeElement;
+    busy.current = true;
+    setProblem(null);
+    try {
+      const stored = await api.setFocus(course.id, []);
+      if (!alive.current) return;
+      setMap(stored);
+      setFocusProblem(null);
+      await next();
+      // The button goes with the topics it cleared. On a new view this is done again, for the heading that appears.
+      if (alive.current && (document.activeElement === pressed || document.activeElement === document.body)) heading.current?.focus({ preventScroll: true });
+    } catch {
+      if (alive.current) setProblem("The focus was not saved. Try again.");
+    } finally {
+      busy.current = false;
     }
   };
 
@@ -750,6 +832,14 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
         </Stop>
       );
       break;
+    case "waiting":
+    case "mastered":
+      body = (
+        <Resting
+          screen={screen} focus={map?.focus ?? null} heading={heading} problem={problem} onNext={() => moveOn()} onAllTopics={() => void drillAll()}
+        />
+      );
+      break;
     case "offline":
       body = (
         <Stop title="The drill server did not answer." heading={heading} actions={tryAgain}>
@@ -772,6 +862,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
           <div className="measure">
             {note && screen.kind === "answering" && <p className="notice">{note}</p>}
             {screen.kind === "answering" && screen.block.retest && <p className="notice">{RETEST_NOTE}</p>}
+            {screen.kind === "answering" && screen.block.followUp && <p className="notice">{FOLLOW_UP_NOTE}</p>}
             {body}
           </div>
         </main>

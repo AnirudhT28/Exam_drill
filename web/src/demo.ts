@@ -1,6 +1,6 @@
 /**
- * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list,
- * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it and `&focus` for
+ * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over|due|mastered` (add `#figures` for the figure list,
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it, `&followup` for a follow-up with its reason after the check and `&focus` for
  * three focused topics. Made-up content from the design brief only.
  */
 import type { Api, ChatTurn, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
@@ -67,7 +67,7 @@ export function demoApi(state: string): Api {
       { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "", hints: hintsOf("c") },
       ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "", hints: hintsOf("d") }] : []),
     ],
-    retest: params.has("retest"), chat: [],
+    retest: params.has("retest"), ...(params.has("followup") ? { followUp: true } : {}), chat: [],
   };
   /** The chat of the sample question; a canned reply is added to it for every message. */
   let chat: ChatTurn[] = params.has("chat") ? [
@@ -78,6 +78,7 @@ export function demoApi(state: string): Api {
   const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
     questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 }, retestQueued: true,
+    ...(params.has("followup") ? { retestQueued: false, blockReason: "You missed \"Flux through a flat piece\" because it was set up wrong, so this question is about the set-up. Last time: \"took $\\mathbf{F}\\cdot\\mathbf{k}$ to be zero on the disc\"." } : {}),
     ...(params.has("hints") ? { hint: { rung: Math.max(1, shownCount.a ?? 0), label: "a" } } : {}),
     parts: [
       { ...common, label: "a", right: true, yourAnswer: "128pi/3", correctAnswer: "134.041", steps: ["$\\operatorname{div}\\mathbf{F} = 2z$.", "$\\displaystyle\\int_0^{2\\pi}\\!\\int_0^2\\!\\int_{r^2}^4 2z\\,r\\,dz\\,dr\\,d\\theta = \\frac{128\\pi}{3}$."] },
@@ -102,6 +103,8 @@ export function demoApi(state: string): Api {
     waiting: { state: "preparing", topic: "Change of variables", sinceSeconds: 14 },
     failed: { state: "failed", reason: "The question could not be prepared." },
     over: { state: "over ceiling" },
+    due: { state: "waiting", until: new Date(Date.UTC(2026, 11, 13, 15, 10)).toISOString() },
+    mastered: { state: "mastered" },
   };
   if (state === "feedback") answerSoon();
   let ceiling = 20;

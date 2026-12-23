@@ -22,6 +22,11 @@ export type StudentBlock = {
   parts: StudentPart[];
   /** Whether this is a retest: a new question of a type the student got something wrong on earlier. */
   retest: boolean;
+  /**
+   * Whether this follows up an earlier miss. Only in a course with an angle map, where `retest` is always false. Which miss,
+   * and what the question is for, is not known here until the answers are checked.
+   */
+  followUp?: boolean;
   /** The question's side chat so far, oldest first. */
   chat: ChatTurn[];
 };
@@ -60,12 +65,18 @@ export type Feedback = {
   chat?: true;
   /** Why the missed parts were missed. Absent in a course without an angle map, and when there is nothing to ask. */
   diagnosis?: Diagnosis;
+  /** Why the student was given this question, in full. Absent in a course without an angle map, and when no reason is on record. */
+  blockReason?: string;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
   | { state: "preparing"; topic: string; sinceSeconds: number }
   | { state: "failed"; reason: string }
-  | { state: "over ceiling" };
+  | { state: "over ceiling" }
+  /** With an angle map only: nothing in the focus needs a question before `until` (ISO), when the first check is due. */
+  | { state: "waiting"; until: string }
+  /** With an angle map only: everything in the focus is mastered. */
+  | { state: "mastered" };
 
 /** `choice` is the 0-based index in the order the choices were shown. */
 export type Answer = { label: string; choice?: number; text?: string; selfMark?: boolean };

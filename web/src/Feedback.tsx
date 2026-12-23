@@ -235,6 +235,7 @@ function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, w
       <div className="tally">
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />
+        {feedback.blockReason && <p>Why this question: <MathText text={feedback.blockReason} /></p>}
         {feedback.hint && <p className="quiet small">{hintLine(feedback.hint)}</p>}
         {feedback.chat && <p className="quiet small">{CHAT_LINE}</p>}
         {feedback.retestQueued && <p className="quiet small">{RETEST_QUEUED}</p>}

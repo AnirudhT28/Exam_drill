@@ -114,6 +114,7 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--u) * 2) calc(var(--u) * 4); margin: calc(var(--u) * 8) 0 0 var(--hang); font-family: var(--sans); }
 .actions-note { margin: calc(var(--u) * 2) 0 0 var(--hang); }
 .btn { font: 700 var(--t-m)/20px var(--sans); color: var(--paper); background: var(--ink); border: 1.5px solid var(--ink); border-radius: 3px; padding: 12px 22px; cursor: pointer; }
+a.btn { text-align: center; text-decoration: none; }
 .btn:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--ink) 86%, var(--paper)); }
 .btn[aria-disabled="true"] { cursor: progress; background: var(--rule); border-color: var(--rule); color: var(--quiet); }
 .btn.secondary { background: transparent; color: var(--ink); }
