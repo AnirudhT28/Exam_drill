@@ -1,20 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NOT_READ } from "../../server/src/drill/number";
 import type { Feedback as FeedbackData, FeedbackPart, StudentBlock, StudentPart } from "./api";
+import { useDiagnosis, WhyPart, WhySubmit, type Why } from "./Diagnosis";
+import { letter, letters } from "./letters";
 import { asMath, MathText } from "./MathText";
 
 /** What the student entered for one part, and for every part by label. */
 export type EnteredPart = { choice?: number; text?: string };
 export type Entered = Record<string, EnteredPart>;
-
-/** "(a)" for a part labelled "a" or "(a)". */
-export const letter = (label: string) => `(${label.replace(/^\((.*)\)$/, "$1")})`;
-
-/** "(a)", "(a) and (b)", "(a), (b) and (c)". */
-export function letters(labels: string[]): string {
-  const shown = labels.map(letter);
-  return shown.length <= 1 ? (shown[0] ?? "") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-}
 
 /** "2 parts to revisit: (b) and (d)." or "All 3 parts right." */
 export function tally(feedback: FeedbackData): string {
@@ -144,8 +137,10 @@ function SelfMarked({ result, onSelfMark }: { result: FeedbackPart; onSelfMark: 
   );
 }
 
-function PartResult({ part, result, onSelfMark }: {
+function PartResult({ part, result, onSelfMark, why }: {
   part: StudentPart; result: FeedbackPart; onSelfMark: (label: string, right: boolean) => Promise<void>;
+  /** Why the part was missed, or the field that asks. */
+  why: ReactNode;
 }) {
   const selfMarked = part.kind === "self_marked";
   const marked = !selfMarked || result.selfMarked === true;
@@ -173,6 +168,7 @@ function PartResult({ part, result, onSelfMark }: {
           {part.kind === "choice" && <Choices part={part} result={result} />}
           {(part.kind === "value" || part.kind === "expression") && <Pair part={part} result={result} />}
           {selfMarked && <SelfMarked result={result} onSelfMark={(right) => onSelfMark(part.label, right)} />}
+          {why}
           <Working label={part.label} steps={result.steps} open={!result.right && !selfMarked} />
         </div>
       </div>
@@ -208,12 +204,20 @@ function LevelLine({ level }: { level: FeedbackData["level"] }) {
 
 /**
  * The marked block: each part with its verdict, then the tally, the level line and what to do next: "Next question" and
- * the report, or `actions` in their place.
+ * the report, or `actions` in their place. With `why`, and when the feedback carries a diagnosis, each missed part asks
+ * what the student did and shows what came of it.
  */
-export function Feedback({ block, feedback, onSelfMark, onNext, onReport, actions }: {
+export function Feedback(props: FeedbackProps) {
+  // Typed lines and replies belong to one question: another one starts with none.
+  return <MarkedBlock key={props.block.questionId} {...props} />;
+}
+type FeedbackProps = {
   block: StudentBlock; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
-  onNext?: () => void; onReport?: () => void; actions?: ReactNode;
-}) {
+  onNext?: () => void; onReport?: () => void; actions?: ReactNode; why?: Why;
+};
+
+function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, why }: FeedbackProps) {
+  const diagnosis = useDiagnosis(why, block.questionId, feedback.diagnosis);
   const report = () => {
     if (window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) onReport?.();
   };
@@ -222,9 +226,12 @@ export function Feedback({ block, feedback, onSelfMark, onNext, onReport, action
       <ol className="parts" role="list">
         {block.parts.map((part) => {
           const result = feedback.parts.find((r) => r.label === part.label);
-          return result ? <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} /> : null;
+          return result ? (
+            <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} why={<WhyPart label={part.label} why={diagnosis} />} />
+          ) : null;
         })}
       </ol>
+      <WhySubmit why={diagnosis} />
       <div className="tally">
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />

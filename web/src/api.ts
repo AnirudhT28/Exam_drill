@@ -31,6 +31,24 @@ export type FeedbackPart = {
   /** Absent from feedback stored before the indexes were added. */
   correctChoice?: number | null; yourChoice?: number | null; selfMarked?: boolean;
 };
+export type Cause = "method" | "setup" | "slip" | "prerequisite" | "misread" | "unknown";
+/**
+ * Why one missed part was missed. `open`: nothing submitted yet. `pending`: the request is out. The rest are final; `failed`
+ * and `declined` always have the cause `unknown`, and `done` may.
+ */
+export type DiagnosisPart = {
+  label: string; state: "open" | "pending" | "done" | "failed" | "declined";
+  /** What the student typed, exactly; null while `open`. */
+  line: string | null;
+  /** Null while `open` or `pending`. */
+  cause: Cause | null; confident: boolean | null;
+  /** The mistake in one sentence; null when the cause is unknown. */
+  description: string | null;
+  /** The missing earlier skill, when it is one on the map. */
+  prerequisite: { angleId: number; name: string } | null;
+};
+/** The missed parts of a marked question, and the written parts the student has still to mark. */
+export type Diagnosis = { parts: DiagnosisPart[]; unmarked: string[] };
 export type Feedback = {
   questionId: number; evidence: "correct" | "miss" | "neutral"; parts: FeedbackPart[];
   level: { topic: string; before: number; after: number };
@@ -40,6 +58,8 @@ export type Feedback = {
   hint?: { rung: number; label: string };
   /** True when the student asked the side chat before the answers were checked, which counts as help. Absent otherwise. */
   chat?: true;
+  /** Why the missed parts were missed. Absent in a course without an angle map, and when there is nothing to ask. */
+  diagnosis?: Diagnosis;
 };
 export type NextResult =
   | { state: "block"; block: StudentBlock }
@@ -56,6 +76,9 @@ export type CommitResult =
   | { state: "not current" };
 
 export type SelfMarkResult = { state: "marked"; feedback: Feedback } | { state: "not allowed" };
+
+/** The diagnosis as it is now; or this question takes none. */
+export type DiagnosisResult = { state: "diagnosed"; diagnosis: Diagnosis } | { state: "not allowed" };
 
 export type SkipResult = NextResult | { state: "not current" };
 
@@ -131,6 +154,13 @@ export interface Api {
   startSet(courseId: number, count: number): Promise<StartSetResult>;
   commit(courseId: number, questionId: number, answers: Answer[]): Promise<CommitResult>;
   selfMark(courseId: number, questionId: number, label: string, right: boolean): Promise<SelfMarkResult>;
+  /**
+   * Asks once why the missed parts of a marked question were missed, with what the student typed for each, by label. Answers
+   * when the reply is in. Without `lines` it waits for the request that is already out.
+   */
+  diagnose(courseId: number, questionId: number, lines?: Record<string, string>): Promise<DiagnosisResult>;
+  /** "That's not it": the cause of one part is taken back and stays unknown. */
+  declineDiagnosis(courseId: number, questionId: number, label: string): Promise<DiagnosisResult>;
   report(courseId: number, questionId: number): Promise<{ ok: boolean }>;
   figures(courseId: number): Promise<FigureEntry[]>;
   setExcluded(figureId: number, excluded: boolean): Promise<void>;
@@ -152,6 +182,11 @@ async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unkn
     : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
   if (!res.ok && !accept.includes(res.status)) throw new ApiError(res.status);
   return { status: res.status, json: (await res.json()) as T };
+}
+
+async function diagnosis(path: string, body: unknown): Promise<DiagnosisResult> {
+  const r = await call<Diagnosis>("POST", path, body, [409]);
+  return r.status === 409 ? { state: "not allowed" } : { state: "diagnosed", diagnosis: r.json };
 }
 
 /** The API on this page's own origin. */
@@ -200,6 +235,8 @@ export const httpApi: Api = {
     const r = await call<Feedback>("POST", `/courses/${id}/self-mark`, { questionId, label, right }, [409]);
     return r.status === 409 ? { state: "not allowed" } : { state: "marked", feedback: r.json };
   },
+  diagnose: (id, questionId, lines) => diagnosis(`/courses/${id}/diagnose`, { questionId, lines }),
+  declineDiagnosis: (id, questionId, label) => diagnosis(`/courses/${id}/diagnose/decline`, { questionId, label }),
   report: async (id, questionId) => (await call<{ ok: boolean }>("POST", `/courses/${id}/report`, { questionId })).json,
   figures: async (id) => (await call<FigureEntry[]>("GET", `/courses/${id}/figures`)).json,
   async setExcluded(figureId, excluded) {

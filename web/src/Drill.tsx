@@ -5,7 +5,8 @@ import {
   type StudentPart,
 } from "./api";
 import { Chat } from "./Chat";
-import { Feedback, HELP_RUNG, letter, letters, tally, type Entered, type EnteredPart } from "./Feedback";
+import { Feedback, HELP_RUNG, tally, type Entered, type EnteredPart } from "./Feedback";
+import { letter, letters } from "./letters";
 import { asMath, MathText, Scroller } from "./MathText";
 import { drilling, SkillMap } from "./SkillMap";
 import { money, SpendLimit } from "./SpendLimit";
@@ -708,7 +709,10 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
       body = (
         <>
           <BlockHead api={api} block={screen.block} heading={heading} />
-          <Feedback block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()} />
+          <Feedback
+            block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()}
+            why={{ api, courseId: course.id, say }}
+          />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
         </>
       );

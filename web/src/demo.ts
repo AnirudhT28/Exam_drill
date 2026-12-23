@@ -169,6 +169,9 @@ export function demoApi(state: string): Api {
     selfMark: async (_c, _q, label, right) => ({
       state: "marked", feedback: { ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)) },
     }),
+    // The sample course has no angle map, so nothing asks why a part was missed.
+    diagnose: async () => ({ state: "not allowed" }),
+    declineDiagnosis: async () => ({ state: "not allowed" }),
     report: async () => ({ ok: true }),
     skip: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
     setFocus: async (_c, topicIds) => {

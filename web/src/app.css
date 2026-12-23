@@ -160,6 +160,18 @@ textarea.write { display: block; resize: none; overflow: hidden; field-sizing: c
 .working .katex-display > .katex { text-align: left; }
 .working-toggle { margin-top: 0; }
 
+/* Why a part was missed: the student's line in pen, exactly as typed, then the cause. */
+.why { margin-top: calc(var(--u) * 3); }
+.why p { margin: 0; }
+.why .write { display: block; }
+.why .quietlink { margin-top: var(--u); }
+.whyline { margin: 0 0 var(--u); }
+.whyline dt { font-family: var(--sans); font-size: var(--t-xs); line-height: 18px; color: var(--quiet); }
+.whyline dd { margin: 0; font-family: var(--sans); font-size: var(--t-m); line-height: 24px; color: var(--pen); white-space: pre-wrap; overflow-wrap: anywhere; }
+.why .whyhead { font-weight: 600; }
+.whysend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u) calc(var(--u) * 2); margin: calc(var(--u) * 5) 0 0 var(--hang); }
+.whysend .problem { margin: 0; }
+
 .selfmark { margin-top: calc(var(--u) * 2.5); }
 .selfmark p { margin: 0 0 calc(var(--u) * 1.5); font-style: italic; color: var(--quiet); font-size: var(--t-m); line-height: 24px; }
 .selfmark-buttons { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 1.5) calc(var(--u) * 2); }
@@ -343,7 +355,7 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
   .maptable.open { display: block; }
   .runhead, .setup, .waiting { padding-left: 0; }
   figure.fig { margin-left: 0; }
-  .actions, .actions-note, .tally { margin-left: 0; }
+  .actions, .actions-note, .tally, .whysend { margin-left: 0; }
   .choicerow { flex-direction: column; gap: 0; }
   .choice { min-height: 44px; }
   .waiting .lead { font-size: var(--t-l); line-height: 30px; }

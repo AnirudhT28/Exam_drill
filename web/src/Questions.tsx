@@ -5,7 +5,8 @@ import {
 } from "./api";
 import { Chat } from "./Chat";
 import { BlockHead } from "./Drill";
-import { Feedback, letter, tally } from "./Feedback";
+import { Feedback, tally } from "./Feedback";
+import { letter } from "./letters";
 import { MathText } from "./MathText";
 import { PrepareSet } from "./PrepareSet";
 import { drilling, FocusBox, FocusLine, percent } from "./SkillMap";
@@ -281,7 +282,7 @@ export function Questions({ api, course, onDrill, chatDrafts }: {
         </p>
         <BlockHead api={api} block={review.block} heading={heading} />
         <Feedback
-          block={review.block} feedback={review.feedback} onSelfMark={selfMark}
+          block={review.block} feedback={review.feedback} onSelfMark={selfMark} why={{ api, courseId: course.id, say }}
           actions={<button type="button" className="btn secondary" onClick={back}>Back to questions</button>}
         />
         {problem && <p className="problem actions-note" role="alert">{problem}</p>}
