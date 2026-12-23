@@ -5,7 +5,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | Feature | State | Commits |
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
-| F2 Learner record | In progress | `c984bd6..d8c81f0` |
+| F2 Learner record | In progress | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Not started | — |
 | F4 Selection | Not started | — |
 | F5 Progress | Not started | — |
@@ -38,6 +38,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Count two unassisted correct parts on first contact even within one block. A helped first contact rules out the shortcut.
 - Exclude pending self-marks and ungraded attempts. A blank or unreadable graded answer is a miss, consistent with retests.
 - Omit excluded types from mastery totals. An active unmapped type counts as one angle even when it lacks usable references.
+
+- Put counts inside the level cell to preserve room for topic names. An initial map failure now shows a message on all courses, including legacy courses. A failed refresh retains the last counts.
 
 ## Marks and review
 
@@ -72,7 +74,7 @@ All seven findings closed. Lead checks at `00e5813` passed typecheck, 795 tests 
 
 ### F2
 
-Server tests at `d8c81f0` cover the following. Page work, lead checks and review are pending.
+Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 failed) and web build with the usual chunk warning. Independent review is pending. The 10 new component tests cover counts, legacy display, refresh and loading states. No browser checks. Phone layout, overlapping responses and long-history performance are unverified.
 
 | Measurement | Server result |
 | --- | --- |
@@ -91,4 +93,5 @@ F3 through F8 have no measurements yet. Real-model work is outside this build.
 3. Reviewer — F1 marks confirmed. Five Important and two Minor findings routed to the back-end role.
 4. Back-end — F1 regression tests and fixes, `5ac7b64` through `00e5813`. All seven closed.
 5. Back-end — F2 learner and map counts, `22f0fe8..d8c81f0` inclusive. A missing purpose in a row expectation at `095604a` was corrected by `d8c81f0`. 31 tests added.
-6. Front-end — F2 topic counts in progress.
+6. Front-end — F2 topic counts, `7ad47f8`. Counts refresh after grading, self-mark and report.
+7. Reviewer — F2 independent review in progress.
