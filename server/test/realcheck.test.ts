@@ -222,7 +222,7 @@ describe("the whole check on the fake model", () => {
     expect(report.stopReason).toMatch(/socket closed/);
     expect(t.sent.filter((s) => s.kind === "diagnose")).toHaveLength(3);
     expect(t.sent.filter((s) => s.kind === "generate")).toHaveLength(0);
-    expect(report.diagnosis.map((c) => c.outcome).slice(0, 4)).toEqual(["match", "match", "not run", "not run"]);
+    expect(report.diagnosis.map((c) => c.outcome).slice(0, 4)).toEqual(["match", "match", "stopped", "not run"]);
     expect(report.blocks.every((b) => b.state === "not run")).toBe(true);
     expect(report.spend.atMost).toBeGreaterThan(report.spend.known);
     expect(markdownOf(report)).toMatch(/2 of 2/);
