@@ -105,7 +105,7 @@ describe("upgrading a database made before angles", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(7);
+    expect(db.pragma("user_version", { simple: true })).toBe(8);
     for (const t of tables.filter((t) => t !== "prepared_set")) expect(rows(db)[t], t).toMatchObject(kept[t] as object[]);
     for (const t of tables) expect(rows(db)[t], t).toHaveLength(kept[t]!.length);
     const angles = anglesOf(db, 1);

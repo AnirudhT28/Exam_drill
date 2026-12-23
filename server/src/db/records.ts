@@ -521,7 +521,7 @@ export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void
 
 function questionRow(r: Row): QuestionRow {
   return {
-    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, angleId: r.angle_id, figureId: r.figure_id,
+    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, angleId: r.angle_id, purpose: r.purpose, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
     createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1, retest: r.retest === 1,
     hintsShown: JSON.parse(r.hints_json) as Record<string, number>, secondsToProduce: r.seconds_to_produce,

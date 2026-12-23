@@ -269,7 +269,8 @@ export function hintUse(block: Block, hintsShown: Record<string, number>): HintU
 
 /**
  * Whether a stored result says its block was answered with a hint: rung 3 or 4 was shown, or the side chat was asked before
- * the commit. False for results stored before hints. This is the one place that says what counts as help.
+ * the commit. False for results stored before hints. This is the one place that says what counts as help for a block; a part
+ * is judged on its own in `evidence.ts`.
  */
 export function withHint(result: unknown): boolean {
   const stored = result as { hint?: { rung?: unknown }; chat?: unknown } | null;

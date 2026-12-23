@@ -6,6 +6,7 @@ import {
   courseById, courseSummaries, figureFile, figuresForReview, focusOf, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
 } from "../db/records.js";
 import { CHAT_MAX_MESSAGE } from "../drill/chat.js";
+import { topicMastery } from "../drill/evidence.js";
 import type { Answer } from "../drill/grade.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
 import { LIKELY_EACH, SET_MAX, type Sets } from "../drill/sets.js";
@@ -164,12 +165,18 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json({ ceiling: dollars, spentThisMonth: spentThisMonth(db, now()) });
   });
 
-  const mapOf = (id: number) => ({
-    topics: levelsOf(db, id).map((t) => ({ topicId: t.topicId, name: t.name, share: t.share, level: t.level })),
-    spentThisMonth: spentThisMonth(db, now()),
-    ceiling: Number(getSetting(db, "spend_ceiling", "20")),
-    focus: focusOf(db, id),
-  });
+  /** The topics with their levels. In a course with an angle map each also has `mastery`, two counts and nothing else of its angles. */
+  const mapOf = (id: number) => {
+    const mastery = topicMastery(db, id, now());
+    return {
+      topics: levelsOf(db, id).map((t) => ({
+        topicId: t.topicId, name: t.name, share: t.share, level: t.level, ...(mastery ? { mastery: mastery.get(t.topicId)! } : {}),
+      })),
+      spentThisMonth: spentThisMonth(db, now()),
+      ceiling: Number(getSetting(db, "spend_ceiling", "20")),
+      focus: focusOf(db, id),
+    };
+  };
 
   api.get("/courses/:id/map", (c) => {
     const id = courseOf(c);
