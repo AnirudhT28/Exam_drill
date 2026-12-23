@@ -21,7 +21,7 @@ All four get the same students. Every random draw is a function of the seed, the
 1. Adaptive: `selectNext` with the student's whole history, no focus, no skips.
 2. Fixed: the 12 angles in the fixture's order, which puts prerequisites first, over and over, purpose `first`. It never leaves out a mastered angle.
 3. Random: one of the 12 angles, evenly, purpose `first`.
-4. Previous scheduler: the app's own `chooseTopic`, `chooseType`, `chooseAngle`, `difficultyFor`, `applyEvidence`, `needsRetest` and `RETEST_GAP`, put together as `session.ts` does for a course with no map. A due retest goes first, the earliest miss first. Levels start at 2. Purpose `variation` for a retest, `first` otherwise. Unlike the app it prepares nothing ahead, so it always acts on up-to-date levels. Difficulty does not affect the student.
+4. Previous scheduler: the app's own `chooseTopic`, `chooseType`, `chooseAngle`, `difficultyFor`, `applyEvidence`, `needsRetest` and `RETEST_GAP`, put together as `session.ts` does for a course with no map. A due retest goes first, the earliest miss first. Levels start at 2. Purpose `variation` for a retest, `first` otherwise. Difficulty does not affect the student. *Corrected after the freeze (see the end): two questions are written ahead, as in the app. The frozen text said "Unlike the app it prepares nothing ahead, so it always acts on up-to-date levels."*
 
 ## The clock
 
@@ -54,8 +54,21 @@ The two cases that are not at 100% or 70%, or that go beyond the design ("always
 
 - With no weakness every student is the same, so 200 students are one observation for all but the random picker. With one deterministic weakness there are at most 36 different students. The counts are not evidence from 200 independent people.
 - In the fixture's longest chain the last angle has three prerequisites, and the selector asks for two right answers on each first. It cannot meet that angle before the 7th block on the topic, so mark 1 fails for students whose weakness is there.
-- The previous rules give a topic at level 4 or above a score of zero, and ties go to the lowest id. Once all topics are there, the third may never be served again. Runs that end this way are reported as not completed.
+- The previous rules give a topic at level 4 or above a score of zero, and ties go to the lowest id. Once all topics are there, the third may never be served again. Runs that end this way are reported as not completed. *This held only for the version with nothing written ahead. It does not happen in the corrected one, nor in the app's own session in the comparison below.*
 
 ## Changes after the freeze
 
 - Before the first full run, one unit test of the previous scheduler was corrected. It expected the two blocks after a miss in topic 1 to be on two other topics. Topics 1 and 2 have equal shares and levels, so the app's rule alternates them and the retest comes as the fourth block after the miss. The scheduler, the students, the cases and the marks did not change.
+- After the simulation was written and before its report was committed, `fa8d51d` changed how the previous scheduler counts the uses of a type and an angle: running totals in place of a search through the history. It was for speed only. The version before it (`21883bd`) gives the first report byte for byte.
+- **After the first results were seen, the previous scheduler was corrected, because it was not the app's.** Review found that the real session gave a student who is always right topics 1, 2, 3 in turn for all 90 blocks compared, while the simulated one dropped topic 3 after block 12. The first report's "0 of 200 completed" in every case came from that error and is withdrawn. What was missing, now as in `session.ts`:
+  - `BUFFER` (2) questions are written ahead. Each is chosen while an earlier one is being answered, by the levels of that moment, and keeps its difficulty.
+  - A new question is on neither the topic being answered nor the topic of the newest question. This is what keeps three topics in turn, even when all of them score zero.
+  - A question for a waiting retest is written before any other, also beyond the buffer, unless one of its type is ready. A due retest takes the oldest ready question of its type, which may have been written before the miss.
+  - Uses of a type and an angle count questions written, not questions answered.
+- What was not changed: `protocol.ts`, the students, seeds, clock, denominators and marks, the app, and the adaptive, fixed and random strategies. Against the first report, all 48 marks, the 60 case summaries of those three strategies, their 40 pairings and all 4,000 student rows are identical but for the previous scheduler's column.
+
+## How the previous scheduler is checked
+
+`server/test/simPrevious.test.ts` runs the app's own `makeSession` on the fixture course with no angle map and a fake writer, and asks that topic, type, difficulty and retest agree on every block. It covers all right (90 blocks), one miss at each of the first 12 blocks, missed retests with several types waiting, all wrong, one type never right, and misses at random at four rates. The app has no angles in such a course, so which angle a question is on is the simulation's own rule: the type's angle used least.
+
+The comparison assumes that the writer never fails and finishes before the student answers.
