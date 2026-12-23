@@ -5,8 +5,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | Feature | State | Commits |
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
-| F2 Learner record | In progress | `c984bd6..7ad47f8` |
-| F3 Diagnosis | Not started | — |
+| F2 Learner record | Done | `c984bd6..7ad47f8` |
+| F3 Diagnosis | In progress | — |
 | F4 Selection | Not started | — |
 | F5 Progress | Not started | — |
 | F6 Screens | Not started | — |
@@ -74,7 +74,7 @@ All seven findings closed. Lead checks at `00e5813` passed typecheck, 795 tests 
 
 ### F2
 
-Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 failed) and web build with the usual chunk warning. Independent review is pending. The 10 new component tests cover counts, legacy display, refresh and loading states. No browser checks. Phone layout, overlapping responses and long-history performance are unverified.
+Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 failed) and web build with the usual chunk warning. Review confirmed the marks with 0 Critical, 0 Important and 5 Minor findings. The 10 new component tests cover counts, legacy display, refresh and loading states. No browser checks. Phone layout, overlapping responses and long-history performance are unverified.
 
 | Measurement | Server result |
 | --- | --- |
@@ -83,6 +83,14 @@ Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 f
 | Miss after mastery | 1 miss makes the angle shaky. Recovery requires 3 new qualifying successes over 48 hours. |
 | Persistence | Identical evidence and records across restart. Both version 6 and 7 histories upgrade. |
 | Reports | Removing 1 miss restores mastery, removing 1 required success removes mastery. |
+
+F2 review, all Minor
+
+1. Accepted limit. Chat on another committed block might help with the current question. Count chat on the block being answered because unrelated review should not remove credit.
+2. F4 to avoid automatic selection of ready blocks whose old angle has retired. Manual review of old blocks retains their original assignments.
+3. F4 to test evidence across different part angles.
+4. F4 to test a non-default purpose carried into evidence.
+5. F6 to guard against a stale map read overwriting a later one.
 
 F3 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -94,4 +102,5 @@ F3 through F8 have no measurements yet. Real-model work is outside this build.
 4. Back-end — F1 regression tests and fixes, `5ac7b64` through `00e5813`. All seven closed.
 5. Back-end — F2 learner and map counts, `22f0fe8..d8c81f0` inclusive. A missing purpose in a row expectation at `095604a` was corrected by `d8c81f0`. 31 tests added.
 6. Front-end — F2 topic counts, `7ad47f8`. Counts refresh after grading, self-mark and report.
-7. Reviewer — F2 independent review in progress.
+7. Reviewer — F2 passed. Five Minor findings recorded above.
+8. Back-end — F3 diagnosis and storage in progress.
