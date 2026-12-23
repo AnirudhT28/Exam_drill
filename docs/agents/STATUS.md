@@ -7,7 +7,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F1 Angle map | Done | `831a9ae..00e5813` |
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
-| F4 Selection | In progress | `e1f1714..8da6e7e` |
+| F4 Selection | In progress | `e1f1714..f42bbf3` |
 | F5 Progress | Not started | — |
 | F6 Screens | Not started | — |
 | F7 Simulation | Not started | — |
@@ -57,6 +57,11 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Ask for a new prerequisite success even if previously mastered. If unavailable or outside focus, offer a variation on the original.
 - An explicit type request overrides automatic waits, focus and prerequisites to preserve manual choice.
 - Hold an angle after two qualifying successes until its recheck. If later skills depend on it the student may have to wait up to 48 hours.
+
+- Use question counts per type for exam share. Recompute the reason at serve time to reflect the latest history.
+- Prepare up to two blocks ahead assuming correct answers. Under the ceiling constraint use the highest-ranked ready match available. Stop after three consecutive failed angles.
+- Allow choice for recognising a method and choice or expression for setup even on value-only types so the question can ask only for the relevant decision. Rechecks use exam difficulty.
+- Count two consecutive missed parts with slip causes in one block as two slips. Hold follow-ups with diagnosis pending and prefer other eligible work.
 
 ## Marks and review
 
@@ -127,7 +132,7 @@ F3 review
 
 ### F4
 
-Selector tests at `8da6e7e` cover 7/7 table rows, two successive slips, stepback with return through a chain and skipped follow-up debt. Six of six seeded fixture walks reached mastery after switching to all correct answers. These are unit checks only. Live and prepared selection, writer isolation and response privacy await integration.
+Selector tests at `8da6e7e` cover 7/7 table rows, two successive slips, stepback with return through a chain and skipped follow-up debt. Six of six seeded fixture walks reached mastery after switching to all correct answers. These are unit checks only. Server integration at `f42bbf3` covers live stepback and return, a skip followed by a fresh block on the owed target, writer isolation across 2 courses and 0 reason leaks across 14 pre-commit calls plus failures. There is only 1 student, so cross-student isolation cannot be measured. F2 Minor 2–4 now have regression tests. Page work, lead checks and independent review pending.
 
 F5 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -145,4 +150,5 @@ F5 through F8 have no measurements yet. Real-model work is outside this build.
 10. Reviewer — F3 identified five false merges and two screen issues.
 11. Back-end — F3 recurrence regressions `a16fbb7` and fix `2e9ec36`, Important finding closed.
 12. Back-end — F4 pure selector `8da6e7e`, 59 tests passed.
-13. Back-end — F4 integration into live and prepared questions in progress.
+13. Back-end — F4 live and prepared questions `f42bbf3`, 42 more tests.
+14. Front-end — F4 marker, reasons, waiting and completion in progress.
