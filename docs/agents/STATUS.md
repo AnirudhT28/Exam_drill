@@ -5,7 +5,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | Feature | State | Commits |
 | --- | --- | --- |
 | F1 Angle map | Done | `831a9ae..00e5813` |
-| F2 Learner record | In progress | — |
+| F2 Learner record | In progress | `c984bd6..d8c81f0` |
 | F3 Diagnosis | Not started | — |
 | F4 Selection | Not started | — |
 | F5 Progress | Not started | — |
@@ -33,6 +33,11 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Resolve cross-type prerequisites through reference parts after all replies so map order never dictates teaching order.
 - Use text descriptions of figures in the map request to limit input size. The synthetic course has no figures, so this path is unmeasured.
 - Reserve an estimated $0.15 per map request. Actual pricing and real-model quality are unmeasured.
+
+- Recompute evidence from committed results to keep reports and later self-marks consistent. Long-history performance is unmeasured.
+- Count two unassisted correct parts on first contact even within one block. A helped first contact rules out the shortcut.
+- Exclude pending self-marks and ungraded attempts. A blank or unreadable graded answer is a miss, consistent with retests.
+- Omit excluded types from mastery totals. An active unmapped type counts as one angle even when it lacks usable references.
 
 ## Marks and review
 
@@ -65,7 +70,19 @@ All seven findings closed. Lead checks at `00e5813` passed typecheck, 795 tests 
 | 6 | Minor | Excluding one paper left 13/30 part assignments pointing off the active map. |
 | 7 | Minor | Reworded descriptions could retire angles without a warning. |
 
-F2 through F8 have no measurements yet. Real-model work is outside this build.
+### F2
+
+Server tests at `d8c81f0` cover the following. Page work, lead checks and review are pending.
+
+| Measurement | Server result |
+| --- | --- |
+| Time and blocks | 3 unaided successes on 2 blocks at 48 hours confer mastery. At 48 hours minus 1 ms or on 1 block they do not. |
+| Help | 4 helped attempts over 150 hours, 0 qualifying. Rungs 3–4 help one part, 1–2 do not. A chat reply before commit helps all parts. |
+| Miss after mastery | 1 miss makes the angle shaky. Recovery requires 3 new qualifying successes over 48 hours. |
+| Persistence | Identical evidence and records across restart. Both version 6 and 7 histories upgrade. |
+| Reports | Removing 1 miss restores mastery, removing 1 required success removes mastery. |
+
+F3 through F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
@@ -73,4 +90,5 @@ F2 through F8 have no measurements yet. Real-model work is outside this build.
 2. Back-end — F1 map, migration and command, `e681121` and `cab7afc`. Checks passed.
 3. Reviewer — F1 marks confirmed. Five Important and two Minor findings routed to the back-end role.
 4. Back-end — F1 regression tests and fixes, `5ac7b64` through `00e5813`. All seven closed.
-5. Back-end — F2 learner and map counts in progress.
+5. Back-end — F2 learner and map counts, `22f0fe8..d8c81f0` inclusive. A missing purpose in a row expectation at `095604a` was corrected by `d8c81f0`. 31 tests added.
+6. Front-end — F2 topic counts in progress.
