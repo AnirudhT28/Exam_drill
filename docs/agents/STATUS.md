@@ -7,8 +7,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F1 Angle map | Done | `831a9ae..00e5813` |
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
-| F4 Selection | In progress | `e1f1714..193f0ca` |
-| F5 Progress | Not started | — |
+| F4 Selection | Done | `e1f1714..ebb02c3` |
+| F5 Progress | In progress | — |
 | F6 Screens | Not started | — |
 | F7 Simulation | Not started | — |
 | F8 Budgeted check | Not started | — |
@@ -136,11 +136,13 @@ F3 review
 
 Selector tests at `8da6e7e` cover 7/7 table rows, two successive slips, stepback with return through a chain and skipped follow-up debt. Six of six seeded fixture walks reached mastery after switching to all correct answers. These are unit checks only. Server integration at `f42bbf3` covers live stepback and return, a skip followed by a fresh block on the owed target, writer isolation across 2 courses and 0 reason leaks across 14 pre-commit calls plus failures. There is only 1 student, so cross-student isolation cannot be measured. F2 Minor 2–4 now have regression tests. Lead checks at `193f0ca` passed typecheck, 1,085 tests across 50 files (2 skipped, 0 failed) and web build with the chunk warning. A component test supplied 3 private fields and displayed 0 of them before commit. Review found 0 Critical, 1 Important and 6 Minor findings.
 
-F4 review, open for the back-end fix round
+F4 review, all seven findings closed. Lead checks at `ebb02c3` passed typecheck, 1,108 tests in 50 files (2 skipped, 0 failed) and web build with the chunk warning.
 
 - Important 1. After 9 blocks the selector waited 48 hours with 9 of 12 angles unseen. The fixture took 194 hours after early misses versus 50 hours without misses.
 - Minor 2–3. Unavailable work could be reported as waiting. Lower-id prepared blocks could reorder assumed successes.
 - Minor 4–7. Missing regression coverage for allowed choice parts, passing over a topic, exam-level rechecks and refilling after declining a cause.
+
+Fixes in `3cdfbcb` and `ebb02c3` let both early-miss and early-help histories see 12/12 angles before first waiting at block 36. The selector now distinguishes unavailable work from a recheck wait, and planning keeps the assumed order. Tests cover all four gaps, including rechecks at levels 0 and 5. The generic failure screen for unavailable work omits other pending recheck times.
 
 F5 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -161,4 +163,5 @@ F5 through F8 have no measurements yet. Real-model work is outside this build.
 13. Back-end — F4 live and prepared questions `f42bbf3`, 42 more tests.
 14. Front-end — F4 marker, reasons and idle states `193f0ca`, 33 component tests. Mapped hint wording carried into F6.
 15. Reviewer — F4 marks confirmed with seven findings.
-16. Back-end — F4 readiness and regression fixes in progress.
+16. Back-end — F4 review fixes and 23 more tests through `ebb02c3`.
+17. Back-end — F5 progress endpoint in progress.
