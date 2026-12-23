@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ApiError, type Api, type Cause, type Course, type Progress, type ProgressAngle, type Upcoming } from "./api";
+import type { Changes } from "./changes";
 import { drilled, dueTime } from "./Drill";
 import { MathText } from "./MathText";
 
@@ -22,37 +23,53 @@ type Read = {
 };
 
 /**
- * The course's progress, read when the view appears and again when the student comes back to the tab: a question may have been
- * given elsewhere meanwhile, and what was next or a named mistake would then be a cue to it. So an answer counts only while no
- * newer read was started and the tab was not left.
+ * The course's progress, read when the view appears, when the student comes back to it, and on every change made in this window
+ * or another: once a question is given, a named mistake or why the last one was given could be a cue to it. So whatever was read
+ * is stale from then on, an answer counts only while no newer read was asked for and the tab was not left, and nothing is read
+ * while a question is on its way. `heading` takes the focus of a link that goes with what is stale.
  */
-function useProgress(api: Api, courseId: number) {
+function useProgress(api: Api, changes: Changes, courseId: number, heading: RefObject<HTMLHeadingElement | null>) {
   const [read, setRead] = useState<Read>({ progress: null, fresh: false, failed: null });
   const newest = useRef(0);
+  const focused = useRef(false);
+  const put = useCallback((next: (r: Read) => Read) => {
+    focused.current ||= document.activeElement?.closest("main") != null;
+    setRead(next);
+  }, []);
+  useLayoutEffect(() => {
+    if (focused.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    focused.current = false;
+  }, [read, heading]);
   const stale = useCallback(() => {
     newest.current += 1;
-    setRead((r) => ({ ...r, fresh: false }));
-  }, []);
+    put((r) => ({ ...r, fresh: false }));
+  }, [put]);
   const load = useCallback(async () => {
     stale();
     const mine = newest.current;
-    setRead((r) => ({ ...r, failed: null }));
+    put((r) => ({ ...r, failed: null }));
+    // It is read once that has ended, of which `changes` tells.
+    if (changes.busy(courseId)) return;
     try {
       const progress = await api.progress(courseId);
-      if (mine === newest.current) setRead({ progress, fresh: true, failed: null });
+      if (mine === newest.current) put(() => ({ progress, fresh: true, failed: null }));
     } catch (error) {
-      if (mine === newest.current) setRead({ progress: null, fresh: false, failed: error instanceof ApiError ? "server" : "offline" });
+      if (mine === newest.current) put(() => ({ progress: null, fresh: false, failed: error instanceof ApiError ? "server" : "offline" }));
     }
-  }, [api, courseId, stale]);
+  }, [api, changes, courseId, stale, put]);
   useEffect(() => {
-    const onVisibility = () => (document.hidden ? stale() : void load());
+    const again = () => (document.hidden ? stale() : void load());
     void load();
-    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
+    const stop = changes.listen(courseId, again);
     return () => {
       newest.current += 1;
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("focus", again);
+      stop();
     };
-  }, [load, stale]);
+  }, [load, stale, changes, courseId]);
   return { ...read, load };
 }
 
@@ -93,18 +110,15 @@ function AngleLink({ angleId, name }: { angleId: number; name: string }) {
   return <a href={`#${rowId(angleId)}`}><MathText text={name} flat /></a>;
 }
 
+/** Said where mistakes are left out. It does not say that there are any, as that would be a cue to the question put aside. */
+const LEFT_OUT = "While a question you put aside can still be answered, any mistake that could be a cue to it is left out.";
+
 /** What the drill would give now, in words. */
 function Next({ next, focus }: { next: Upcoming; focus: number[] }) {
   const place = drilled(focus);
   const lead = focus.length > 0 ? `Next in ${place}: ` : "Next: ";
   switch (next.state) {
-    case "angle":
-      return (
-        <>
-          <p>{lead}<AngleLink angleId={next.angleId} name={next.name} />{next.followUp ? ", a follow-up." : "."}</p>
-          {next.reason && <p className="quiet">Why: <MathText text={next.reason} /></p>}
-        </>
-      );
+    case "question": return <p>{lead}{next.followUp ? "a follow-up question." : "a new question."}</p>;
     case "asked for": return <p>Next: a question of the type you asked for.</p>;
     case "deciding": return <p>{lead}a follow-up to a part you missed. What it is about waits on why you missed it.</p>;
     case "waiting": return <p>Next: nothing in {place} is due before {dueTime(next.until)}.</p>;
@@ -143,22 +157,24 @@ function AngleRow({ angle, mapped, cues, here, head }: {
       <td className="n">{angle.attempts}</td>
       {cues && (
         <td className="n">
-          {angle.recurring ? <a href="#mistakes">{angle.recurring}<span className="sr">, see the mistakes</span></a> : angle.recurring}
+          {angle.recurring === null ? <><span aria-hidden="true">–</span><span className="sr">not shown</span></>
+            : angle.recurring > 0 ? <a href="#mistakes">{angle.recurring}<span className="sr">, see the mistakes</span></a> : 0}
         </td>
       )}
     </tr>
   );
 }
 
-type Props = { api: Api; course: Course };
+type Props = { api: Api; changes: Changes; course: Course };
 
 /**
- * The set of a course: how much of it is mastered, what is next and why, the fewest questions left, and a row for each angle
- * in the order the server gives. `target` is the angle whose row was linked to; it takes focus once it is there.
+ * The set of a course: how much of it is mastered, what is next in general, why the last question was given, the fewest
+ * questions left, and a row for each angle in the order the server gives. `target` is the angle whose row was linked to; it
+ * takes focus once it is there.
  */
-export function CourseSet({ api, course, target }: Props & { target: number | null }) {
-  const { progress, fresh, failed, load } = useProgress(api, course.id);
+export function CourseSet({ api, changes, course, target }: Props & { target: number | null }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const { progress, fresh, failed, load } = useProgress(api, changes, course.id, heading);
   const linked = useRef<HTMLTableCellElement>(null);
   const loaded = progress !== null;
   useEffect(() => {
@@ -182,6 +198,9 @@ export function CourseSet({ api, course, target }: Props & { target: number | nu
             <div className="standing">
               <p className="mastered">Mastered {progress.mastered} of {count(total, noun)} in the whole course.</p>
               {cues && progress.next && <Next next={progress.next} focus={progress.focus} />}
+              {cues && progress.lastReason && (
+                <p className="quiet">Why you were given the last question you checked: <MathText text={progress.lastReason} /></p>
+              )}
               {mapped && fresh && progress.answering && (
                 <p className="quiet">What is next and your recurring mistakes are hidden until you have checked or put aside the question you are answering.</p>
               )}
@@ -191,6 +210,7 @@ export function CourseSet({ api, course, target }: Props & { target: number | nu
             <p className="quiet small setnote">
               An attempt is one part you answered. Mastered means three parts right without help since the last miss, in at least two questions, the last at least 2 days after the first.
             </p>
+            {cues && progress.mistakesPartial && <p className="quiet small setnote">{LEFT_OUT} A dash does not mean there are none.</p>}
             <table className="settable">
               <thead>
                 <tr>
@@ -220,27 +240,32 @@ export function CourseSet({ api, course, target }: Props & { target: number | nu
 }
 
 /** The mistakes made twice or more in the whole course, the most frequent first, each with a link to its angle's row in the set. */
-export function Mistakes({ api, course }: Props) {
-  const { progress, fresh, failed, load } = useProgress(api, course.id);
+export function Mistakes({ api, changes, course }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const { progress, fresh, failed, load } = useProgress(api, changes, course.id, heading);
   const read = fresh ? progress : null;
   let body: ReactNode = null;
   if (read && !read.mapped) body = <p>This course has no angle map, so no mistakes are recorded.</p>;
   else if (read?.answering || read?.mistakes === null) {
     body = <p>Your recurring mistakes are hidden until you have checked or put aside the question you are answering.</p>;
+  } else if (read?.mistakes.length === 0 && read.mistakesPartial) {
+    body = <><p>No mistake can be listed just now.</p><p className="quiet small">{LEFT_OUT} This does not mean there are none.</p></>;
   } else if (read?.mistakes.length === 0) body = <p>No mistake has come back yet. One is listed here once you have made it twice.</p>;
   else if (read) {
     body = (
-      <ol className="mistakes" role="list" aria-label="Recurring mistakes">
-        {read.mistakes.map((m, i) => (
-          <li key={i}>
-            <p><MathText text={m.description} /></p>
-            <p className="quiet small">
-              {count(m.count, "time")}. {CAUSES[m.cause]}. Angle: {m.angleId === null ? <MathText text={m.angle} /> : <AngleLink angleId={m.angleId} name={m.angle} />}
-            </p>
-          </li>
-        ))}
-      </ol>
+      <>
+        {read.mistakesPartial && <p className="quiet small">{LEFT_OUT}</p>}
+        <ol className="mistakes" role="list" aria-label="Recurring mistakes">
+          {read.mistakes.map((m, i) => (
+            <li key={i}>
+              <p><MathText text={m.description} /></p>
+              <p className="quiet small">
+                {count(m.count, "time")}. {CAUSES[m.cause]}. Angle: {m.angleId === null ? <MathText text={m.angle} /> : <AngleLink angleId={m.angleId} name={m.angle} />}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </>
     );
   }
   return (

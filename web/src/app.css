@@ -305,7 +305,7 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
 .math.flat .katex { font-size: 1em; }
 
 /* ---------- the set and the mistakes of a course ---------- */
-.standing a, .settable a, .mistakes a { color: inherit; text-underline-offset: 3px; }
+.settable a, .mistakes a { color: inherit; text-underline-offset: 3px; }
 .standing { margin: 0 0 calc(var(--u) * 4); padding: calc(var(--u) * 2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .standing p { margin: 0 0 var(--u); }
 .standing p:last-child { margin-bottom: 0; }
@@ -346,8 +346,8 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
   .quietlink, .bar a, .toggle, .choice, .btn, .pick, .focusbox, .qrow, .sidetab { min-height: 44px; }
   .focusbox { align-items: center; }
   .map .focusbox input { margin-top: 0; }
-  .quietlink, .bar a, .standing a, .settable a, .mistakes a { display: inline-flex; align-items: center; }
-  .standing a, .settable a, .mistakes a { min-height: 44px; }
+  .quietlink, .bar a, .settable a, .mistakes a { display: inline-flex; align-items: center; }
+  .settable a, .mistakes a { min-height: 44px; }
 }
 
 /* ---------- phone ---------- */

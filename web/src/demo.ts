@@ -157,7 +157,8 @@ export function demoApi(state: string): Api {
       next: !mapped || answering ? null
         : state === "due" ? { state: "waiting", until: new Date(Date.UTC(2026, 11, 13, 15, 10)).toISOString() }
         : state === "over" ? { state: "over ceiling" }
-        : { state: "angle", angleId: 3, name: rows[2]![0], followUp: true, reason: "You missed \"Closing an open surface\" because it was set up wrong, so this question is about the set-up." },
+        : { state: "question", followUp: true },
+      lastReason: !mapped || answering ? null : "This is your first question on \"Choosing the direction of the normal\".",
       angles: rows.map(([name, at, attempts, recurring], i) => ({
         angleId: i + 1, name, topicId: i === 0 ? 5 : 10, topic: i === 0 ? "Multiple integrals" : "Flux, Stokes and Divergence", typeId: i === 0 ? 111 : 101,
         type: i === 0 ? "Volume between surfaces" : "Flux through a capped surface", share: 0.15, state: at, attempts, recurring: answering ? null : recurring,
@@ -166,6 +167,7 @@ export function demoApi(state: string): Api {
         { angleId: 3, angle: rows[2]![0], cause: "setup", description: "Leaves out the flux through the disc that closes $S$.", count: 3 },
         { angleId: 2, angle: rows[1]![0], cause: "slip", description: "Takes $\\mathbf{n}$ to point inward.", count: 2 },
       ],
+      mistakesPartial: false,
       lowerBound: { blocks: 5, needTwo: 2, needOne: 1, needNone: 1 },
     };
   };

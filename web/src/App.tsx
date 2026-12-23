@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Course } from "./api";
+import { announced } from "./changes";
 import { Bar, Drill } from "./Drill";
 import type { Entered } from "./Feedback";
 
@@ -52,7 +53,9 @@ function CoursePicker({ courses, onPick }: { courses: Course[]; onPick: (c: Cour
   );
 }
 
-export function App({ api }: { api: Api }) {
+export function App({ api: given }: { api: Api }) {
+  const { api, changes } = useMemo(() => announced(given), [given]);
+  useEffect(() => changes.connect(), [changes]);
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [picked, setPicked] = useState<Course | null>(null);
@@ -114,8 +117,8 @@ export function App({ api }: { api: Api }) {
         <Suspense fallback={<main className="paper"><p className="quiet">Loading the {view}…</p></main>}>
           {view === "figures" ? <Figures api={api} course={course} />
             : view === "questions" ? <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} />
-            : view === "set" ? <CourseSet key={course.id} api={api} course={course} target={angleOf(hash)} />
-            : <Mistakes key={course.id} api={api} course={course} />}
+            : view === "set" ? <CourseSet key={course.id} api={api} changes={changes} course={course} target={angleOf(hash)} />
+            : <Mistakes key={course.id} api={api} changes={changes} course={course} />}
         </Suspense>
       </section>
     );

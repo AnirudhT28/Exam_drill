@@ -15,12 +15,17 @@ afterEach(() => {
 });
 
 /** The same history while a question is being answered, as the server sends it. */
-const answering: Progress = { ...progress, answering: true, next: null, mistakes: null, angles: progress.angles.map((a) => ({ ...a, recurring: null })) };
+const answering: Progress = { ...progress, answering: true, next: null, lastReason: null, mistakes: null, mistakesPartial: false, angles: progress.angles.map((a) => ({ ...a, recurring: null })) };
 const empty: Progress = {
-  mapped: true, answering: false, focus: [], mastered: 0, total: 0, next: { state: "unavailable" }, angles: [], mistakes: [],
+  mapped: true, answering: false, focus: [], mastered: 0, total: 0, next: { state: "unavailable" }, lastReason: null, angles: [], mistakes: [], mistakesPartial: false,
   lowerBound: { blocks: 0, needTwo: 0, needOne: 0, needNone: 0 },
 };
-const REASON = /not clear which method to use/;
+/** The same history with a question put aside: what could be a cue to it is left out, and no angle is told apart from the others. */
+const partial: Progress = {
+  ...progress, lastReason: null, mistakesPartial: true, mistakes: progress.mistakes!.slice(0, 1),
+  angles: progress.angles.map((a) => ({ ...a, recurring: a.angleId === 11 ? 1 : null })),
+};
+const REASON = /This is your first question on/;
 const MISTAKE = /Drops the sign|Puts the item back/;
 
 function apiOf(p: Progress | Promise<Progress> = progress, courses: Course[] = [mappedCourse]) {
@@ -51,14 +56,14 @@ const rowOf = (name: string) => screen.getByRole("rowheader", { name: new RegExp
 const cells = (name: string) => within(rowOf(name)).getAllByRole("cell").map((c) => c.textContent);
 
 describe("the set, after the scripted history", () => {
-  it("the header has the counts, what is next, why, and the lower bound labelled as one", async () => {
+  it("the header has the counts, what is next in general, why the last question was given, and the lower bound labelled as one", async () => {
     const api = apiOf();
     start(api);
     await screen.findByRole("table");
     expect(api.progress).toHaveBeenCalledWith(mappedCourse.id);
     expect(words()).toContain("Mastered 1 of 12 angles in the whole course.");
-    expect(words()).toContain("Next: Chances that change between draws, a follow-up.");
-    expect(words()).toMatch(/Why: You missed "Chances that change between draws" because it was not clear which method to use/);
+    expect(screen.getByText(/^Next/).textContent).toBe("Next: a follow-up question.");
+    expect(screen.getByText(/^Why/).textContent).toBe('Why you were given the last question you checked: This is your first question on "Finding and reading the fixed part".');
     expect(words()).toContain("At least 21 more questions to master the whole course.");
     expect(words()).toContain("This is an optimistic lower bound: it assumes every answer from now on is right and without help.");
     expect(words()).toContain("10 angles need at least 2 more, 1 angle needs at least 1 more and 1 needs none.");
@@ -77,37 +82,33 @@ describe("the set, after the scripted history", () => {
     expect(rowOf("Rate from two readings").textContent).toContain("Linear and quadratic models, Straight-line rule from a situation");
   });
 
-  it("what is next links to its row, which takes focus and is marked", async () => {
-    const user = start(apiOf());
-    await user.click(await screen.findByRole("link", { name: "Chances that change between draws" }));
-    const head = within(rowOf("Chances that change between draws")).getByRole("rowheader");
-    await waitFor(() => expect(document.activeElement).toBe(head));
-    expect(rowOf("Chances that change between draws").getAttribute("aria-current")).toBe("true");
-    expect(document.querySelectorAll("[aria-current]")).toHaveLength(1);
+  it("what is next has no link and marks no row", async () => {
+    start(apiOf());
+    await screen.findByRole("table");
+    expect(screen.getByText(/^Next/).querySelector("a")).toBeNull();
+    expect(document.querySelector("[aria-current]")).toBeNull();
   });
 
   it("a reason, a name and a mistake are text: maths is set, and markup is not", async () => {
-    const name = "Sign of $x^2$ <img src=x>";
-    start(apiOf({
-      ...progress, next: { state: "angle", angleId: 7, name, followUp: false, reason: "<img src=y> $y$" },
-      angles: [{ ...progress.angles[0]!, name }],
-    }));
+    start(apiOf({ ...progress, lastReason: "<img src=y> $y$", angles: [{ ...progress.angles[0]!, name: "Sign of $x^2$ <img src=x>" }] }));
     await screen.findByRole("table");
     expect(document.querySelector("img")).toBeNull();
-    expect(document.querySelectorAll("main .katex").length).toBe(3);
+    expect(document.querySelectorAll("main .katex").length).toBe(2);
   });
 
-  it("before any commit gives what is next and no reason", async () => {
-    start(apiOf({ ...progress, next: { state: "angle", angleId: 7, name: "Combining successive changes", followUp: false, reason: null } }));
+  it("with no reason to show gives what is next and says nothing of why", async () => {
+    start(apiOf({ ...progress, lastReason: null }));
     await screen.findByRole("table");
-    expect(words()).toContain("Next: Combining successive changes.");
-    expect(words()).not.toContain("Why:");
+    expect(words()).toContain("Next: a follow-up question.");
+    expect(words()).not.toMatch(/Why/);
   });
 });
 
 describe("what is next, in every state", () => {
   const until = "2026-12-13T10:10:00.000Z";
   it.each<[Upcoming, RegExp]>([
+    [{ state: "question", followUp: false }, /Next: a new question\./],
+    [{ state: "question", followUp: true }, /Next: a follow-up question\./],
     [{ state: "asked for" }, /Next: a question of the type you asked for\./],
     [{ state: "deciding" }, /Next: a follow-up to a part you missed\. What it is about waits on why you missed it\./],
     [{ state: "waiting", until }, /Next: nothing in this course is due before .*13/],
@@ -123,7 +124,7 @@ describe("what is next, in every state", () => {
   it("with a focus, says it keeps to those topics while the counts are of the whole course", async () => {
     start(apiOf({ ...progress, focus: [3] }));
     await screen.findByRole("table");
-    expect(words()).toContain("Next in the topic you are drilling: Chances that change between draws");
+    expect(words()).toContain("Next in the topic you are drilling: a follow-up question.");
     expect(words()).toContain("Mastered 1 of 12 angles in the whole course.");
     expect(words()).toContain("At least 21 more questions to master the whole course.");
   });
@@ -200,7 +201,7 @@ describe("while a question is being answered", () => {
     expect(words()).toContain("Mastered 1 of 12 angles in the whole course.");
     expect(words()).toContain("At least 21 more questions");
     expect(words()).toContain("What is next and your recurring mistakes are hidden until you have checked or put aside the question you are answering.");
-    expect(words()).not.toMatch(/Next|Why:/);
+    expect(words()).not.toMatch(/Next|Why/);
     expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Angle", "State", "Attempts"]);
     expect(cells("Rate from two readings")).toEqual(["Learning", "4"]);
   });
@@ -210,6 +211,61 @@ describe("while a question is being answered", () => {
     start(apiOf(answering));
     expect(await screen.findByText(/^Your recurring mistakes are hidden until/)).toBeTruthy();
     expect(words()).not.toMatch(/No mistake|sign|item back/);
+  });
+});
+
+describe("while a question put aside can still be answered", () => {
+  const NOTE = /While a question you put aside can still be answered/;
+
+  it("the set says some mistakes may be left out, and shows an unknown count as a dash and never as 0", async () => {
+    start(apiOf(partial));
+    await screen.findByRole("table");
+    expect(words()).toMatch(NOTE);
+    expect(cells("Rate from two readings")).toEqual(["Learning", "4", "1, see the mistakes"]);
+    const others = progress.angles.filter((a) => a.angleId !== 11).map((a) => cells(a.name)[2]);
+    expect(new Set(others)).toEqual(new Set(["–not shown"]));
+  });
+
+  it("no angle, topic or question is named as the one put aside", async () => {
+    start(apiOf(partial));
+    await screen.findByRole("table");
+    const note = screen.getByText(NOTE);
+    expect(note.querySelector("a")).toBeNull();
+    for (const a of progress.angles) for (const name of [a.name, a.topic, a.type]) expect(note.textContent).not.toContain(name);
+    expect(words()).not.toMatch(/Why|item back/);
+  });
+
+  it("the mistakes view lists what is safe and says the list may not be whole", async () => {
+    location.hash = "#mistakes";
+    start(apiOf(partial));
+    const list = await screen.findByRole("list", { name: "Recurring mistakes" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(words()).toMatch(NOTE);
+  });
+
+  it("with none safe to list, does not say there are none", async () => {
+    location.hash = "#mistakes";
+    start(apiOf({ ...partial, mistakes: [] }));
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect(words()).toContain("No mistake can be listed just now.");
+    expect(words()).not.toMatch(/No mistake has come back/);
+  });
+
+  it("neither view says so when nothing is put aside", async () => {
+    const user = start(apiOf());
+    await screen.findByRole("table");
+    expect(words()).not.toMatch(NOTE);
+    await user.click(screen.getByRole("link", { name: "Mistakes" }));
+    await screen.findByText("Drops the sign.");
+    expect(words()).not.toMatch(NOTE);
+  });
+
+  it("while another is being answered, everything is hidden as ever and nothing is said of the one put aside", async () => {
+    start(apiOf({ ...answering, mistakesPartial: true }));
+    await screen.findByRole("table");
+    expect(words()).toMatch(/hidden until/);
+    expect(words()).not.toMatch(NOTE);
+    expect(screen.queryByRole("columnheader", { name: "Recurring mistakes" })).toBeNull();
   });
 });
 
@@ -225,7 +281,7 @@ describe("nothing of an earlier read stays on the page", () => {
     api.progress.mockImplementationOnce(() => read.promise);
     await user.click(screen.getByRole("link", { name: "Set" }));
     expect(await screen.findByText("Loading the set…")).toBeTruthy();
-    expect(words()).not.toMatch(/Mastered|Next|Why:|not clear/);
+    expect(words()).not.toMatch(/Mastered|Next|Why|first question on/);
     await act(async () => read.resolve(answering));
     expect(await screen.findByRole("table")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(REASON);

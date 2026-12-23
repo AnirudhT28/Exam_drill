@@ -2,14 +2,14 @@ import { vi } from "vitest";
 import type {
   Api, ChatResult, CommitResult, Course, CourseMap, Diagnosis, DiagnosisPart, DiagnosisResult, Feedback, HintResult, NextResult, OpenResult, Progress, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
-import scriptedProgress from "./scriptedProgress.json";
+import scriptedProgress from "../../server/test/scriptedProgress.json";
 
 export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40, mapped: false };
 export const mappedCourse: Course = { id: 2, name: "Larkmoor practical maths", topics: 3, questions: 9, mapped: true };
 
 /**
- * What the server sent for the made-up fixture course after the ten blocks of `script` in server/test/progress.test.ts, whose
- * numbers that file checks against a direct count and by hand.
+ * What the server sends for the made-up fixture course after the ten blocks of `script` in server/test/progress.test.ts. That
+ * file checks the route's answer against this same file, and its numbers against a direct count and by hand.
  */
 export const progress = scriptedProgress as Progress;
 

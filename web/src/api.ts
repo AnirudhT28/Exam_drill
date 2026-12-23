@@ -147,15 +147,17 @@ export type ProgressAngle = {
   state: "unseen" | "learning" | "shaky" | "mastered";
   /** The parts answered on it that have a mark. */
   attempts: number;
-  /** How many different mistakes were made on it twice or more; null while a question is being answered. */
+  /**
+   * How many different mistakes were made on it twice or more. Null is not 0: it is not told while a question is being answered,
+   * nor, while `mistakesPartial`, on any angle with none to show.
+   */
   recurring: number | null;
 };
 /** A mistake made twice or more. `angleId` is null when its angle is no longer one of the course's. */
 export type ProgressMistake = { angleId: number | null; angle: string; cause: Cause; description: string; count: number };
-/** What the drill would give now. */
+/** What the drill would give now. Of a question it says only whether it is a follow-up: its angle, what it is for and why are cues to it. */
 export type Upcoming =
-  /** `reason` is null until a question has been marked. */
-  | { state: "angle"; angleId: number; name: string; followUp: boolean; reason: string | null }
+  | { state: "question"; followUp: boolean }
   | { state: "asked for" }
   /** The follow-up of a miss whose cause is still to be given or worked out. */
   | { state: "deciding" }
@@ -164,14 +166,21 @@ export type Upcoming =
   | { state: "over ceiling" }
   /** Something is left to do, and no question can be written for it. */
   | { state: "unavailable" };
-/** The whole course's standing; only `next` keeps to the `focus`. `next` and `mistakes` are null while a question is being answered. */
+/** The whole course's standing; only `next` keeps to the `focus`. `next`, `lastReason` and `mistakes` are null while a question is being answered. */
 export type Progress = {
   mapped: boolean; answering: boolean; focus: number[]; mastered: number; total: number;
   /** Null in a course with no angle map too. */
   next: Upcoming | null;
+  /**
+   * Why the last checked question was given; it says nothing of the next one. Null too when there is none on record, and when it
+   * could be a cue to a question put aside.
+   */
+  lastReason: string | null;
   /** In the order to show them. */
   angles: ProgressAngle[];
   mistakes: ProgressMistake[] | null;
+  /** A question put aside can still be answered, so any mistake that could be a cue to it is left out. It is not told whether one is. */
+  mistakesPartial: boolean;
   /** The fewest questions that could master every angle, and how many angles need two, one and none. */
   lowerBound: { blocks: number; needTwo: number; needOne: number; needNone: number };
 };
