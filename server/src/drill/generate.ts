@@ -5,6 +5,7 @@ import { BLOCK_SCHEMA, type Block, type Difficulty } from "./block.js";
 /** Bump when the instructions or schema change in a way that should redo stored blocks. */
 export const GENERATE_VERSION = 3;
 
+/** The first of the source's references are the ones shown; see `sourceFor` for their order. */
 const MAX_REFERENCES = 3;
 
 const INSTRUCTIONS = `\

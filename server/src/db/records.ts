@@ -321,18 +321,25 @@ export function pastAnglesOf(db: Db, typeId: number): Array<{ id: number; name: 
     .all(typeId) as Array<{ id: number; name: string; description: string }>;
 }
 
-/** Whether the angle is, or has been, one of the question type's. */
-export function isAngleOf(db: Db, angleId: number, typeId: number): boolean {
-  return db.prepare("SELECT 1 FROM angle WHERE id = ? AND type_id = ?").get(angleId, typeId) !== undefined;
+/** What the angle is to the question type (see the `angle` table), or null when it is not, and never was, one of the type's. */
+export function angleKindOf(db: Db, angleId: number, typeId: number): "type" | "mapped" | "retired" | null {
+  const row = db.prepare("SELECT kind FROM angle WHERE id = ? AND type_id = ?").get(angleId, typeId) as { kind: "type" | "mapped" | "retired" } | undefined;
+  return row?.kind ?? null;
 }
 
-/** The one angle of every reference part whose question has a type: the mapped one, or its type's whole-type angle. */
+/**
+ * The one angle of every reference part that counts (its question has a type, and its paper is not excluded and has no error):
+ * the mapped one, or the whole-type angle of a type with no map. A part added to the count after its type was mapped is on no
+ * angle, and not listed, until the map is built again.
+ */
 export function partAnglesOf(db: Db, courseId: number): Array<{ partId: number; angleId: number }> {
   return db.prepare(
     `SELECT s.id AS partId, COALESCE(s.angle_id, w.id) AS angleId
      FROM source_part s JOIN source_question q ON q.id = s.question_id JOIN paper p ON p.id = q.paper_id
      JOIN angle w ON w.type_id = q.type_id AND w.kind = 'type'
-     WHERE p.course_id = ? ORDER BY p.id, q.position, s.position`,
+     WHERE p.course_id = ? AND p.excluded = 0 AND p.error IS NULL
+       AND (s.angle_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM angle m WHERE m.type_id = q.type_id AND m.kind = 'mapped'))
+     ORDER BY p.id, q.position, s.position`,
   ).all(courseId) as Array<{ partId: number; angleId: number }>;
 }
 

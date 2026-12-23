@@ -513,11 +513,12 @@ describe("prepared sets", () => {
     const batch = new FakeBatch();
     const sets = makeSets(w.db, noAsk, batch.send, clock());
     started(await sets.start(w.courseId, 3));
-    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.figureId)).toEqual([f2, f3]);
+    const { items } = latestSet(w.db, w.courseId)!;
+    expect(items.map((i) => i.figureId)).toEqual([f2, f3]);
     rmSync(fileOf(f2!));
     batch.end();
     await sets.tick();
-    expect(batch.last.requests.map((r) => r.key)).toEqual(["q3"]);
+    expect(batch.last.requests.map((r) => r.key)).toEqual([items[1]!.key]);
     batch.end();
     await sets.tick();
     expect(sets.status(w.courseId)).toMatchObject({ stage: "done", planned: 2, ready: 1, dropped: 1 });

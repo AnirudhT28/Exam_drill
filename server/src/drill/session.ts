@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import type { Db } from "../db/open.js";
 import {
-  addChatExchange, addQuestion, anglesOf, angleUses, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
-  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, pointRetest, questionById, questionCount, questionsOfCourse,
+  addChatExchange, addQuestion, angleKindOf, anglesOf, angleUses, blocksOfType, chatOf, commitQuestion, committedQuestionsOfTopic, committedSince, currentQuestion, dropRetest, dropRetestCausedBy, figureFile,
+  figureUses, focusOf, lastTopics, levelsOf, mapOf, markFigureUsedUp, markRetest, markServed, partAnglesOf, pointRetest, questionById, questionCount, questionsOfCourse,
   queueRetest, readyQuestions, reportQuestion, retestsOf, setFocus as storeFocus, setLevel, setQuestionResult, showNextHint, skipQuestion, typeForGeneration,
   usedUpFigures,
 } from "../db/records.js";
@@ -10,7 +10,7 @@ import { hasRoomFor, OverCeiling, ReplyNotJson, StoppedEarly, type Ask } from ".
 import type { Angle, Evidence, GenerationSource, Kind, QuestionRow, Retest, StoredFigure, StreakEntry } from "../types.js";
 import { HELP_RUNG, type Block, type Difficulty, type Part } from "./block.js";
 import { chatReplyOf, chatRequestAfterCommit, chatRequestBeforeCommit, recentChatQuestions, turnsOf, type ChatTurn } from "./chat.js";
-import { chooseMaterial, type Material } from "./figures.js";
+import { sourceFor, targetsOf, type PartAngles, type Target } from "./figures.js";
 import { summaryOf } from "./generate.js";
 import { gradeBlock, NOT_GRADED, SELF_MARKED, type Answer } from "./grade.js";
 import { applyEvidence, evidenceOf } from "./level.js";
@@ -177,8 +177,8 @@ type CourseState = {
   /** The topic of the last production that ended with no block, for `skipTopic`. */
   failedTopicId: number | null;
   overCeiling: boolean;
-  /** Types whose production ended with no block this run; they are not chosen again. */
-  failedTypes: Set<number>;
+  /** Angles whose production ended with no block this run; not chosen again. A type has failed once each of its angles that could be written for has. */
+  failedAngles: Set<number>;
   /** A topic left out of the next choice only. */
   skip: number | null;
   /** Commits being graded, by question id, so a repeated commit waits for the first. */
@@ -186,6 +186,9 @@ type CourseState = {
   /** Questions with a chat message waiting for its reply. */
   chats: Set<number>;
 };
+
+/** The course's angles and which of them each reference part is on, read together. */
+type AngleMap = { angles: Angle[]; partAngles: PartAngles };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.stack ?? error.message : String(error));
 
@@ -349,20 +352,21 @@ export function previewOf(block: Block): string {
 export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date(), log: (line: string) => void = () => {}): Session {
   const courses = new Map<number, CourseState>();
 
-  /** What the next block of the type would be written from, or null when none can be: see `chooseMaterial`. */
-  function materialOf(courseId: number, source: GenerationSource | null): Material | null {
-    if (source === null) return null;
-    return chooseMaterial(source, figureUses(db, courseId, source.typeId), usedUpFigures(db, source.typeId));
-  }
-  /** Whether a question can be generated for the type: it has references, and a figure left to write on when it needs one. */
-  const canGenerate = (courseId: number, source: GenerationSource | null): source is GenerationSource => materialOf(courseId, source) !== null;
+  const angleMapOf = (courseId: number): AngleMap => ({ angles: anglesOf(db, courseId), partAngles: new Map(partAnglesOf(db, courseId).map((p) => [p.partId, p.angleId])) });
+
+  /** The angles the next block of the type could be written for, each with its figure: see `targetsOf`. Those that failed this run are among them. */
+  const targetsFor = (courseId: number, source: GenerationSource, map: AngleMap): Target[] =>
+    targetsOf(source, map.angles, map.partAngles, figureUses(db, courseId, source.typeId), usedUpFigures(db, source.typeId));
+  /** The ones that have not failed this run. */
+  const openTargets = (courseId: number, c: CourseState, source: GenerationSource, map: AngleMap): Target[] =>
+    targetsFor(courseId, source, map).filter((t) => !c.failedAngles.has(t.angle.id));
 
   const stateOf = (courseId: number): CourseState => {
     let c = courses.get(courseId);
     if (!c) {
       c = {
         running: null, preparing: null, request: null, requestFailure: null, failure: null, failedTopicId: null, overCeiling: false,
-        failedTypes: new Set(), skip: null, commits: new Map(), chats: new Set(),
+        failedAngles: new Set(), skip: null, commits: new Map(), chats: new Set(),
       };
       courses.set(courseId, c);
     }
@@ -377,11 +381,15 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
   /**
    * Whether the topic has exactly one question type that is not excluded and can be generated; then two correct blocks of
-   * that one type are enough to go up. Read from the database, not from this run's failed types, so every replay agrees.
+   * that one type are enough to go up. Read from the database, not from this run's failed angles, so every replay agrees.
    */
   function singleType(courseId: number, topicId: number): { singleType: boolean } {
     const topic = mapOf(db, courseId).topics.find((t) => t.id === topicId);
-    const usable = topic?.types.filter((t) => !t.excluded && canGenerate(courseId, typeForGeneration(db, t.id))) ?? [];
+    const map = angleMapOf(courseId);
+    const usable = topic?.types.filter((t) => {
+      const source = t.excluded ? null : typeForGeneration(db, t.id);
+      return source !== null && targetsFor(courseId, source, map).length > 0;
+    }) ?? [];
     return { singleType: usable.length === 1 };
   }
 
@@ -395,17 +403,22 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     };
   }
 
-  /** The figure, difficulty and earlier blocks for a block of `source` on the topic; null when the type has nothing left to write on. */
-  function planOf(courseId: number, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan | null {
-    const material = materialOf(courseId, source);
-    if (material === null) return null;
-    const angles = anglesOf(db, courseId).filter((a) => a.typeId === source.typeId);
+  /**
+   * The angle, figure, difficulty and earlier blocks for a block of `source` on the topic; null when the type has nothing left
+   * to write on. The angle is one that has not failed this run, unless all of them have.
+   */
+  function planOf(courseId: number, c: CourseState, topicId: number, topicName: string, source: GenerationSource, earlier: Block[], level: number): Plan | null {
+    const map = angleMapOf(courseId);
+    const open = openTargets(courseId, c, source, map);
+    const targets = open.length > 0 ? open : targetsFor(courseId, source, map);
+    if (targets.length === 0) return null;
     const uses = angleUses(db, courseId);
-    const angleId = chooseAngle(angles.map((a) => ({ angleId: a.id, uses: uses.get(a.id) ?? 0 })));
+    const angleId = chooseAngle(targets.map((t) => ({ angleId: t.angle.id, uses: uses.get(t.angle.id) ?? 0 })));
+    const { angle, figure } = targets.find((t) => t.angle.id === angleId)!;
     return {
-      angle: angles.find((a) => a.id === angleId)!, topicId, topicName, source: material.source, figure: material.figure, difficulty: difficultyFor(level), earlier,
+      angle, topicId, topicName, source: sourceFor(source, angle, map.partAngles, figure), figure, difficulty: difficultyFor(level), earlier,
       seed: questionCount(db, courseId) + source.typeId,
-      figureUsedBefore: material.figure !== null && (figureUses(db, courseId, source.typeId).get(material.figure.id) ?? 0) > 0,
+      figureUsedBefore: figure !== null && (figureUses(db, courseId, source.typeId).get(figure.id) ?? 0) > 0,
       asked: recentChatQuestions(db, courseId, topicId),
     };
   }
@@ -414,20 +427,21 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   const levelOf = (courseId: number, topicId: number) => levelsOf(db, courseId).find((l) => l.topicId === topicId)?.level ?? START_LEVEL;
 
   /** The plan for a requested type, or null when it can no longer be generated. */
-  function planRequest(courseId: number, r: Request): Plan | null {
+  function planRequest(courseId: number, c: CourseState, r: Request): Plan | null {
     const source = typeForGeneration(db, r.typeId);
     if (source === null) return null;
-    return planOf(courseId, r.topicId, r.topicName, source, blocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
+    return planOf(courseId, c, r.topicId, r.topicName, source, blocksOfType(db, courseId, r.typeId), levelOf(courseId, r.topicId));
   }
 
-  /** For every topic of the course, its name and the types a question can be produced for now: not excluded, not failed this run, with material left. */
+  /** For every topic of the course, its name and the types a question can be produced for now: not excluded, and with an angle that has material left and has not failed this run. */
   function usableSources(courseId: number, c: CourseState): Map<number, { name: string; sources: GenerationSource[] }> {
     const usable = new Map<number, { name: string; sources: GenerationSource[] }>();
+    const map = angleMapOf(courseId);
     for (const topic of mapOf(db, courseId).topics) {
       const sources = topic.types
-        .filter((t) => !t.excluded && !c.failedTypes.has(t.id))
-        .map((t) => typeForGeneration(db, t.id))
-        .filter((source) => canGenerate(courseId, source));
+        .filter((t) => !t.excluded)
+        .flatMap((t) => typeForGeneration(db, t.id) ?? [])
+        .filter((source) => openTargets(courseId, c, source, map).length > 0);
       usable.set(topic.id, { name: topic.name, sources });
     }
     return usable;
@@ -500,7 +514,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
       const topic = usable.get(retest.topicId);
       const source = topic?.sources.find((s) => s.typeId === retest.typeId);
       if (!topic || !source || (answering?.retest && answering.typeId === retest.typeId) || retestBlock(courseId, retest)) continue;
-      const planned = planOf(courseId, retest.topicId, topic.name, source, blocksOfType(db, courseId, retest.typeId), levelOf(courseId, retest.topicId));
+      const planned = planOf(courseId, c, retest.topicId, topic.name, source, blocksOfType(db, courseId, retest.typeId), levelOf(courseId, retest.topicId));
       if (planned) return planned;
     }
     return null;
@@ -570,7 +584,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const candidates = usableTypes.get(topicId)!.map((source) => ({ source, earlier: blocksOfType(db, courseId, source.typeId) }));
     const typeId = chooseType(candidates.map((t) => ({ typeId: t.source.typeId, references: t.source.references.length, servedCount: t.earlier.length })));
     const { source, earlier } = candidates.find((t) => t.source.typeId === typeId)!;
-    return planOf(courseId, topicId, topicNames.get(topicId) ?? "", source, earlier, levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL)
+    return planOf(courseId, c, topicId, topicNames.get(topicId) ?? "", source, earlier, levels.find((l) => l.topicId === topicId)?.level ?? START_LEVEL)
       ?? { none: NO_TOPIC };
   }
 
@@ -587,10 +601,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     let chosen: Plan | { none: string } | null;
     // Whether the block is for a waiting retest: nobody is waiting on it, so its failure is logged and not reported.
     let forRetest = false;
+    const skipped = c.skip;
     try {
       const retest = asked ? null : planRetest(courseId, c);
       forRetest = retest !== null;
-      chosen = asked ? planRequest(courseId, asked) : retest ?? plan(courseId, c);
+      chosen = asked ? planRequest(courseId, c, asked) : retest ?? plan(courseId, c);
     } catch (error) {
       log(`preparing a question failed: ${messageOf(error)}`);
       if (asked) c.requestFailure = SOMETHING_WRONG;
@@ -608,6 +623,33 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     const run = async (): Promise<void> => {
       let stored = false;
       let again = false;
+      // Whether the topic map was replaced while the block was being written. Its ids then say nothing about the new map.
+      const mapGone = () => angleKindOf(db, p.angle.id, p.source.typeId) === null;
+      /** The production gave no block: another angle of the type is tried if one is left, and only then has the type failed. */
+      const noBlock = (reason: string): void => {
+        if (mapGone()) {
+          log(`the topic map was replaced while a question was being prepared for question type ${p.source.typeId}`);
+          if (asked) c.requestFailure = SOMETHING_WRONG;
+          else again = true;
+          return;
+        }
+        c.failedAngles.add(p.angle.id);
+        const source = typeForGeneration(db, p.source.typeId);
+        if (source !== null && openTargets(courseId, c, source, angleMapOf(courseId)).length > 0) {
+          log(`no block for angle ${p.angle.id} of question type ${p.source.typeId}; its other angles go on:\n${reason}`);
+          if (asked) c.request ??= asked;
+          again = true;
+        } else if (asked) {
+          c.requestFailure = reason;
+        } else if (forRetest) {
+          // The type has now failed, so its retest waits and is not tried again this run.
+          log(`no retest block for question type ${p.source.typeId}:\n${reason}`);
+          again = true;
+        } else {
+          c.failure = reason;
+          c.failedTopicId = p.topicId;
+        }
+      };
       try {
         const produced = await produceBlock({
           db, source: p.source, figure: p.figure, difficulty: p.difficulty, avoid: p.earlier.map(summaryOf).reverse(), earlier: p.earlier,
@@ -621,7 +663,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           });
           c.failedTopicId = null;
           stored = true;
-        } else if (produced.figureUsedUp && produced.figureId !== null) {
+        } else if (produced.figureUsedUp && produced.figureId !== null && !mapGone()) {
           // Nothing new came out of this figure. It is not chosen again, and the type goes on with another figure, with
           // no figure, or not at all; nothing is reported, because nothing is wrong.
           markFigureUsedUp(db, p.source.typeId, produced.figureId);
@@ -629,17 +671,7 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
           if (asked) c.request ??= asked;
           again = true;
         } else {
-          c.failedTypes.add(p.source.typeId);
-          if (asked) {
-            c.requestFailure = reasonsOf(produced.attempts);
-          } else if (forRetest) {
-            // The type is now among the failed ones, so its retest waits and is not tried again this run.
-            log(`no retest block for question type ${p.source.typeId}:\n${reasonsOf(produced.attempts)}`);
-            again = true;
-          } else {
-            c.failure = reasonsOf(produced.attempts);
-            c.failedTopicId = p.topicId;
-          }
+          noBlock(reasonsOf(produced.attempts));
         }
       } catch (error) {
         if (error instanceof OverCeiling) {
@@ -649,19 +681,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
         } else {
           log(`preparing a question failed: ${messageOf(error)}`);
           c.overCeiling = false;
-          c.failedTypes.add(p.source.typeId);
-          if (asked) {
-            c.requestFailure = SOMETHING_WRONG;
-          } else if (forRetest) {
-            again = true;
-          } else {
-            c.failure = SOMETHING_WRONG;
-            c.failedTopicId = p.topicId;
-          }
+          noBlock(SOMETHING_WRONG);
         }
       }
       c.running = null;
       c.preparing = null;
+      // The topic the student passed over stays passed over until a block comes of it.
+      if (again) c.skip ??= skipped;
       if (stored || again || c.request) fill(courseId);
     };
     c.running = run().catch((error: unknown) => {
@@ -1014,13 +1040,16 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
    * Why no question of the type can be asked for, or null. A type whose production ended with no block in this server run
    * is not offered again until a restart, so the student is not invited to pay for more attempts that will likely fail.
    */
-  function whyNot(courseId: number, c: CourseState, type: { id: number; excluded: boolean }): QuestionList["topics"][number]["types"][number]["why"] {
+  function whyNot(courseId: number, c: CourseState, type: { id: number; excluded: boolean }, map: AngleMap = angleMapOf(courseId)): QuestionList["topics"][number]["types"][number]["why"] {
     if (type.excluded) return "excluded";
     const source = typeForGeneration(db, type.id);
     if (source === null || source.references.length === 0) return "no reference questions";
-    if (source.needsFigure && source.figures.length === 0 && source.plain.length === 0) return "no usable figure";
-    if (!canGenerate(courseId, source)) return "every figure used";
-    if (c.failedTypes.has(type.id)) return "could not produce a question just now";
+    if (targetsFor(courseId, source, map).length === 0) {
+      const ofType = map.angles.filter((a) => a.typeId === type.id);
+      if (!ofType.some((a) => !a.mapped || source.references.some((q) => q.parts.some((p) => map.partAngles.get(p.id) === a.id)))) return "no reference questions";
+      return targetsOf(source, ofType, map.partAngles, new Map(), new Set()).length === 0 ? "no usable figure" : "every figure used";
+    }
+    if (openTargets(courseId, c, source, map).length === 0) return "could not produce a question just now";
     return null;
   }
 
@@ -1035,11 +1064,12 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     // The retest being answered is not waiting.
     const answering = currentQuestion(db, courseId);
     if (answering?.retest) waiting.delete(answering.typeId);
+    const angleMap = angleMapOf(courseId);
     const topics = mapOf(db, courseId).topics.map((topic) => ({
       topicId: topic.id, name: topic.name, level: levels.get(topic.id)?.level ?? START_LEVEL, share: levels.get(topic.id)?.share ?? 0,
       focused: focus.has(topic.id),
       types: topic.types.map((type) => {
-        const why = whyNot(courseId, c, type);
+        const why = whyNot(courseId, c, type, angleMap);
         return {
           typeId: type.id, name: type.name, canGenerate: why === null, why, retest: waiting.has(type.id) && !type.excluded,
           questions: rows.filter((q) => q.typeId === type.id).map((q) => {
