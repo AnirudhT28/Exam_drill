@@ -4,7 +4,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 
 | Feature | State | Commits |
 | --- | --- | --- |
-| F1 Angle map | In progress | `5247014..acb1f3b` |
+| F1 Angle map | In progress | `831a9ae..cab7afc` |
 | F2 Learner record | Not started | — |
 | F3 Diagnosis | Not started | — |
 | F4 Selection | Not started | — |
@@ -28,11 +28,30 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Count at least two blocks from scratch and one for partial qualifying progress because multiple parts can share an angle.
 - Check the six purposes other than first in F8 because the design specifies six blocks targeting mistakes.
 
+- Whole-type fallback angles use stored ids to keep historical links stable. Keep questions on retired angles out of active mastery so a remap cannot confer unearned credit.
+- Reuse an angle only when its name and description agree, to avoid transferring records on the strength of a name alone.
+- The initial builder offers only earlier types as cross-type prerequisites to stay within one request per type. This limits discovery when the order differs from teaching order.
+- Use text descriptions of figures in the map request to limit input size. The synthetic course has no figures, so this path is unmeasured.
+- Reserve an estimated $0.15 per map request. Actual pricing and real-model quality are unmeasured.
+
 ## Marks and review
 
-Fixture tests verify 3 topics, 6 types, 12 angles, 9 links and 30 assigned parts in 14 questions. Production map and independent review pending. No real-model work is included in this build.
+### F1
+
+Lead checks at `cab7afc` passed typecheck and web build (existing chunk warning), with 768 passed, 2 skipped, 0 failed in 41 files. Independent review pending.
+
+| Fake map measurement | Result |
+| --- | --- |
+| Exactly one type | Pass, 12/12 angles across 6 types |
+| Course-local acyclic graph | Pass, 9 links, 0 cycles, 0 cross-course links |
+| Reference part coverage | Pass, 30/30 correct assignments in 14 questions |
+| Requests | Pass, 6 on first run, 0 on unchanged rerun and after reopening |
+| Invalid input | Pass, 24 malformed or cyclic cases plus non-JSON and truncated replies, 0 partial maps stored |
+
+F2 through F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
 1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
-2. Back-end — F1 map, migration and command in progress.
+2. Back-end — F1 map, migration and command, `e681121` and `cab7afc`. Checks passed.
+3. Reviewer — F1 review in progress.
