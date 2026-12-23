@@ -4,7 +4,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
+  addPaper, addQuestion, anglesOf, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
   figureUses, markFigureUsedUp, usedUpFigures, blocksOfType, levelsOf, markServed, focusOf, questionsOfCourse, setFocus, skipQuestion, questionById, questionCount, readyQuestions, reportQuestion, setFigureExcluded, setLevel,
   setQuestionResult, showNextHint, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
@@ -179,7 +179,7 @@ describe("records", () => {
     markStep(db, course.id, "all", "map", "sig");
     addSpend(db, { at: new Date("2027-01-02"), courseId: course.id, step: "map", tokensIn: 1, tokensOut: 1, dollars: 1 });
     db.prepare("DELETE FROM course WHERE id = ?").run(course.id);
-    for (const t of ["paper", "page", "source_question", "source_part", "figure", "topic", "question_type", "spend", "step_done"]) {
+    for (const t of ["paper", "page", "source_question", "source_part", "figure", "topic", "question_type", "angle", "spend", "step_done"]) {
       expect((db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n, t).toBe(0);
     }
   });
@@ -285,14 +285,14 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(6);
+    expect(db.pragma("user_version", { simple: true })).toBe(7);
     expect(courseByName(db, "c")?.id).toBe(1);
     expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
     db.close();
 
     const again = openDb(path);
-    expect(again.pragma("user_version", { simple: true })).toBe(6);
+    expect(again.pragma("user_version", { simple: true })).toBe(7);
     expect(courseByName(again, "c")?.id).toBe(1);
     again.close();
   });
@@ -313,7 +313,7 @@ describe("migrations", () => {
 
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
-    expect(db.pragma("user_version", { simple: true })).toBe(6);
+    expect(db.pragma("user_version", { simple: true })).toBe(7);
     expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM course_focus").get()).toEqual({ n: 0 });
   });
@@ -333,7 +333,7 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(6);
+    expect(db.pragma("user_version", { simple: true })).toBe(7);
     expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, hintsShown: {}, block: { setup: "s" } });
     expect(questionById(db, 2)).toMatchObject({ status: "ready", skippedAt: null, requested: false });
     expect(levelsOf(db, 1)[0]).toMatchObject({ level: 3 });
@@ -389,7 +389,7 @@ describe("generated questions", () => {
     const s = seedDrill();
     const id = add(s, "one", 1);
     expect(questionById(s.db, id)).toEqual({
-      id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, figureId: null, difficulty: "exam", block: block("one"),
+      id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, angleId: anglesOf(s.db, s.course.id)[0]!.id, figureId: null, difficulty: "exam", block: block("one"),
       status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false, retest: false,
       hintsShown: {}, secondsToProduce: 3.5, answers: null, result: null,
     });

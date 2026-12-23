@@ -1,7 +1,7 @@
 import type { Db } from "./open.js";
 import type { Block, Difficulty } from "../drill/block.js";
 import type {
-  Box, ChatExchange, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
+  Angle, Box, ChatExchange, QuestionRow, Retest, SetItem, SetRow, SetStage, StreakEntry, ExamMap, ExtractedFigure, ExtractedQuestion, GenerationSource, Kind, PaperFacts, StoredFigure, StoredPart,
   StoredQuestion, Verdict,
 } from "../types.js";
 
@@ -240,6 +240,7 @@ export function replaceMap(db: Db, courseId: number, map: ExamMap, opts: { disca
     db.prepare("DELETE FROM topic WHERE course_id = ?").run(courseId);
     const insTopic = db.prepare("INSERT INTO topic (course_id, name, toolkit_json, usual_mistakes_json) VALUES (?, ?, ?, ?)");
     const insType = db.prepare("INSERT INTO question_type (topic_id, name) VALUES (?, ?)");
+    const insWhole = db.prepare("INSERT INTO angle (type_id, kind, name, description, mistakes_json) VALUES (?, 'type', ?, '', '[]')");
     const assign = db.prepare(
       `UPDATE source_question SET type_id = ?
        WHERE id IN (SELECT q.id FROM source_question q JOIN paper p ON p.id = q.paper_id
@@ -249,6 +250,7 @@ export function replaceMap(db: Db, courseId: number, map: ExamMap, opts: { disca
       const topicId = Number(insTopic.run(courseId, topic.name, json(topic.toolkit), json(topic.usualMistakes)).lastInsertRowid);
       for (const type of topic.types) {
         const typeId = Number(insType.run(topicId, type.name).lastInsertRowid);
+        insWhole.run(typeId, type.name);
         for (const key of type.questionKeys) assign.run(typeId, courseId, key);
       }
     }
@@ -280,6 +282,108 @@ export function mapOf(db: Db, courseId: number): {
       })),
     })),
   };
+}
+
+// ---- angles ----
+
+/** One angle of a type's new map. `id` names a stored angle it is the same as; without it a new one is made. */
+export type AngleDraft = {
+  /** What the other drafts and the parts call it. */
+  ref: string; id?: number; name: string; description: string; mistakes: string[];
+  /** The refs of the angles it requires: other drafts, or `angleRef` of an angle already on the map. */
+  requires: string[];
+};
+export type TypeAngles = { typeId: number; angles: AngleDraft[]; parts: Array<{ partId: number; ref: string }> };
+
+export const angleRef = (id: number): string => `angle:${id}`;
+
+/**
+ * The course's angles, by question type and then in the order they were made. A type with no map has one, not `mapped`, that
+ * stands for the whole type.
+ */
+export function anglesOf(db: Db, courseId: number): Angle[] {
+  const rows = db.prepare(
+    `SELECT a.* FROM angle a JOIN question_type t ON t.id = a.type_id JOIN topic o ON o.id = t.topic_id
+     WHERE o.course_id = ? AND (a.kind = 'mapped'
+       OR (a.kind = 'type' AND NOT EXISTS (SELECT 1 FROM angle m WHERE m.type_id = a.type_id AND m.kind = 'mapped')))
+     ORDER BY a.type_id, a.id`,
+  ).all(courseId) as Row[];
+  const requires = db.prepare("SELECT requires_id AS id FROM angle_requires WHERE angle_id = ? ORDER BY requires_id");
+  return rows.map((r) => ({
+    id: r.id, typeId: r.type_id, name: r.name, description: r.description, mistakes: JSON.parse(r.mistakes_json) as string[],
+    mapped: r.kind === "mapped", requires: (requires.all(r.id) as Array<{ id: number }>).map((q) => q.id),
+  }));
+}
+
+/** Every angle a map has ever given the type, those no longer on it included, oldest first. */
+export function pastAnglesOf(db: Db, typeId: number): Array<{ id: number; name: string; description: string }> {
+  return db.prepare("SELECT id, name, description FROM angle WHERE type_id = ? AND kind != 'type' ORDER BY id")
+    .all(typeId) as Array<{ id: number; name: string; description: string }>;
+}
+
+/** The one angle of every reference part whose question has a type: the mapped one, or its type's whole-type angle. */
+export function partAnglesOf(db: Db, courseId: number): Array<{ partId: number; angleId: number }> {
+  return db.prepare(
+    `SELECT s.id AS partId, COALESCE(s.angle_id, w.id) AS angleId
+     FROM source_part s JOIN source_question q ON q.id = s.question_id JOIN paper p ON p.id = q.paper_id
+     JOIN angle w ON w.type_id = q.type_id AND w.kind = 'type'
+     WHERE p.course_id = ? ORDER BY p.id, q.position, s.position`,
+  ).all(courseId) as Array<{ partId: number; angleId: number }>;
+}
+
+/** The angle of each part of a generated question, by part label. */
+export function partAnglesOfQuestion(db: Db, questionId: number): Record<string, number> {
+  const rows = db.prepare("SELECT label, angle_id FROM question_part_angle WHERE question_id = ?").all(questionId) as Row[];
+  return Object.fromEntries(rows.map((r) => [r.label, r.angle_id]));
+}
+
+/** How many generated questions of the course, of any status, have each angle as their primary one. */
+export function angleUses(db: Db, courseId: number): Map<number, number> {
+  const rows = db.prepare("SELECT angle_id AS id, count(*) AS n FROM question WHERE course_id = ? GROUP BY angle_id").all(courseId) as Array<{ id: number; n: number }>;
+  return new Map(rows.map((r) => [r.id, r.n]));
+}
+
+/**
+ * Replaces the angles, prerequisites and reference-part assignments of the types given, all or nothing; other types are left
+ * alone. An angle no longer on the map is retired, not deleted, and generated questions keep the angle they were written for.
+ * Refuses anything that is not of this course.
+ */
+export function storeAngles(db: Db, courseId: number, types: TypeAngles[]): void {
+  db.transaction(() => {
+    const ofCourse = new Set(mapOf(db, courseId).topics.flatMap((t) => t.types.map((ty) => ty.id)));
+    const ids = new Map(anglesOf(db, courseId).filter((a) => a.mapped).map((a) => [angleRef(a.id), a.id]));
+    const clearParts = db.prepare("UPDATE source_part SET angle_id = NULL WHERE question_id IN (SELECT id FROM source_question WHERE type_id = ?)");
+    const retire = db.prepare("UPDATE angle SET kind = 'retired' WHERE type_id = ? AND kind = 'mapped'");
+    const restore = db.prepare("UPDATE angle SET kind = 'mapped', mistakes_json = ? WHERE id = ? AND type_id = ? AND kind = 'retired'");
+    const insert = db.prepare("INSERT INTO angle (type_id, kind, name, description, mistakes_json) VALUES (?, 'mapped', ?, ?, ?)");
+    const assign = db.prepare("UPDATE source_part SET angle_id = ? WHERE id = ? AND question_id IN (SELECT id FROM source_question WHERE type_id = ?)");
+    const unlink = db.prepare("DELETE FROM angle_requires WHERE angle_id IN (SELECT id FROM angle WHERE type_id = ?)");
+    const link = db.prepare("INSERT INTO angle_requires (angle_id, requires_id) SELECT ?, id FROM angle WHERE id = ? AND kind = 'mapped'");
+
+    for (const { typeId, angles, parts } of types) {
+      if (!ofCourse.has(typeId)) throw new Error(`question type ${typeId} is not of this course`);
+      clearParts.run(typeId);
+      retire.run(typeId);
+      for (const a of angles) {
+        if (a.id === undefined) ids.set(a.ref, Number(insert.run(typeId, a.name, a.description, json(a.mistakes)).lastInsertRowid));
+        else if (restore.run(json(a.mistakes), a.id, typeId).changes === 1) ids.set(a.ref, a.id);
+        else throw new Error(`angle ${a.id} is not one of question type ${typeId}`);
+      }
+      for (const p of parts) {
+        if (assign.run(ids.get(p.ref), p.partId, typeId).changes !== 1) throw new Error(`reference part ${p.partId} is not of question type ${typeId}`);
+      }
+    }
+    // Links go in once every angle is there.
+    for (const { typeId, angles } of types) {
+      unlink.run(typeId);
+      for (const a of angles) {
+        for (const ref of a.requires) {
+          if (link.run(ids.get(a.ref), ids.get(ref) ?? null).changes !== 1) throw new Error(`the prerequisite ${ref} of "${a.name}" is not an angle of this course's map`);
+        }
+      }
+    }
+    db.prepare("DELETE FROM angle_requires WHERE requires_id IN (SELECT id FROM angle WHERE kind = 'retired')").run();
+  })();
 }
 
 // ---- step bookkeeping and spend ----
@@ -405,7 +509,7 @@ export function setTypeExcluded(db: Db, typeId: number, excluded: boolean): void
 
 function questionRow(r: Row): QuestionRow {
   return {
-    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, figureId: r.figure_id,
+    id: r.id, courseId: r.course_id, topicId: r.topic_id, typeId: r.type_id, angleId: r.angle_id, figureId: r.figure_id,
     difficulty: r.difficulty as Difficulty, block: JSON.parse(r.block_json) as Block, status: r.status,
     createdAt: r.created_at, servedAt: r.served_at, committedAt: r.committed_at, skippedAt: r.skipped_at, requested: r.requested === 1, retest: r.retest === 1,
     hintsShown: JSON.parse(r.hints_json) as Record<string, number>, secondsToProduce: r.seconds_to_produce,
@@ -413,22 +517,33 @@ function questionRow(r: Row): QuestionRow {
   };
 }
 
-/** Stores a freshly produced block as `ready`; returns its id. */
+/**
+ * Stores a freshly produced block as `ready`; returns its id. `angleId` is the angle it was written for, given to the block
+ * and each of its parts; without one that is the angle standing for the whole type.
+ */
 export function addQuestion(
   db: Db,
   row: {
-    courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
+    courseId: number; topicId: number; typeId: number; angleId?: number; figureId: number | null; difficulty: Difficulty;
     block: Block; secondsToProduce: number; createdAt: Date; requested?: boolean;
   },
 ): number {
-  const info = db.prepare(
-    `INSERT INTO question (course_id, topic_id, type_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce, requested)
-     VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`,
-  ).run(
-    row.courseId, row.topicId, row.typeId, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce,
-    row.requested === true ? 1 : 0,
-  );
-  return Number(info.lastInsertRowid);
+  return db.transaction(() => {
+    const angle = db.prepare("SELECT id FROM angle WHERE type_id = ? AND CASE WHEN ? IS NULL THEN kind = 'type' ELSE id = ? END")
+      .get(row.typeId, row.angleId ?? null, row.angleId ?? null) as { id: number } | undefined;
+    if (!angle) throw new Error(`question type ${row.typeId} has no angle ${row.angleId ?? "of its own"}`);
+    const info = db.prepare(
+      `INSERT INTO question (course_id, topic_id, type_id, angle_id, figure_id, difficulty, block_json, status, created_at, seconds_to_produce, requested)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`,
+    ).run(
+      row.courseId, row.topicId, row.typeId, angle.id, row.figureId, row.difficulty, json(row.block), row.createdAt.toISOString(), row.secondsToProduce,
+      row.requested === true ? 1 : 0,
+    );
+    const id = Number(info.lastInsertRowid);
+    const assign = db.prepare("INSERT INTO question_part_angle (question_id, label, angle_id) VALUES (?, ?, ?)");
+    for (const part of row.block.parts) assign.run(id, part.label, angle.id);
+    return id;
+  })();
 }
 
 export function questionById(db: Db, id: number): QuestionRow | null {

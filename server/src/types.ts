@@ -32,12 +32,20 @@ export type GenerationSource = {
   plain: StoredQuestion[];
 };
 
+/**
+ * One distinct idea inside a question type. `mapped` is false for the angle that stands for a whole type with no angle map.
+ * `requires` is the ids of the angles a student needs first.
+ */
+export type Angle = { id: number; typeId: number; name: string; description: string; mistakes: string[]; mapped: boolean; requires: number[] };
+
 export type Evidence = "correct" | "miss" | "neutral";
 /** One block in a topic's recent evidence. `hint` is true when it was answered after hint rung 3 or 4; absent means no hint. */
 export type StreakEntry = { evidence: Evidence; typeId: number; difficulty: Difficulty; hint?: boolean };
 export type QuestionStatus = "ready" | "served" | "committed" | "reported";
 export type QuestionRow = {
   id: number; courseId: number; topicId: number; typeId: number; figureId: number | null; difficulty: Difficulty;
+  /** The angle it was written for. Not for the page: before the commit it would be a cue. */
+  angleId: number;
   block: Block; status: QuestionStatus; createdAt: string; servedAt: string | null; committedAt: string | null;
   /** When the student last skipped it; a skipped ready question is only opened by choice. */
   skippedAt: string | null;

@@ -4,7 +4,7 @@ import type { Database } from "better-sqlite3";
 import { addSpend, getSetting, setAsideForSets, setSetting, spentThisMonth } from "../db/records.js";
 import type { Effort } from "../types.js";
 
-export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge" | "chat";
+export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge" | "chat" | "angles";
 export type Content = Array<{ type: "text"; text: string } | { type: "image"; path: string }>;
 export type AskRequest = { step: Step; courseId: number | null; content: Content; schema: object; effort?: Effort; maxTokens?: number };
 export type Ask = (request: AskRequest) => Promise<unknown>;
@@ -36,7 +36,7 @@ const PRICE_OUT = 20 / 1e6;
 const HELD_BACK = 1;
 
 /** Likely cost in dollars of one request of each step, set aside while it is in flight. */
-export const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01, chat: 0.03 };
+export const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01, chat: 0.03, angles: 0.15 };
 
 /** The monthly spend ceiling in dollars: the stored setting, $20 when none is stored. Throws when the setting is not a number. */
 export function ceilingOf(db: Database): number {
