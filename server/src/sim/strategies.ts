@@ -25,13 +25,16 @@ export type OldBlock = { angleId: number; purpose: Purpose; difficulty: Difficul
  */
 export function previousScheduler() {
   const levels = new Map<number, { level: number; streak: StreakEntry[] }>(COURSE_TOPICS.map((t) => [t.id, { level: START_LEVEL, streak: [] }]));
-  const committed: Array<{ topicId: number; typeId: number; angleId: number }> = [];
+  const committed: Array<{ topicId: number; typeId: number }> = [];
+  const angleUses = new Map<number, number>();
+  const typeUses = new Map<number, number>();
+  const count = (of: Map<number, number>, id: number) => of.set(id, (of.get(id) ?? 0) + 1);
   /** By type, the place in `committed` of the miss that queued it. A type is on it once, for its earliest miss. */
   const retests = new Map<number, number>();
   const angleOf = (id: number) => COURSE.find((a) => a.id === id)!;
 
   const block = (topicId: number, typeId: number, retest: boolean): OldBlock => ({
-    angleId: chooseAngle(COURSE.filter((a) => a.typeId === typeId).map((a) => ({ angleId: a.id, uses: committed.filter((b) => b.angleId === a.id).length }))),
+    angleId: chooseAngle(COURSE.filter((a) => a.typeId === typeId).map((a) => ({ angleId: a.id, uses: angleUses.get(a.id) ?? 0 }))),
     purpose: retest ? "variation" : "first", difficulty: difficultyFor(levels.get(topicId)!.level), retest,
   });
 
@@ -43,13 +46,15 @@ export function previousScheduler() {
       }
       const topicId = chooseTopic(COURSE_TOPICS.map((t) => ({ topicId: t.id, share: t.share, level: levels.get(t.id)!.level, usable: true })), committed.at(-1)?.topicId ?? null)!;
       const types = COURSE_TOPICS.find((t) => t.id === topicId)!.types;
-      return block(topicId, chooseType(types.map((t) => ({ typeId: t.id, references: t.references, servedCount: committed.filter((b) => b.typeId === t.id).length }))), false);
+      return block(topicId, chooseType(types.map((t) => ({ typeId: t.id, references: t.references, servedCount: typeUses.get(t.id) ?? 0 }))), false);
     },
     committed({ angleId, difficulty, retest }: OldBlock, right: boolean): void {
       const { topicId, typeId } = angleOf(angleId);
       const singleType = COURSE_TOPICS.find((t) => t.id === topicId)!.types.length === 1;
       levels.set(topicId, applyEvidence(levels.get(topicId)!, { evidence: evidenceOf([right]), typeId, difficulty }, { singleType }));
-      committed.push({ topicId, typeId, angleId });
+      committed.push({ topicId, typeId });
+      count(angleUses, angleId);
+      count(typeUses, typeId);
       if (retest) retests.delete(typeId);
       if (needsRetest([{ right, reason: "" }]) && !retests.has(typeId)) retests.set(typeId, committed.length - 1);
     },

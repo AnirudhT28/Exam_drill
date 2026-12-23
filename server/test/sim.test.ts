@@ -154,6 +154,16 @@ describe("clock and strategies", () => {
     old.committed(back, true);
     expect(old.next().retest).toBe(false);
   });
+
+  it("the previous scheduler stops serving the third topic once every topic scores zero, which is why its runs do not complete", () => {
+    const old = previousScheduler();
+    const topics = Array.from({ length: 480 }, () => {
+      const block = old.next();
+      old.committed(block, true);
+      return COURSE.find((a) => a.id === block.angleId)!.topicId;
+    });
+    expect([topics.filter((t) => t === 3).length, topics.lastIndexOf(3) + 1]).toEqual([4, 12]);
+  });
 });
 
 const result = (blocks: number | null, more: Partial<RunResult> = {}): RunResult => ({
