@@ -330,6 +330,17 @@ Median / 90th percentile / runs not completed in 480 blocks.
 | one weakness, always misdiagnosed | 114 | 41 / 44 / 0 | 85 / 114 / 0 | 107 / 147 / 0 | 85 / 113 / 0 |
 | two weaknesses, 70% diagnosis, guessing | 200 | 44 / 47 / 0 | 94 / 119 / 0 | 122 / 172 / 0 | 93 / 119 / 0 |
 
+### Whole-branch review
+
+Review of `831a9ae..2e7f96f` found 0 Critical, 3 Important and 3 Minor issues. Four HTTP walks gave 0 leaks in 966 checks, with all mastery states matching an independent count. The reviewer upgraded 62 synthetic questions plus chat, a retest and an open set with no lost columns or integrity errors. On an unmapped course, 179/179 outputs and 171/171 fake model requests matched the old code. No real browser or model was tested.
+
+- I1 remains open under parked F7. The reviewer independently reproduced marks 1 and 2a. Keep prerequisite readiness and the frozen thresholds.
+- I2. Advancing without explicitly submitting an empty line loses the chosen mistake and its cause. Amend F3 so the feedback Next action requests diagnosis when a named mistake is available and the student has no drafts or outstanding marks. Avoid automatic spending on a load or poll. Keep typed drafts private until explicitly sent.
+- I3. With no other eligible angle, an unresolved diagnosis could block the drill for an hour of simulated time, even after decline. Limit the hold to 15 seconds from request start to give a quick reply a chance to guide the follow-up. Release on full decline.
+- M1. Old committed feedback can promise a retest after mapping. Suppress that promise on mapped courses.
+- M2 accepted. Both offline commands import fixtures from the tests. Keep one source of ground truth in this checkout and include these files if the commands are ever packaged separately.
+- M3 accepted as a measurement limit. In the intermittent slip case, 40/200 weak angles were declared mastered too early. Changing the three-success rule after measurement would invalidate the comparison.
+
 ## Run log
 
 1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
@@ -366,4 +377,5 @@ Median / 90th percentile / runs not completed in 480 blocks.
 32. Quality — F8 CLI uses the single-attempt transport at `efa2f77`. Five new entry tests.
 33. Reviewer — F8 build marks confirmed. Two Important and four Minor issues in reporting, usage and failure coverage.
 34. Quality — F8 report and judge fixes `2e7f96f`, 25 more tests passed.
-35. Reviewer — Whole branch against F1–F8 through `2e7f96f`, in progress.
+35. Reviewer — Whole branch against F1–F8 through `2e7f96f`. Three Important and three Minor findings.
+36. Back-end — Final review I2, I3 and M1 in progress.
