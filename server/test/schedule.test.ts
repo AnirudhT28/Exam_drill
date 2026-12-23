@@ -6,6 +6,8 @@ const t = (topicId: number, share: number, level: number, usable = true) => ({ t
 describe("difficultyFor", () => {
   it.each([[0, "easy"], [1, "easy"], [2, "exam"], [3, "exam"], [4, "stretch"], [5, "stretch"]])("level %i", (level, want) => {
     expect(difficultyFor(level)).toBe(want);
+    expect(difficultyFor(level, "variation")).toBe(want);
+    expect(difficultyFor(level, "recheck")).toBe("exam");
   });
 });
 

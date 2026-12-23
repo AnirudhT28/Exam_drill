@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
 import {
-  addQuestion, anglesOf, latestSet, mapOf, questionById, questionsOfCourse, readyQuestions, retestsOf, setFocus, setTypeExcluded,
+  addQuestion, anglesOf, latestSet, mapOf, questionById, questionsOfCourse, readyQuestions, retestsOf, setFocus, setLevel, setTypeExcluded,
   storeAngles, typeForGeneration, typeShares,
 } from "../src/db/records.js";
 import { evidenceOfCourse } from "../src/drill/evidence.js";
@@ -24,6 +24,7 @@ import { tmpDir } from "./fixtures.js";
 const HOUR = 3_600_000;
 const textOf = (content: Content | Array<Record<string, unknown>>) => content.map((c) => ("text" in c ? String(c.text) : "")).join("\n");
 const isWriting = (text: string) => text.includes("Write one new exam question block");
+const isRecognition = (text: string) => text.includes("look alike on the surface");
 const nameOfKey = (key: string) => ANGLES.find((a) => a.key === key)!.name;
 const keyOfName = (name: string) => ANGLES.find((a) => a.name === name)?.key ?? name;
 
@@ -37,13 +38,22 @@ class Model {
   /** Angles, by name, that no block can be written for. */
   failing = new Set<string>();
   over = false;
+  /** Whether a block for picking the method is written with choice parts. */
+  choices = false;
   hold: { step: string; until: Promise<void> } | null = null;
   private n = 0;
   constructor(readonly prefix = 0) {}
   reply(text: string): unknown {
     if (!isWriting(text)) {
       const n = Number(/Setup: Case (\d+)/.exec(text)![1]);
-      return { parts: ["a", "b"].map((label, i) => ({ label, status: "answered", rule: "r", giveaway: false, own_answer: "", choice: null, choice_text: "", value: n * 7 + i, answer_text: "" })), figure_conflict: "" };
+      const shown = [...text.matchAll(/^([A-D])\. (Use the fitting method .*)$/gm)];
+      return {
+        parts: ["a", "b"].map((label, i) => ({
+          label, status: "answered", rule: "r", giveaway: false, own_answer: "", answer_text: "",
+          ...(shown[i] ? { choice: shown[i][1], choice_text: shown[i][2], value: null } : { choice: null, choice_text: "", value: n * 7 + i }),
+        })),
+        figure_conflict: "",
+      };
     }
     this.written.push(text);
     if ([...this.failing].some((name) => text.includes(`  ${name}: `))) return {};
@@ -54,6 +64,10 @@ class Model {
       parts: ["a", "b"].map((label, i) => ({
         label, prompt: "Find the value.", kind: "value", choices: [], correct_choice: null, mistakes: [], unit: "m", tolerance: 0.0001, answer_text: "",
         value: n * 7 + i, steps: ["KEY-STEP one."], deciding_step: "KEY-STEP one.", hints: ["Look at it.", "A direct problem.", "Use the rule.", "Write the rule down."],
+        ...(this.choices && isRecognition(text) ? {
+          prompt: "Which method applies here?", kind: "choice", value: null, unit: "", correct_choice: 2,
+          choices: [`Add everything up ${label}`, `Use the fitting method ${label}`, `Take the average ${label}`, `Read it off ${label}`], mistakes: ["added", "", "averaged", "guessed"],
+        } : {}),
       })),
     };
   }
@@ -331,6 +345,45 @@ function storeOnly(w: World, key: string) {
   w.db.prepare("UPDATE source_part SET angle_id = ? WHERE angle_id IN (SELECT id FROM angle WHERE type_id = ?)").run(w.angle(key).id, w.typeOf(key));
 }
 
+/** Makes every reference part of the angle's type a value part. */
+function valuesOnly(w: World, key: string) {
+  w.db.prepare("UPDATE source_part SET kind = 'value', choices_json = '[]' WHERE angle_id IN (SELECT id FROM angle WHERE type_id = ?)").run(w.typeOf(key));
+  expect(typeForGeneration(w.db, w.typeOf(key))!.kinds).toEqual(["value"]);
+}
+
+describe("picking the method, on a type whose references have only value parts", () => {
+  it("a live follow-up with choice parts passes the checks at the first try and is served", async () => {
+    const w = await world();
+    valuesOnly(w, S);
+    w.model.choices = true;
+    await w.step(false, { cause: "method" });
+    await w.step(true);
+    const block = await w.block();
+    expect(w.aim(w.row(block.questionId))).toEqual([S, "recognise"]);
+    expect(block.parts.map((p) => p.kind)).toEqual(["choice", "choice"]);
+    expect(w.model.written.filter(isRecognition)).toHaveLength(1);
+  });
+
+  it("so does a prepared one", async () => {
+    const w = await world();
+    valuesOnly(w, S);
+    w.model.choices = true;
+    await w.step(false, { cause: "method" });
+    await w.session.idle();
+    for (const q of readyQuestions(w.db, w.courseId)) w.db.prepare("DELETE FROM question WHERE id = ?").run(q.id);
+    const sets = makeSets(w.db, w.model.ask, w.model.batch(), w.now);
+    await sets.start(w.courseId, 12);
+    await sets.tick();
+    await sets.tick();
+    const item = latestSet(w.db, w.courseId)!.items.find((i) => i.angleId === w.angle(S).id)!;
+    expect(item).toMatchObject({ purpose: "recognise", state: "ready", why: null });
+    expect(w.row(item.questionId!).block.parts.map((p) => p.kind)).toEqual(["choice", "choice"]);
+    w.session = w.open();
+    await w.step(true);
+    expect((await w.block()).questionId).toBe(item.questionId);
+  });
+});
+
 describe("ready blocks", () => {
   it("one that fits by angle and purpose is served, with a reason worked out then, and one that fits only by angle is not", async () => {
     const w = await world();
@@ -454,16 +507,17 @@ describe("what the student asks for", () => {
     expect((await w.commit({ questionId: odd }, true)).blockReason).toBe("You chose this question from the list.");
   });
 
-  it("passing over a topic after a failure leaves it out of the next choice", async () => {
+  it.each([false, true])("after a failure the topic it was on comes next if its other angle is the best left, unless it is passed over (%s)", async (passOver) => {
     const w = await world();
-    for (const a of ANGLES) if (a.type === ANGLES[0]!.type || a.key === "growth-periods") w.model.failing.add(a.name);
-    w.model.failing.add(nameOfKey(R)).add(nameOfKey(D));
+    setTypeExcluded(w.db, w.typeOf(R), true);
+    // Three of the first topic's four angles fail in a row; the fourth then ties with the other topics' and goes first by its id.
+    for (const key of [S, "reverse-percentage", "growth-periods"]) w.model.failing.add(nameOfKey(key));
     expect((await w.next()).state).toBe("failed");
-    w.model.failing.clear();
-    const failed = w.topics.find((t) => t.types.some((ty) => ty.id === w.typeOf(D)))!;
-    w.session.skipTopic(w.courseId);
-    const r = await w.next();
-    if (r.state === "block") expect(r.block.topic).not.toBe(failed.name);
+    expect(w.model.written).toHaveLength(9);
+    if (passOver) w.session.skipTopic(w.courseId);
+    const block = await w.block();
+    expect(w.aim(w.row(block.questionId))).toEqual([passOver ? "build-quadratic" : "solve-time", "first"]);
+    expect(block.topic === w.topics[0]!.name).toBe(!passOver);
   });
 });
 
@@ -534,6 +588,38 @@ describe("when nothing is to be given", () => {
   });
 });
 
+describe("the difficulty of a recheck", () => {
+  it.each([[0, "easy"], [5, "stretch"]] as const)("is the exam's own at level %i, live and prepared, where other practice is %s", async (level, other) => {
+    const w = await world({ focus: [0] });
+    storeOnly(w, S);
+    setTypeExcluded(w.db, w.typeOf("solve-time"), true);
+    const atLevel = () => setLevel(w.db, w.courseId, w.topics[0]!.id, level, []);
+    atLevel();
+    const first = await w.block();
+    expect(w.row(first.questionId).difficulty).toBe(other);
+    await w.commit(first, true);
+    atLevel();
+    w.time.ms += 48 * HOUR;
+
+    const from = w.model.written.length;
+    const sets = makeSets(w.db, w.model.ask, w.model.batch(), w.now);
+    await sets.start(w.courseId, 1);
+    await sets.tick();
+    await sets.tick();
+    const item = latestSet(w.db, w.courseId)!.items[0]!;
+    expect(item).toMatchObject({ purpose: "recheck", difficulty: "exam", state: "ready" });
+    expect(w.row(item.questionId!)).toMatchObject({ purpose: "recheck", difficulty: "exam" });
+    // Gone, so that the drill has to write its own.
+    w.db.prepare("DELETE FROM question WHERE id = ?").run(item.questionId);
+
+    const live = w.row((await w.block()).questionId);
+    expect(live).toMatchObject({ purpose: "recheck", difficulty: "exam" });
+    const rechecks = w.model.written.slice(from).filter((t) => t.includes("whether the idea has been kept after a break"));
+    expect(rechecks).toHaveLength(2);
+    for (const text of rechecks) expect(text).toContain("Difficulty: exam");
+  });
+});
+
 describe("what the writer is told", () => {
   const dataOf = (text: string) => JSON.parse(/<student_mistakes>\n(.*)\n<\/student_mistakes>/.exec(text)![1]!) as Array<{ cause: string; mistake: string; times: number }>;
 
@@ -578,6 +664,26 @@ describe("what the writer is told", () => {
     const from = w.model.written.length;
     for (let i = 0; i < 3; i++) await w.step(true);
     expect(w.model.written.slice(from).join()).not.toContain("TAKEN-BACK");
+  });
+
+  it("declining the diagnosis has a variation written at once, without the mistake, and it is what follows", async () => {
+    const w = await world();
+    const missed = await w.block();
+    await w.commit(missed, false, { cause: "method", description: "TAKEN-BACK mistake." });
+    await w.session.idle();
+    const onMissed = () => readyQuestions(w.db, w.courseId).filter((q) => q.angleId === w.angle(S).id);
+    expect(onMissed().map((q) => q.purpose)).toEqual(["recognise"]);
+    const from = w.model.written.length;
+    for (const label of ["a", "b"]) w.session.declineDiagnosis(w.courseId, missed.questionId, label);
+    await w.session.idle();
+    expect(onMissed().map((q) => q.purpose)).toEqual(["recognise", "variation"]);
+    expect(w.model.written.slice(from)).toHaveLength(1);
+    expect(w.model.written[from]).not.toContain("TAKEN-BACK");
+    const variation = onMissed()[1]!.id;
+    await w.step(true);
+    const block = await w.block();
+    expect(block).toMatchObject({ questionId: variation, followUp: true });
+    expect((await w.commit(block, true)).blockReason).not.toContain("TAKEN-BACK");
   });
 
   it("a course with no map gets the request it always had", async () => {
