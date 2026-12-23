@@ -11,7 +11,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F5 Progress | Done | `96a120f..9d3cece` |
 | F6 Screens | Done | `546ea31..3cd3339` |
 | F7 Simulation | Parked | `81e7c8c..e38faaa` |
-| F8 Budgeted check | In progress | — |
+| F8 Budgeted check | In progress | `61adf0e..c346eeb` so far |
 
 ## Decisions
 
@@ -267,7 +267,14 @@ Correction closed at `e38faaa`. The previous scheduler finishes 200/200 in all 2
 
 F7 is parked because marks 1 and 2a fail. The measurement remains isolated from the app behind the explicit offline simulate command for reproducibility. Earlier prerequisite testing would conflict with F4 gating. Making ties into wins would change the fixed mark. Keep the three-success mastery rule and report the slip risk. No change to student behavior or pass thresholds.
 
-F8 has no measurements yet. Real-model work is outside this build.
+### F8
+
+Initial single-attempt fake check at `c346eeb` made 44 calls. It matched 30/30 part assignments, 9/9 links and 20/20 causes. All 6 blocks passed verification and the blind judge selected the expected mistake on 6/6. The fake returned invented usage worth $1.232. This tests the command only. Real quality and cost are unmeasured. The builder recorded exit 1 with no output files when the key was explicitly cleared.
+
+- Keep the database in memory so an interrupted check leaves no course behind.
+- Use the hand-written map for diagnosis and writing so a bad generated map cannot distort those measurements.
+- Reserve worst-case spend before each send and stop on uncertain charges. Input estimates count bytes plus 2,000 tokens for service overhead.
+- Give this command its own single-attempt transport. Allowing the normal two automatic retries would reserve $7.20 for the map alone, exceeding the $4 available after the app reserve. The initial command therefore refuses a live run at $5.
 
 ## Run log
 
@@ -300,4 +307,5 @@ F8 has no measurements yet. Real-model work is outside this build.
 27. Quality — F7 protocol and simulation `7051dc7` through `35fa1c4`. Two marks failed.
 28. Reviewer — F7 confirmed the two failed marks and found the previous-scheduler approximation materially wrong.
 29. Quality — F7 baseline corrected at `d34c7cd` and `e38faaa`. Marks 1 and 2a still fail.
-30. Quality — F8 command and fake-only checks in progress.
+30. Quality — F8 cases and command `4cf548a` and `c346eeb`. 38 new tests. Identified a retry budget problem.
+31. Back-end — F8 single-attempt transport and mocked tests in progress.
