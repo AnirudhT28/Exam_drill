@@ -43,6 +43,7 @@ describe("questions view", () => {
   it("lists topics in exam-share order with level and focus, their types, and every question with its status", async () => {
     await shown();
     await waitFor(() => expect(document.activeElement).toBe(heading()));
+    await screen.findByRole("heading", { level: 2, name: "Prepare a set for later" });
     const topics = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(topics).toEqual(["Prepare a set for later", "Flux, Stokes and Divergence", "Multiple integrals"]);
     expect(screen.getAllByText("Level 2 of 5")).toHaveLength(2);
