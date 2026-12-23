@@ -180,8 +180,11 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
     }
   };
 
+  /** Every missed part is as the marking left it: none submitted or being submitted, none still to be marked, and nothing typed, not even a space. */
+  const untouched = view !== null && !sending && view.unmarked.length === 0 && open.length === view.parts.length && open.every((p) => lineOf(p.label) === "");
+
   return {
-    view, open, isPending, lineOf, sending, problem, joinFailed, declining, declineFailed, submit, join, decline,
+    view, open, untouched, isPending, lineOf, sending, problem, joinFailed, declining, declineFailed, submit, join, decline,
     setLine: (label: string, line: string) => {
       setLines((all) => ({ ...all, [label]: line }));
       if (courseId !== undefined) drafts?.set(draftKey(courseId, questionId, label), line);

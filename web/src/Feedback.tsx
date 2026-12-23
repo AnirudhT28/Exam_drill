@@ -217,13 +217,29 @@ export function Feedback(props: FeedbackProps) {
 }
 type FeedbackProps = {
   block: StudentBlock; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
-  onNext?: () => void; onReport?: () => void; actions?: ReactNode; why?: Why;
+  /** `leaving` is the question's id when its named mistakes are to be used, as the page has then said. */
+  onNext?: (leaving?: number) => void;
+  /** Answers whether the report was stored. */
+  onReport?: () => Promise<boolean>; actions?: ReactNode; why?: Why;
 };
+
+/** The missed parts with a named mistake that going on would have looked at, with no line typed. */
+function explainable(feedback: FeedbackData, why: ReturnType<typeof useDiagnosis>): string[] {
+  if (feedback.blockReason === undefined || !why.untouched) return [];
+  const named = feedback.parts.filter((p) => !p.right && (p.mistake ?? "").trim() !== "").map((p) => p.label);
+  return why.open.map((p) => p.label).filter((label) => named.includes(label));
+}
 
 function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, why }: FeedbackProps) {
   const diagnosis = useDiagnosis(why, block.questionId, feedback.diagnosis);
-  const report = () => {
-    if (window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) onReport?.();
+  const [reporting, setReporting] = useState(false);
+  const noteId = useId();
+  // A question reported, or being reported, is not looked at: its marking may be wrong.
+  const used = actions || reporting ? [] : explainable(feedback, diagnosis);
+  const report = async () => {
+    if (!window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) return;
+    setReporting(true);
+    if (!(await onReport?.())) setReporting(false);
   };
   return (
     <>
@@ -247,11 +263,22 @@ function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, w
       <div className="actions">
         {actions ?? (
           <>
-            <button type="button" className="btn" onClick={onNext}>Next question</button>
-            <button type="button" className="quietlink" onClick={report}>This question is wrong</button>
+            <button
+              type="button" className="btn" aria-describedby={used.length > 0 ? noteId : undefined}
+              onClick={() => (used.length > 0 ? onNext?.(block.questionId) : onNext?.())}
+            >
+              Next question
+            </button>
+            <button type="button" className="quietlink" onClick={() => void report()}>This question is wrong</button>
           </>
         )}
       </div>
+      {used.length > 0 && (
+        <p className="quiet small actions-note" id={noteId}>
+          Next question uses the mistake named for {used.length === 1 ? "part" : "parts"} {letters(used)} to work out why you
+          missed {used.length === 1 ? "it" : "them"}, with every line left empty. This may cost money.
+        </p>
+      )}
     </>
   );
 }

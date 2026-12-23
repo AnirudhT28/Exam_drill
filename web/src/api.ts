@@ -192,7 +192,11 @@ export type FigureEntry = { id: number; paper: string; question: string; verdict
 export interface Api {
   courses(): Promise<Course[]>;
   map(courseId: number): Promise<CourseMap>;
-  next(courseId: number): Promise<NextResult>;
+  /**
+   * The question to show now. `leaving` is for the Next button of a question's feedback alone, never a load, a poll or a retry:
+   * the server may then work out why that question was missed from the mistake named for a wrong choice, with no line typed.
+   */
+  next(courseId: number, leaving?: number): Promise<NextResult>;
   skipTopic(courseId: number): Promise<NextResult>;
   /** Puts the question being answered aside; it stays under Questions. */
   skip(courseId: number, questionId: number): Promise<SkipResult>;
@@ -253,7 +257,7 @@ async function diagnosis(path: string, body: unknown): Promise<DiagnosisResult> 
 export const httpApi: Api = {
   courses: async () => (await call<Course[]>("GET", "/courses")).json,
   map: async (id) => (await call<CourseMap>("GET", `/courses/${id}/map`)).json,
-  next: async (id) => (await call<NextResult>("POST", `/courses/${id}/next`)).json,
+  next: async (id, leaving) => (await call<NextResult>("POST", `/courses/${id}/next${leaving === undefined ? "" : `?diagnose=${leaving}`}`)).json,
   skipTopic: async (id) => (await call<NextResult>("POST", `/courses/${id}/skip-topic`)).json,
   async skip(id, questionId) {
     const r = await call<NextResult>("POST", `/courses/${id}/skip`, { questionId }, [409]);

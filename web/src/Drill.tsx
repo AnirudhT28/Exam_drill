@@ -15,6 +15,8 @@ import { money, SpendLimit } from "./SpendLimit";
 
 /** About how long a question takes to prepare when none is ready, in seconds. */
 const USUAL_SECONDS = 30;
+/** How long the server may take to choose a question in a course with an angle map: DIAGNOSIS_HOLD_MS in server/src/drill/session.ts. */
+const CHOOSING_SECONDS = 15;
 const POLL_MS = 1000;
 const NBSP = " ";
 
@@ -327,17 +329,39 @@ function Answering({ api, block, helpNote, heading, entered, setEntered, onCommi
   );
 }
 
-function Preparing({ topic, sinceSeconds, heading }: { topic: string; sinceSeconds: number; heading: Heading }) {
+/**
+ * The wait for a question. With an angle map the server may still be choosing it, for CHOOSING_SECONDS at most, and the topic
+ * may change with the choice; which of the two it is doing is not told, and why it waits would be a cue.
+ */
+function Preparing({ topic, sinceSeconds, mapped, heading }: { topic: string; sinceSeconds: number; mapped: boolean; heading: Heading }) {
   const filledShare = Math.min(1, sinceSeconds / USUAL_SECONDS);
+  const track = <div className="track" aria-hidden="true"><span style={{ width: `${filledShare * 100}%` }} /></div>;
+  const soFar = sinceSeconds === 1 ? `1${NBSP}second` : `${sinceSeconds}${NBSP}seconds`;
+  if (mapped) {
+    return (
+      <>
+        <h1 className="runhead" ref={heading} tabIndex={-1}>Preparing your next question</h1>
+        <div className="waiting">
+          <p className="lead">It is likely to be on {topic}.</p>
+          <p className="explain">
+            Choosing it can take up to {CHOOSING_SECONDS} seconds. If none is ready, one is written and then solved a second time to
+            check the answer. It is shown only when both solutions agree. If they do not, it is thrown away.
+          </p>
+          {track}
+          <p className="timing">{soFar} so far on this step. Writing one usually takes about {USUAL_SECONDS}{NBSP}seconds.</p>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <h1 className="runhead" ref={heading} tabIndex={-1}>Next: {topic}</h1>
       <div className="waiting">
         <p className="lead">Writing a question on {topic}, then solving it a second time to check the answer.</p>
         <p className="explain">A question is shown only when both solutions agree. If they do not, it is thrown away.</p>
-        <div className="track" aria-hidden="true"><span style={{ width: `${filledShare * 100}%` }} /></div>
+        {track}
         <p className="timing">
-          {sinceSeconds === 1 ? `1${NBSP}second` : `${sinceSeconds}${NBSP}seconds`} so far. This usually takes about {USUAL_SECONDS}.
+          {soFar} so far. This usually takes about {USUAL_SECONDS}.
         </p>
       </div>
     </>
@@ -446,6 +470,8 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
   marking.current = screen.kind === "feedback" ? { questionId: screen.block.questionId, feedback: screen.feedback } : null;
   /** The question whose marking the student has asked to leave: it stays on the page until the next step is answered. */
   const leaving = useRef<number | null>(null);
+  /** The question whose Next was sent with its id. That is sent once: a second one could be answered first, and nothing be looked at. */
+  const explaining = useRef<number | null>(null);
   /** Whether the student is still at the marking of this question, so that what comes of it may be said or acted on there. */
   const at = (questionId: number) => alive.current && marking.current?.questionId === questionId && leaving.current !== questionId;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -477,7 +503,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
         break;
       case "preparing":
         // Announced once per wait, not on every poll.
-        if (preparing.current !== result.topic) say(`Writing a question on ${result.topic}…`);
+        if (preparing.current !== result.topic) say(course.mapped ? `Preparing your next question, likely on ${result.topic}…` : `Writing a question on ${result.topic}…`);
         preparing.current = result.topic;
         lastTopic.current = result.topic;
         setScreen({ kind: "preparing", topic: result.topic, sinceSeconds: result.sinceSeconds });
@@ -500,7 +526,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
         setScreen(result.state === "waiting" ? { kind: "waiting", until: result.until, changed: false } : { kind: "mastered", changed: false });
         break;
     }
-  }, [loadMap, say, notice, kept]);
+  }, [loadMap, say, notice, kept, course.mapped]);
 
   /** Shows what the server answered; the result, or null when it could not be had. */
   const request = useCallback(async (call: () => Promise<NextResult>): Promise<NextResult | null> => {
@@ -524,6 +550,15 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
     setProblem(null);
     setLimitStopped(false);
     void request(call);
+  };
+
+  /** Next question on the feedback; `questionId` when the mistakes named in it are to be used. */
+  const leave = (questionId?: number) => {
+    const here = marking.current?.questionId;
+    if (here !== undefined && explaining.current === here) return;
+    if (questionId === undefined) return moveOn();
+    explaining.current = questionId;
+    moveOn(() => api.next(course.id, questionId));
   };
 
   /** Typed answers, kept for the question being answered so they are there on coming back to it. */
@@ -650,25 +685,27 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
     void loadMap();
   };
 
-  const report = async () => {
-    if (screen.kind !== "feedback") return;
+  /** Whether the report was stored. */
+  const report = async (): Promise<boolean> => {
+    if (screen.kind !== "feedback") return false;
     const { questionId, parts } = screen.block;
     try {
       const { ok } = await api.report(course.id, questionId);
       if (!ok) {
         if (at(questionId)) setProblem("This question could not be reported. It may have been reported already.");
-        return;
+        return false;
       }
     } catch (error) {
       if (at(questionId)) setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
-      return;
+      return false;
     }
     // Even when the student has left: what was typed for a reported question must not come back.
     kept.delete(questionId);
     dropLines(keptLines, course.id, questionId, parts.map((p) => p.label));
-    if (!alive.current) return;
+    if (!alive.current) return true;
     void loadMap();
     if (at(questionId)) moveOn();
+    return true;
   };
 
   /**
@@ -797,7 +834,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
         <>
           <BlockHead api={api} block={screen.block} heading={heading} />
           <Feedback
-            block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()}
+            block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={leave} onReport={report}
             why={{ api, courseId: course.id, say, drafts: keptLines }}
           />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
@@ -807,7 +844,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
     case "preparing":
       body = (
         <>
-          <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} heading={heading} />
+          <Preparing topic={screen.topic} sinceSeconds={screen.sinceSeconds} mapped={course.mapped} heading={heading} />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
         </>
       );
@@ -879,7 +916,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
             <button type="button" className="sidetab" aria-pressed={side === "chat"} onClick={() => chooseSide("chat")}>Chat</button>
           </div>
           <SkillMap
-            map={map} failed={mapFailed} current={current} currentNote={screen.kind === "preparing" ? "being prepared" : "this question"}
+            map={map} failed={mapFailed} current={current} currentNote={screen.kind !== "preparing" ? "this question" : course.mapped ? "may be next" : "being prepared"}
             onFocus={(ids) => void changeFocus(ids)} focusProblem={focusProblem}
           />
           {onPage ? (
