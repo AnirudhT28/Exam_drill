@@ -38,7 +38,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 
 ### F1
 
-Lead checks at `cab7afc` passed typecheck and web build (existing chunk warning), with 768 passed, 2 skipped, 0 failed in 41 files. Independent review pending.
+Lead checks at `cab7afc` passed typecheck and web build (existing chunk warning), with 768 passed, 2 skipped, 0 failed in 41 files. Review confirmed all five marks with 0 Critical, 5 Important and 2 Minor findings.
 
 | Fake map measurement | Result |
 | --- | --- |
@@ -48,10 +48,23 @@ Lead checks at `cab7afc` passed typecheck and web build (existing chunk warning)
 | Requests | Pass, 6 on first run, 0 on unchanged rerun and after reopening |
 | Invalid input | Pass, 24 malformed or cyclic cases plus non-JSON and truncated replies, 0 partial maps stored |
 
+All seven findings are open for the F1 fix round.
+
+| No. | Severity | Reproduction or risk |
+| --- | --- | --- |
+| 1 | Important | A failing angle prevented viable siblings in 3 fresh sessions. |
+| 2 | Important | Selection could require a figure after all usable figures were exhausted, or omit the matching reference. |
+| 3 | Important | Replacing and rebuilding a map reused ids and misassigned 12/12 in-flight questions. |
+| 4 | Important | Reversing fixture topic order broke all 3 cross-type links. |
+| 5 | Important | With a $1.50 ceiling, 3 paid requests costing $0.36 in the fake run were discarded before the map could finish. |
+| 6 | Minor | Excluding one paper left 13/30 part assignments pointing off the active map. |
+| 7 | Minor | Reworded descriptions could retire angles without a warning. |
+
 F2 through F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
 1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
 2. Back-end — F1 map, migration and command, `e681121` and `cab7afc`. Checks passed.
-3. Reviewer — F1 review in progress.
+3. Reviewer — F1 marks confirmed. Five Important and two Minor findings routed to the back-end role.
+4. Back-end — F1 regression tests and fixes in progress.
