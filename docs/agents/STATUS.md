@@ -9,7 +9,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
 | F4 Selection | Done | `e1f1714..ebb02c3` |
 | F5 Progress | Done | `96a120f..9d3cece` |
-| F6 Screens | In progress | — |
+| F6 Screens | In progress | `546ea31..e33e9c3` |
 | F7 Simulation | Not started | — |
 | F8 Budgeted check | Not started | — |
 
@@ -47,7 +47,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Group near-identical wording conservatively to keep different signs, numbers and negations separate. Keep confidence on each counted diagnosis.
 - Reserve $0.04 for diagnosis with 4,000 output tokens maximum. Real cost and figure-based diagnosis are unmeasured.
 
-- Wait for self-marks and require explicit submission to avoid freezing empty lines by accident. Next stays available. Leaving the screen discards unsent explanation drafts.
+- Wait for self-marks and require explicit submission to avoid freezing empty lines by accident. Next stays available. F6 keeps unsent explanations in memory across navigation. A reload loses them.
 - On a lost response allow the page to rejoin the original request. A later self-mark in another tab can supply a line but cannot trigger a second paid diagnosis.
 
 - Require equal normalized descriptions for recurring mistakes. This protects differences in formulas and qualifiers but can undercount equivalent notation and paraphrases. The article “a” can still be confused with a variable.
@@ -174,7 +174,16 @@ Recheck. One Critical case remained after the first round. After declining a dia
 
 After any withdrawal, a skipped question suppresses quoted last reasons conservatively. Once neither the original diagnosis nor the skipped question carries a quote, identical wording from an unrelated angle can appear in history. That wording is no longer attributed to the skipped question.
 
-F6 through F8 have no measurements yet. Real-model work is outside this build.
+### F6
+
+Lead checks at `e33e9c3` passed typecheck, 1,259 tests in 55 files (2 skipped, 0 failed) and web build with the existing chunk warning. Review pending.
+
+- Diagnosis states 4/4 covered, including decline after reopening. Private text visible before commit 0 occurrences in the page, title, labels or live region.
+- The builder compared 17 legacy steps before and after F6 with 17 identical HTML, focus and title snapshots. This one-off comparison is not part of the suite. The initial map failure message introduced with F2 remains.
+- F2 Minor 5 and both F3 screen findings corrected. Newer map and focus results take priority. Drafts survive in-app navigation and the live region announces the cause without raw maths. Mapped chat and hint notes describe how help affects mastery.
+- Component coverage only. No real browser, phone layout, screen reader or focus checks. Demo mode omits diagnosis.
+
+F7 and F8 have no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
@@ -201,4 +210,5 @@ F6 through F8 have no measurements yet. Real-model work is outside this build.
 21. Front-end — F5 privacy contract and cross-window refresh `f356d5e`, 26 more tests.
 22. Reviewer — F5 prior objections 2–5 closed, one residual Critical case and one Minor limit.
 23. Back-end — F5 stored explanation fix `9d3cece`, nine regressions passed.
-24. Front-end — F6 screen integration and accessibility in progress.
+24. Front-end — F6 screen integration `1134e98` and `e33e9c3`, 30 new tests.
+25. Reviewer — F6 independent review in progress.
