@@ -141,15 +141,13 @@ describe("clock and strategies", () => {
 
   it("the previous scheduler retests a missed type after two blocks on other topics, then drops it", () => {
     const old = previousScheduler();
+    const topicOf = (id: number) => COURSE.find((a) => a.id === id)!.topicId;
     const first = old.next();
     old.committed(first, false);
-    const served = [old.next()];
-    old.committed(served[0]!, true);
-    served.push(old.next());
-    old.committed(served[1]!, true);
-    const topicOf = (id: number) => COURSE.find((a) => a.id === id)!.topicId;
     expect(first).toMatchObject({ retest: false, purpose: "first", difficulty: "exam" });
-    expect(served.every((s) => !s.retest && topicOf(s.angleId) !== topicOf(first.angleId))).toBe(true);
+    // Topics 1 and 2 have the same share and level, so they alternate, and the second block on another topic is the third after the miss.
+    const between = [0, 1, 2].map(() => { const b = old.next(); old.committed(b, true); return b; });
+    expect(between.map((b) => [topicOf(b.angleId), b.retest])).toEqual([[2, false], [1, false], [2, false]]);
     const back = old.next();
     expect(back).toMatchObject({ retest: true, purpose: "variation" });
     expect(COURSE.find((a) => a.id === back.angleId)!.typeId).toBe(COURSE.find((a) => a.id === first.angleId)!.typeId);

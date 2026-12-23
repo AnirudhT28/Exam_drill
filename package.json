@@ -11,6 +11,7 @@
     "export": "tsx server/src/cli.ts export",
     "gentest": "tsx server/src/cli.ts gentest",
     "ceiling": "tsx server/src/cli.ts ceiling",
+    "simulate": "tsx server/src/sim/simulate.ts",
     "dev": "vite web",
     "build:web": "vite build web"
   },

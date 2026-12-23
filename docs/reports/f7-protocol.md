@@ -55,3 +55,7 @@ The two cases that are not at 100% or 70%, or that go beyond the design ("always
 - With no weakness every student is the same, so 200 students are one observation for all but the random picker. With one deterministic weakness there are at most 36 different students. The counts are not evidence from 200 independent people.
 - In the fixture's longest chain the last angle has three prerequisites, and the selector asks for two right answers on each first. It cannot meet that angle before the 7th block on the topic, so mark 1 fails for students whose weakness is there.
 - The previous rules give a topic at level 4 or above a score of zero, and ties go to the lowest id. Once all topics are there, the third may never be served again. Runs that end this way are reported as not completed.
+
+## Changes after the freeze
+
+- Before the first full run, one unit test of the previous scheduler was corrected. It expected the two blocks after a miss in topic 1 to be on two other topics. Topics 1 and 2 have equal shares and levels, so the app's rule alternates them and the retest comes as the fourth block after the miss. The scheduler, the students, the cases and the marks did not change.
