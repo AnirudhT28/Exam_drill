@@ -7,7 +7,7 @@ import { Chat } from "./Chat";
 import type { LineDrafts } from "./Diagnosis";
 import { BlockHead } from "./Drill";
 import { Feedback, laterMarking, tally } from "./Feedback";
-import { focusOrder } from "./focusOrder";
+import { focusAnswered, focusOrder, storeFocus } from "./focusOrder";
 import { letter } from "./letters";
 import { MathText } from "./MathText";
 import { PrepareSet } from "./PrepareSet";
@@ -132,9 +132,9 @@ export function Questions({ api, course, onDrill, chatDrafts, lineDrafts }: {
   const [failed, setFailed] = useState(false);
   /** A done question read back, with when it was answered. */
   const [review, setReview] = useState<{ block: StudentBlock; feedback: FeedbackData; answered?: string | null } | null>(null);
-  /** The question read back, for a reply that may come once it is closed. */
-  const reading = useRef<number | null>(null);
-  reading.current = review?.block.questionId ?? null;
+  /** The question read back and its marking, for a reply that may come once it is closed. */
+  const reading = useRef<{ questionId: number; feedback: FeedbackData } | null>(null);
+  reading.current = review && { questionId: review.block.questionId, feedback: review.feedback };
   const [problem, setProblem] = useState<string | null>(null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -174,10 +174,14 @@ export function Questions({ api, course, onDrill, chatDrafts, lineDrafts }: {
   useEffect(() => {
     alive.current = true;
     void load();
+    // A change of focus asked for on a view the student has left may be stored after this list was read.
+    void focusAnswered(api, course.id)?.then(() => {
+      if (alive.current) void load();
+    });
     return () => {
       alive.current = false;
     };
-  }, [load]);
+  }, [api, course.id, load]);
 
   // While a question is being prepared, the list is fetched again every few seconds so it shows up; not while the tab is
   // hidden, and not while a done question is read back.
@@ -260,7 +264,7 @@ export function Questions({ api, course, onDrill, chatDrafts, lineDrafts }: {
     showFocus();
     setFocusProblem(null);
     try {
-      const stored = await api.setFocus(course.id, ids);
+      const stored = await storeFocus(api, course.id, ids);
       const newest = order.done(at, stored.focus);
       if (!alive.current) return;
       showFocus();
@@ -277,17 +281,25 @@ export function Questions({ api, course, onDrill, chatDrafts, lineDrafts }: {
     if (!review) return;
     const { questionId } = review.block;
     /** The reply may come after the student went back to the list, which it must not close again. */
-    const gone = () => !alive.current || reading.current !== questionId;
+    const here = () => (alive.current && reading.current?.questionId === questionId ? reading.current : null);
     const result = await api.selfMark(course.id, questionId, label, right);
-    if (gone()) return;
+    const now = here();
+    if (!now) {
+      // The list was read when the student went back to it, perhaps before the mark was stored.
+      if (alive.current && !reading.current) void load();
+      return;
+    }
     if (result.state === "marked") {
-      setReview((r) => r && { ...r, feedback: laterMarking(r.feedback, result.feedback) });
-      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(result.feedback)}`);
+      // Of two marks answered in the wrong order the later marking stays: the tally said is the one on the page.
+      const feedback = laterMarking(now.feedback, result.feedback);
+      reading.current = { questionId, feedback };
+      setReview((r) => r && { ...r, feedback: laterMarking(r.feedback, feedback) });
+      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(feedback)}`);
       return;
     }
     // Already marked, perhaps in another tab: the stored marking is read again.
     const stored = await api.open(course.id, questionId);
-    if (gone()) return;
+    if (!here()) return;
     if (stored.state === "done") setReview((r) => r && { ...r, block: stored.block, feedback: laterMarking(r.feedback, stored.feedback) });
     setProblem(`Part ${letter(label)} was already marked.`);
   };

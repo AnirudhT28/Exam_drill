@@ -1,6 +1,31 @@
+import type { Api } from "./api";
+
+/** The last change of focus not answered yet, by the API it goes through and by course. It outlives the view that asked for it. */
+const lastOut = new WeakMap<Pick<Api, "setFocus">, Map<number, Promise<void>>>();
+
+/** Resolves once every change of the course's focus asked for so far is answered; null when none is on its way. */
+export const focusAnswered = (api: Pick<Api, "setFocus">, courseId: number): Promise<void> | null => lastOut.get(api)?.get(courseId) ?? null;
+
 /**
- * Which focus to show while changes to it and reads that carry it are answered in any order. A change is shown at once and stands
- * until it is answered; of the changes stored, the one asked for last stands; and a read is believed only when it was asked for
+ * Stores the topics to drill, once the change asked for before it is answered: the server stores changes in the order they reach
+ * it, so two on their way at once could leave it with the older one.
+ */
+export function storeFocus(api: Pick<Api, "setFocus">, courseId: number, topicIds: number[]): ReturnType<Api["setFocus"]> {
+  const out = lastOut.get(api) ?? new Map<number, Promise<void>>();
+  lastOut.set(api, out);
+  const send = () => api.setFocus(courseId, topicIds);
+  const before = out.get(courseId);
+  const reply = before ? before.then(send) : send();
+  const answered: Promise<void> = reply.then(() => {}, () => {}).then(() => {
+    if (out.get(courseId) === answered) out.delete(courseId);
+  });
+  out.set(courseId, answered);
+  return reply;
+}
+
+/**
+ * Which focus to show while changes to it and reads that carry it are answered in any order. A change is shown at once, unless
+ * it is asked to wait, and stands until it is answered; of the changes stored, the one asked for last stands; and a read is believed only when it was asked for
  * with no change on its way, as the server may have answered it before storing one. `ask` numbers the requests in order.
  */
 export function focusOrder() {
@@ -18,10 +43,10 @@ export function focusOrder() {
     read(at: number, focus: number[]) {
       if (out === 0 && at > settled && at > stored.at) stored = { at, focus };
     },
-    /** A change is about to be asked for. */
-    want(focus: number[]): number {
-      wanted = { at: ask(), focus };
-      newest = wanted.at;
+    /** A change is about to be asked for. With `atOnce` false it is shown only once it is stored. */
+    want(focus: number[], atOnce = true): number {
+      newest = ask();
+      if (atOnce) wanted = { at: newest, focus };
       out += 1;
       return newest;
     },

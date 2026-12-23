@@ -441,9 +441,13 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
   const shownId = useRef<number | null>(null);
   const preparing = useRef<string | null>(null);
   const alive = useRef(true);
-  /** The question whose marking is on the page, for a reply that may come after the student went on. */
-  const marking = useRef<number | null>(null);
-  marking.current = screen.kind === "feedback" ? screen.block.questionId : null;
+  /** The marking on the page and its question, for a reply that may come after the student went on. */
+  const marking = useRef<{ questionId: number; feedback: FeedbackData } | null>(null);
+  marking.current = screen.kind === "feedback" ? { questionId: screen.block.questionId, feedback: screen.feedback } : null;
+  /** The question whose marking the student has asked to leave: it stays on the page until the next step is answered. */
+  const leaving = useRef<number | null>(null);
+  /** Whether the student is still at the marking of this question, so that what comes of it may be said or acted on there. */
+  const at = (questionId: number) => alive.current && marking.current?.questionId === questionId && leaving.current !== questionId;
   const heading = useRef<HTMLHeadingElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
 
@@ -516,6 +520,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
 
   /** A step the student asked for: the notes of the last screen go. */
   const moveOn = (call: () => Promise<NextResult> = () => api.next(course.id)) => {
+    leaving.current = marking.current?.questionId ?? null;
     setProblem(null);
     setLimitStopped(false);
     void request(call);
@@ -622,15 +627,18 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
     const { block } = screen;
     const result = await api.selfMark(course.id, block.questionId, label, right);
     if (!alive.current) return;
-    if (marking.current !== block.questionId) return void loadMap();
+    if (marking.current?.questionId !== block.questionId) return void loadMap();
     let feedback: FeedbackData;
     if (result.state === "marked") {
-      feedback = result.feedback;
+      // Of two marks answered in the wrong order the later marking stays: the tally said is the one on the page.
+      feedback = laterMarking(marking.current.feedback, result.feedback);
+      marking.current = { questionId: block.questionId, feedback };
       say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(feedback)}`);
     } else {
+      if (!at(block.questionId)) return void loadMap();
       // Already marked, perhaps in another tab: the stored feedback comes back from a repeated commit.
       const stored = await api.commit(course.id, block.questionId, answersFor(block, entered));
-      if (!alive.current || marking.current !== block.questionId) return;
+      if (!at(block.questionId)) return;
       if (stored.state !== "marked") {
         if (stored.state === "not current") await closedElsewhere();
         return;
@@ -644,20 +652,23 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
 
   const report = async () => {
     if (screen.kind !== "feedback") return;
+    const { questionId, parts } = screen.block;
     try {
-      const { ok } = await api.report(course.id, screen.block.questionId);
+      const { ok } = await api.report(course.id, questionId);
       if (!ok) {
-        setProblem("This question could not be reported. It may have been reported already.");
+        if (at(questionId)) setProblem("This question could not be reported. It may have been reported already.");
         return;
       }
     } catch (error) {
-      setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
+      if (at(questionId)) setProblem(error instanceof ApiError ? `${SERVER_ERROR} The report was not saved; try again.` : "The report could not be sent. Try again.");
       return;
     }
-    kept.delete(screen.block.questionId);
-    dropLines(keptLines, course.id, screen.block.questionId, screen.block.parts.map((p) => p.label));
+    // Even when the student has left: what was typed for a reported question must not come back.
+    kept.delete(questionId);
+    dropLines(keptLines, course.id, questionId, parts.map((p) => p.label));
+    if (!alive.current) return;
     void loadMap();
-    moveOn();
+    if (at(questionId)) moveOn();
   };
 
   /**

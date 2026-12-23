@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api, CourseMap, Spend } from "./api";
-import { focusOrder } from "./focusOrder";
+import { focusAnswered, focusOrder, storeFocus } from "./focusOrder";
 
 /** What came of a change of focus. `newest`: no later change was asked for, so this is the one to tell the student of. */
 export type FocusChange = { saved: boolean; newest: boolean; topics: number };
@@ -17,6 +17,8 @@ export function useCourseMap(api: Api, courseId: number) {
   const shown = useRef<CourseMap | null>(null);
   const topicsAt = useRef(0);
   const spendAt = useRef(0);
+  /** The newest spend told, which may come before there is a map to show it in. */
+  const spend = useRef<Spend | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -40,10 +42,9 @@ export function useCourseMap(api: Api, courseId: number) {
     }
     if (at > spendAt.current) {
       spendAt.current = at;
-      next.spentThisMonth = reply.spentThisMonth;
-      next.ceiling = reply.ceiling;
+      spend.current = { spentThisMonth: reply.spentThisMonth, ceiling: reply.ceiling };
     }
-    put(next);
+    put({ ...next, ...spend.current });
   }, [put]);
 
   /** Reads it again. Returns the map as it then is, or null when it could not be read. */
@@ -60,12 +61,19 @@ export function useCourseMap(api: Api, courseId: number) {
     }
   }, [api, courseId, order, take]);
 
+  // A change asked for on a view the student has left may be stored after this view's first read.
+  useEffect(() => {
+    void focusAnswered(api, courseId)?.then(() => {
+      if (alive.current) void load();
+    });
+  }, [api, courseId, load]);
+
   /** Stores the topics to drill. They are shown at once, unless `atOnce` is false, and as they were when the change is not stored. */
   const changeFocus = async (topicIds: number[], atOnce = true): Promise<FocusChange> => {
-    const at = order.want(topicIds);
+    const at = order.want(topicIds, atOnce);
     if (atOnce) put(shown.current);
     try {
-      const reply = await api.setFocus(courseId, topicIds);
+      const reply = await storeFocus(api, courseId, topicIds);
       const newest = order.done(at, reply.focus);
       take(reply, at);
       return { saved: true, newest, topics: reply.focus.length };
@@ -77,9 +85,10 @@ export function useCourseMap(api: Api, courseId: number) {
   };
 
   /** The spend as another request has just told it. */
-  const spent = (spend: Spend) => {
+  const spent = ({ spentThisMonth, ceiling }: Spend) => {
     spendAt.current = order.ask();
-    if (shown.current) put({ ...shown.current, ...spend });
+    spend.current = { spentThisMonth, ceiling };
+    if (shown.current) put({ ...shown.current, ...spend.current });
   };
 
   return { map, failed, load, changeFocus, spent };

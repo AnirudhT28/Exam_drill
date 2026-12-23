@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Course, Diagnosis, DiagnosisResult, Feedback, NextResult, StudentBlock } from "../src/api";
 import { App } from "../src/App";
-import { block, fakeApi, feedback, hintedBlock, mappedCourse, rungs, why, withWhy } from "./fixtures";
+import { block, course, fakeApi, feedback, hintedBlock, mappedCourse, rungs, why, withWhy } from "./fixtures";
 
 /* The screens of a course with an angle map, joined up: the drill, the marking, the questions, the set and the mistakes. */
 
@@ -260,6 +260,19 @@ describe("what is read out", () => {
     expect(live()).toBe("Hint 3 for part (a) has a formula. It is under the part’s answer.");
     await user.type(screen.getByLabelText("Your message"), "What?{Enter}");
     await waitFor(() => expect(live()).toBe("The chat replied. The reply has a formula and is in the chat."));
+  });
+});
+
+describe("what is read out in a course without an angle map", () => {
+  it("a hint or a chat reply with a formula is read out whole, as before", async () => {
+    const api = fakeApi([{ state: "block", block: hintedBlock }]);
+    const user = open(api, [course]);
+    await user.click(await screen.findByRole("button", { name: /hint for \(a\)/i }));
+    await user.click(button(/hint for \(a\)/i));
+    await user.click(button(/hint for \(a\)/i));
+    expect(live()).toBe(`Hint 3 for part (a): ${rungs.a![2]}`);
+    await user.type(screen.getByLabelText("Your message"), "What?{Enter}");
+    await waitFor(() => expect(live()).toBe("The chat replied: A flux is $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$."));
   });
 });
 
