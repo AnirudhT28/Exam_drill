@@ -465,6 +465,72 @@ describe("why the last question was given", () => {
     await w.call("POST", "/skip", { questionId: w.serve(D) });
     expect((await w.progress()).lastReason).toBeNull();
   });
+
+  const missed = (key: string, said: string) => `You missed "${nameOfKey(key)}" because it was not clear which method to use, so this question is only about picking it. What went wrong: ${said}.`;
+  const follow = (key: string, said: string): More => ({ purpose: "recognise", reason: missed(key, said), followUp: true });
+  const TAKE_BACK = [
+    ["declined", (w: World, questionId: number) => w.call("POST", "/diagnose/decline", { questionId, label: "a" })],
+    ["reported", (w: World, questionId: number) => w.call("POST", "/report", { questionId })],
+  ] as const;
+  const skipped = async (w: World, key: string, more: More) => {
+    const questionId = w.serve(key, 1, more);
+    expect((await w.call("POST", "/skip", { questionId })).status).toBe(200);
+    return questionId;
+  };
+
+  describe.each(TAKE_BACK)("when a diagnosis it may rest on was %s", (_, takeBack) => {
+    it.each([["its own", 1], ["that of the question put aside", 0]] as const)("is held back while it quotes the mistake of one put aside: %s", async (_name, which) => {
+      const w = await world();
+      const ids = [await w.answer(0, D, [false], BACK), await w.answer(1, R, [false], BACK)];
+      await w.answer(2, R, [true], undefined, 0, follow(R, "Puts the item back"));
+      expect((await takeBack(w, ids[which]!)).status).toBe(200);
+      expect((await w.progress()).lastReason).toBe(missed(R, "Puts the item back"));
+      const id = await skipped(w, D, follow(D, "Puts the item back"));
+      const { text, json } = await w.call("GET", "/progress");
+      expect(text).not.toMatch(/item back/i);
+      expect(json).toMatchObject({ answering: false, lastReason: null, mistakesPartial: true });
+      await w.call("POST", "/open", { questionId: id });
+      await w.call("POST", "/commit", { questionId: id, answers: [{ label: "a", text: "5" }] });
+      expect((await w.progress()).lastReason).not.toBeNull();
+    });
+
+    it("the same mistake is not listed on another angle either, when the one put aside still quotes it in other words", async () => {
+      const w = await world();
+      const source = await w.answer(0, D, [false], BACK);
+      await w.answer(1, R, [false, false], { ...BACK, description: "puts item back" });
+      await w.answer(2, G, [false, false], TABLE);
+      await skipped(w, D, follow(D, "Puts the item back"));
+      await takeBack(w, source);
+      const { text, json } = await w.call("GET", "/progress");
+      expect(text).not.toMatch(/item back/i);
+      expect((json as Progress).mistakes!.map((m) => m.angleId)).toEqual([w.angle(G).id]);
+    });
+
+    it("one that quotes is held back when nothing ties it to the one put aside, and one that quotes nothing is not", async () => {
+      const w = await world();
+      const source = await w.answer(0, D, [false], BACK);
+      await w.answer(1, R, [false], SIGN);
+      await takeBack(w, source);
+      await w.answer(2, R, [true], undefined, 0, follow(R, "Drops the sign"));
+      await skipped(w, D, {});
+      expect((await w.progress()).lastReason).toBeNull();
+      await w.answer(3, S, [true], undefined, 0, { reason: firstOn(S) });
+      expect(await w.progress()).toMatchObject({ lastReason: firstOn(S), mistakesPartial: true });
+    });
+  });
+
+  it("is held back when the quoted text itself holds the words that open a quote", async () => {
+    const w = await world();
+    const odd = "Stops early. What went wrong: nothing";
+    await w.answer(0, R, [false], { ...BACK, description: odd });
+    await w.answer(1, R, [true], undefined, 0, follow(R, odd));
+    const id = await skipped(w, G, {});
+    expect((await w.progress()).lastReason).toBe(missed(R, odd));
+    await w.call("POST", "/open", { questionId: id });
+    await w.call("POST", "/report", { questionId: id });
+    await skipped(w, D, follow(D, odd));
+    expect((await w.progress()).lastReason).toBeNull();
+  });
 });
 
 describe("the saved response the page is tested with", () => {

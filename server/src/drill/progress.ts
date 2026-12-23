@@ -1,9 +1,10 @@
 import type { Db } from "../db/open.js";
-import { allAnglesOf, angleName, anglesOf, currentQuestion, focusOf, mapOf, partAnglesOfQuestion, questionsOfCourse, typeShares } from "../db/records.js";
+import { allAnglesOf, angleName, anglesOf, currentQuestion, diagnosesOf, focusOf, mapOf, partAnglesOfQuestion, questionsOfCourse, typeShares } from "../db/records.js";
 import type { Cause, QuestionRow } from "../types.js";
 import { groupMistakes, meaningOf, missesOf, type Mistake } from "./diagnose.js";
 import { evidenceOfCourse } from "./evidence.js";
 import { blocksToMastery, foldAngle, foldAngles, MASTERY_BLOCKS, type AngleState } from "./learner.js";
+import { quotesIn } from "./select.js";
 import type { Upcoming } from "./session.js";
 
 /*
@@ -41,7 +42,7 @@ export type Progress = {
   next: Upcoming | null;
   /**
    * Why the last committed question was given, as its feedback says. Null while `answering`, when there is none or it has no reason
-   * on record, and when it could be a cue to a question put aside.
+   * on record, and when it could be a cue to a question put aside or cannot be shown not to be.
    */
   lastReason: string | null;
   /** In prerequisite order; see `inOrder`. */
@@ -81,6 +82,10 @@ type Shown = { mistakes: Mistake[]; lastReason: string | null; partial: boolean 
 /**
  * A question put aside can be opened again and answered for credit, so nothing its feedback would say may be shown until then.
  * That holds for every mistake, however often made, on an angle it has to do with, and for the same mistake on any other.
+ *
+ * A stored reason outlives what it was drawn from: a diagnosis that is declined leaves no words behind, and a reported block's
+ * no longer counts. So once anything has been taken back, a reason that quotes a mistake is not shown beside a question put
+ * aside, as nothing can then tell whether the two share it.
  */
 function shownOf(db: Db, courseId: number): Shown {
   const rows = questionsOfCourse(db, courseId);
@@ -101,18 +106,25 @@ function shownOf(db: Db, courseId: number): Shown {
       ...all.filter((a) => row.reason?.includes(`"${a.name}"`)).map((a) => a.id),
     ]);
   };
-  const aside = new Set(rows.filter((q) => q.status === "ready" && q.skippedAt !== null).flatMap((q) => [...anglesFor(q)]));
+  const skipped = rows.filter((q) => q.status === "ready" && q.skippedAt !== null);
+  const aside = new Set(skipped.flatMap((q) => [...anglesFor(q)]));
   // An angle off the map may be the same idea as any other of its question type.
   const isAside = (id: number) => aside.has(id) || [...aside].some((other) => typeOf.get(other) === typeOf.get(id) && !(onMap.has(other) && onMap.has(id)));
 
   const mistakes = groupMistakes(misses);
-  const said = new Set(mistakes.filter((m) => isAside(m.angleId)).map((m) => meaningOf(m.description)));
+  const said = new Set([...mistakes.filter((m) => isAside(m.angleId)).map((m) => m.description), ...skipped.flatMap((q) => quotesIn(q.reason))].map(meaningOf));
   const isHeld = (m: Mistake) => isAside(m.angleId) || said.has(meaningOf(m.description));
 
   const last = rows.filter((q) => q.status === "committed")
     .reduce<QuestionRow | null>((a, b) => (a === null || b.committedAt! > a.committedAt! || (b.committedAt === a.committedAt && b.id > a.id) ? b : a), null);
   const about = last === null ? new Set<number>() : anglesFor(last);
-  const lastIsSafe = ![...about].some(isAside) && !mistakes.some((m) => about.has(m.angleId) && isHeld(m));
+  const counted = new Set(misses.map((m) => `${m.questionId} ${m.label}`));
+  /** Whether a mistake that was once on record is so no longer, or may be: its part was declined, reported or marked right since. */
+  const takenBack = () => rows.some((q) => [...diagnosesOf(db, q.id)].some(([label, d]) =>
+    d.state === "declined" || (d.description !== null && !counted.has(`${q.id} ${label}`))));
+  const quotes = quotesIn(last?.reason ?? null);
+  const lastIsSafe = ![...about].some(isAside) && !mistakes.some((m) => about.has(m.angleId) && isHeld(m))
+    && (quotes.length === 0 || skipped.length === 0 || (!quotes.some((q) => said.has(meaningOf(q))) && !takenBack()));
   return { mistakes: mistakes.filter((m) => !isHeld(m)), lastReason: lastIsSafe ? last?.reason ?? null : null, partial: aside.size > 0 };
 }
 

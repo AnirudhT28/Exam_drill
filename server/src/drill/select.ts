@@ -135,7 +135,15 @@ function pastOf(angleId: number, history: HistoryBlock[], causes: Map<string, Se
   return past;
 }
 
-const quoted = (description: string | null) => (description === null ? "" : ` What went wrong: ${description.replace(/\.$/, "")}.`);
+/** Comes before the student's mistake in a reason, which always ends with it. No reason quotes a mistake without this. */
+const QUOTE = " What went wrong: ";
+const quoted = (description: string | null) => (description === null ? "" : `${QUOTE}${description.replace(/\.$/, "")}.`);
+
+/**
+ * What a stored reason may quote: all that follows each `QUOTE` in it. A name or a mistake can hold those words too, so more
+ * than one may come back, but what was quoted is always among them. Empty only when the reason quotes nothing.
+ */
+export const quotesIn = (reason: string | null): string[] => (reason ?? "").split(QUOTE).slice(1).map((_, i, rest) => rest.slice(i).join(QUOTE));
 
 /** Lexicographic. */
 function compareKeys(a: number[], b: number[]): number {
