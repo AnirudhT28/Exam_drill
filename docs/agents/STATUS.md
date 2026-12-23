@@ -11,7 +11,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F5 Progress | Done | `96a120f..9d3cece` |
 | F6 Screens | Done | `546ea31..3cd3339` |
 | F7 Simulation | Parked | `81e7c8c..e38faaa` |
-| F8 Budgeted check | In progress | `61adf0e..ba418e1` so far |
+| F8 Budgeted check | In review | `61adf0e..efa2f77` |
 
 ## Decisions
 
@@ -101,7 +101,7 @@ All seven findings closed. Lead checks at `00e5813` passed typecheck, 795 tests 
 
 ### F2
 
-Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 failed) and web build with the usual chunk warning. Review confirmed the marks with 0 Critical, 0 Important and 5 Minor findings. The 10 new component tests cover counts, legacy display, refresh and loading states. No browser checks. Phone layout, overlapping responses and long-history performance are unverified.
+Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 failed) and web build with the usual chunk warning. Review confirmed the marks with 0 Critical, 0 Important and 5 Minor findings. The 10 new component tests cover counts, legacy display, refresh and loading states. No browser checks. Phone layout and long-history performance are unverified. F6 later tested overlapping responses.
 
 | Measurement | Server result |
 | --- | --- |
@@ -114,10 +114,10 @@ Lead checks at `7ad47f8` passed typecheck, 836 tests in 45 files (2 skipped, 0 f
 F2 review, all Minor
 
 1. Accepted limit. Chat on another committed block might help with the current question. Count chat on the block being answered because unrelated review should not remove credit.
-2. F4 to avoid automatic selection of ready blocks whose old angle has retired. Manual review of old blocks retains their original assignments.
-3. F4 to test evidence across different part angles.
-4. F4 to test a non-default purpose carried into evidence.
-5. F6 to guard against a stale map read overwriting a later one.
+2. F4 now avoids automatic selection of ready blocks whose old angle has retired. Manual review of old blocks retains their original assignments.
+3. F4 tested evidence across different part angles.
+4. F4 tested a non-default purpose carried into evidence.
+5. F6 now guards against a stale map read overwriting a later one.
 
 ### F3
 
@@ -133,7 +133,7 @@ Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped,
 F3 review
 
 - Important, recurrence mark failed on all 5 counterexamples. Four pairs of distinct formulas or inequalities merged into 1 group of 2 each. Three circle descriptions yielded 1 or 2 groups depending on order. Closed by `2e9ec36`. All 5 cases now separate. All 6 circle permutations give three singletons. All 120 five-item permutations give counts of 1, 2 and 2. Lead checks passed typecheck, 951 tests (2 skipped, 0 failed) and web build with the chunk warning.
-- Minor, F6 to preserve unsent drafts through navigation and avoid announcing raw TeX in the live region.
+- Both Minor issues closed in F6. Navigation preserves unsent drafts and the live region omits raw TeX.
 
 ### F4
 
@@ -274,8 +274,20 @@ Initial single-attempt fake check at `c346eeb` made 44 calls. It matched 30/30 p
 - Keep the database in memory so an interrupted check leaves no course behind.
 - Use the hand-written map for diagnosis and writing so a bad generated map cannot distort those measurements.
 - Reserve worst-case spend before each send and stop on uncertain charges. Input estimates count bytes plus 2,000 tokens for service overhead.
-- Give this command its own single-attempt transport. Allowing the normal two automatic retries would reserve $7.20 for the map alone, exceeding the $4 available after the app reserve. The initial command therefore refuses a live run at $5.
+- Give this command its own single-attempt transport. Allowing the normal two automatic retries would reserve $7.20 for the map alone, exceeding the $4 available after the app reserve. The initial command refused a $5 run. With one attempt the map reserves $2.40 and passes preflight.
 - Disable SDK retries and redirects only for this check. The 19 transport tests use an in-memory network substitute. The guard cannot see a Node fetch resend on HTTP 421 or a proxy resend, so the actual service charge remains unverified.
+
+Lead checks at `efa2f77` passed typecheck, 1,391 tests in 60 files (2 skipped, 0 failed) and web build with the existing chunk warning. The lead also ran the CLI with the key explicitly removed and a fresh destination. It returned 1 and created no output. No live requests were made.
+
+| Fake command case | Posts | Exit | Result |
+| --- | --- | --- | --- |
+| $5, ordinary replies | 44 | 0 | Complete, $1.232 of invented usage |
+| $5, request 7 returns 500 and asks for a retry | 7 | 2 | Partial, $0.168 known and $0.272 reserved in total |
+| $5, maximum-size replies | 23 | 2 | Partial, stopped at $4.000 during diagnosis |
+| $2, insufficient room for the map | 0 | 1 | Refused |
+| $5, no key | 0 | 1 | Refused |
+
+A $5 run can end before it writes any blocks. A new run starts over and spends again. The output caps are 16,000 tokens for map, write and verify, 4,000 for diagnosis and 2,000 for the judge.
 
 ## Run log
 
@@ -310,4 +322,5 @@ Initial single-attempt fake check at `c346eeb` made 44 calls. It matched 30/30 p
 29. Quality — F7 baseline corrected at `d34c7cd` and `e38faaa`. Marks 1 and 2a still fail.
 30. Quality — F8 cases and command `4cf548a` and `c346eeb`. 38 new tests. Identified a retry budget problem.
 31. Back-end — F8 single-attempt transport `ba418e1`. 19 mocked tests passed with the installed SDK.
-32. Quality — Connect the transport to the F8 command and exercise its actual configuration with fakes. In progress.
+32. Quality — F8 CLI uses the single-attempt transport at `efa2f77`. Five new entry tests.
+33. Reviewer — F8 independent command and budget review in progress.
