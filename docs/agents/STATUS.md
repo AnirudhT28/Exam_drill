@@ -8,8 +8,8 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
 | F4 Selection | Done | `e1f1714..ebb02c3` |
-| F5 Progress | In progress | `96a120f..f356d5e` |
-| F6 Screens | Not started | — |
+| F5 Progress | Done | `96a120f..9d3cece` |
+| F6 Screens | In progress | — |
 | F7 Simulation | Not started | — |
 | F8 Budgeted check | Not started | — |
 
@@ -158,7 +158,7 @@ Lead checks at `ff21f0d` passed typecheck, 1,178 tests across 52 files (2 skippe
 - Both views rendered in component tests for all 3 sizes and legacy cases. The scripted page showed 1/12 mastered and a lower bound of 21. The 200-angle case showed 400. The UI calls a block a question.
 - A progress window left visible next to a drill window could retain an earlier recommendation. Same-origin mitigation implemented. Links for a newly mapped course appear on reload.
 
-F5 review, findings 2–5 independently closed, one remaining case for finding 1
+F5 review, findings 2–5 independently closed and finding 1 closed in the second fix round
 
 1. Critical. After a skip, progress disclosed the same reason and named mistake as later feedback on reopening.
 2. Important. Progress revealed the next reason before that block was served. Give precedence to F4 privacy. Show a generic upcoming question or follow-up and explain only the last committed block when safe.
@@ -170,7 +170,9 @@ Server fix `8b5cc61` covers skip → progress → reopen with three focus config
 
 Page fix `f356d5e` uses the server-checked fixture, shows a generic preview and a separate last explanation, and clears cues on same-origin window changes. Separate browsers or different hosts refresh on focus only. Real window focus is untested. Lead rerun passed typecheck, 1,220 tests in 53 files (2 skipped, 0 failed) and web build with a chunk warning.
 
-Recheck. One Critical case remains. After declining a diagnosis, the last committed reason can still quote an identical mistake from a skipped question on another angle. Second fix round underway. One Minor limitation accepted. A skipped question with an excluded figure may hide history until reported or opened, because restoring the figure would make it answerable again.
+Recheck. One Critical case remained after the first round. After declining a diagnosis, the last committed reason can still quote an identical mistake from a skipped question on another angle. The second fix `9d3cece` closed this with 9/9 new regression tests, including declines and reports on both sides. Lead rerun passed typecheck, 1,229 tests in 53 files (2 skipped, 0 failed) and web build with a chunk warning. One Minor limitation accepted. A skipped question with an excluded figure may hide history until reported or opened, because restoring the figure would make it answerable again.
+
+After any withdrawal, a skipped question suppresses quoted last reasons conservatively. Once neither the original diagnosis nor the skipped question carries a quote, identical wording from an unrelated angle can appear in history. That wording is no longer attributed to the skipped question.
 
 F6 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -198,4 +200,5 @@ F6 through F8 have no measurements yet. Real-model work is outside this build.
 20. Back-end — F5 privacy and ceiling fixes `8b5cc61`, 16 more tests.
 21. Front-end — F5 privacy contract and cross-window refresh `f356d5e`, 26 more tests.
 22. Reviewer — F5 prior objections 2–5 closed, one residual Critical case and one Minor limit.
-23. Back-end — F5 stored explanation fix in progress.
+23. Back-end — F5 stored explanation fix `9d3cece`, nine regressions passed.
+24. Front-end — F6 screen integration and accessibility in progress.
