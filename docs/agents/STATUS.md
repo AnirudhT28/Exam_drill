@@ -103,7 +103,7 @@ F2 review, all Minor
 
 ### F3
 
-Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped, 0 failed) and web build with a chunk-size warning. Independent review pending. The 35 new page tests cover all six causes, wait, decline, late replies, self-marking and reopening. No browser checks.
+Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped, 0 failed) and web build with a chunk-size warning. The reviewer found 0 Critical, 1 Important and 2 Minor issues. The 35 new page tests cover all six causes, wait, decline, late replies, self-marking and reopening. No browser checks.
 
 | Measurement | Server result |
 | --- | --- |
@@ -111,6 +111,11 @@ Lead checks at `fc29dac` passed typecheck, 918 tests across 47 files (2 skipped,
 | Failure | 15 failure cases retain the commit and store unknown, including 12 malformed replies. |
 | Student text | 1 adversarial line including forged tags, whitespace, NUL and a lone surrogate round-trips exactly. 0 changes to grades, evidence or levels. |
 | Recurrence | 2 matching missed parts submitted twice each count as 2. Reporting 1 leaves 1. Reopening adds 0. |
+
+F3 review
+
+- Important, recurrence mark failed on all 5 counterexamples. Four pairs of distinct formulas or inequalities merged into 1 group of 2 each. Three circle descriptions yielded 1 or 2 groups depending on order. Fix in progress.
+- Minor, F6 to preserve unsent drafts through navigation and avoid announcing raw TeX in the live region.
 
 F4 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -125,4 +130,5 @@ F4 through F8 have no measurements yet. Real-model work is outside this build.
 7. Reviewer — F2 passed. Five Minor findings recorded above.
 8. Back-end — F3 diagnosis and storage, `af2bc48` and `a58ed54`. 47 new server tests.
 9. Front-end — F3 feedback and component tests, `568f3f1` and `fc29dac`.
-10. Reviewer — F3 independent review in progress.
+10. Reviewer — F3 identified five false merges and two screen issues.
+11. Back-end — F3 recurring mistake fix in progress.
