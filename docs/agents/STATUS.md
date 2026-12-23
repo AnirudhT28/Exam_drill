@@ -289,6 +289,12 @@ Lead checks at `efa2f77` passed typecheck, 1,391 tests in 60 files (2 skipped, 0
 
 A $5 run can end before it writes any blocks. A new run starts over and spends again. The output caps are 16,000 tokens for map, write and verify, 4,000 for diagnosis and 2,000 for the judge.
 
+Independent review confirmed both build marks with 0 Critical, 2 Important and 4 Minor findings. All six are with the quality role.
+
+- Important 1. On request 6 the last saved report showed $0 with $0.140 already charged in the fake run plus a pending request. On request 38 it showed $0.980 with $1.036 already charged. Save the reservation before sending and record replies and attempts as they arrive.
+- Important 2. Each group of four candidate mistakes includes two on the correct angle. A judge that recognizes the angle alone can guess correctly half the time. Record that comparison and distinguish a wrong guess on the same angle.
+- Minor. Explain repeat spending and the useful minimum budget, test failed status and database cleanup, and replace files atomically to avoid truncation on interruption.
+
 ## Run log
 
 1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
@@ -323,4 +329,5 @@ A $5 run can end before it writes any blocks. A new run starts over and spends a
 30. Quality — F8 cases and command `4cf548a` and `c346eeb`. 38 new tests. Identified a retry budget problem.
 31. Back-end — F8 single-attempt transport `ba418e1`. 19 mocked tests passed with the installed SDK.
 32. Quality — F8 CLI uses the single-attempt transport at `efa2f77`. Five new entry tests.
-33. Reviewer — F8 independent command and budget review in progress.
+33. Reviewer — F8 build marks confirmed. Two Important and four Minor issues in reporting, usage and failure coverage.
+34. Quality — F8 report persistence and interpretation fixes in progress.
