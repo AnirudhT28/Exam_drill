@@ -8,7 +8,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F2 Learner record | Done | `c984bd6..7ad47f8` |
 | F3 Diagnosis | Done | `9b03781..2e9ec36` |
 | F4 Selection | Done | `e1f1714..ebb02c3` |
-| F5 Progress | In progress | `96a120f..4a8cda0` |
+| F5 Progress | In progress | `96a120f..ff21f0d` |
 | F6 Screens | Not started | — |
 | F7 Simulation | Not started | — |
 | F8 Budgeted check | Not started | — |
@@ -149,11 +149,14 @@ Fixes in `3cdfbcb` and `ebb02c3` let both early-miss and early-help histories se
 
 ### F5
 
-Server measurements at `4a8cda0`. Page checks and review pending.
+Lead checks at `ff21f0d` passed typecheck, 1,178 tests across 52 files (2 skipped, 0 failed) and web build with a chunk warning. Review pending.
 
 - 10 scripted blocks produced 1/12 mastered, matching the independent tally and F2 totals. Two recurring mistakes had counts of 3 and 2.
 - Lower bounds matched 3/3 hand calculations. Fresh 12 × 2 = 24, mixed 10 × 2 + 1 = 21, mastered 0. A fresh course completed in 24 two-part blocks.
 - Response cases covered 0 angles, 6 fallback rows and 200 mapped angles (400-block lower bound). All 48 combinations of 12 served angles and 4 purposes returned identical progress. A 60-step walk matched the subsequent drill choices.
+
+- Both views rendered in component tests for all 3 sizes and legacy cases. The scripted page showed 1/12 mastered and a lower bound of 21. The 200-angle case showed 400. The UI calls a block a question.
+- A progress window left visible next to a drill window could retain an earlier recommendation. Review and mitigation pending. Links for a newly mapped course appear on reload.
 
 F6 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -176,4 +179,5 @@ F6 through F8 have no measurements yet. Real-model work is outside this build.
 15. Reviewer — F4 marks confirmed with seven findings.
 16. Back-end — F4 review fixes and 23 more tests through `ebb02c3`.
 17. Back-end — F5 progress endpoint `4a8cda0`, 31 tests passed.
-18. Front-end — F5 set and mistakes views in progress.
+18. Front-end — F5 set and mistakes views `ff21f0d`, 39 component tests.
+19. Reviewer — F5 independent review in progress.
