@@ -51,7 +51,7 @@ export type Target = {
   followUp: boolean;
   owed: Owed | null;
 };
-/** `waiting`: all that is left waits for its recheck, the first at `until`. `unavailable`: what is left has no material. */
+/** `waiting`: all that is left waits for its recheck, the first at `until`. `unavailable`: something left to do now has no material. */
 export type Idle = { kind: "idle"; why: "waiting" | "mastered" | "unavailable"; until: Date | null };
 export type Choice = ({ kind: "target" } & Target) | Idle;
 
@@ -190,7 +190,12 @@ function survey(input: SelectorInput): Survey {
     return first;
   };
 
-  const known = (id: number) => recordOf(id).state === "mastered" || recordOf(id).probablyKnown;
+  /**
+   * Whether the angles that need this one can go on: it is mastered, or has two right attempts without help since the last
+   * miss. That is as much as "probably known" shows, but counts after a miss or help too, so that recovering from one does
+   * not hold them up until the recheck. It is a rule about order only: the angle's own state and mastery are as they were.
+   */
+  const known = (id: number) => recordOf(id).state === "mastered" || recordOf(id).successes >= MASTERY_SUCCESSES - 1;
   /** Whether an angle needed first is still to be learned. One that cannot be given is looked through to what it needs itself. */
   const isUnready = (angle: SelectorAngle, seen = new Set([angle.id])): boolean => angle.requires.some((id) => {
     const needed = onMap.get(id);
@@ -262,7 +267,13 @@ function survey(input: SelectorInput): Survey {
   const taken = new Set<number>();
   const targets = found.map((f) => f.target).filter((t) => !taken.has(t.angleId) && taken.add(t.angleId));
   const mastered = wanted.length > 0 && wanted.every((a) => recordOf(a.id).state === "mastered");
-  return { targets, idle: { kind: "idle", why: until !== null ? "waiting" : mastered ? "mastered" : "unavailable", until: until === null ? null : new Date(until) } };
+  /** Whether there is something to do on the angle now: it is not mastered, and not merely waiting for its recheck. */
+  const outstanding = ({ id }: SelectorAngle) => {
+    const { state, recheckAt, recheckDue } = recordOf(id);
+    return pastOf(id, history, causes).debt !== null || (state !== "mastered" && (recheckAt === null || recheckDue));
+  };
+  const waiting = until !== null && !wanted.some((a) => !a.available && outstanding(a));
+  return { targets, idle: { kind: "idle", why: waiting ? "waiting" : mastered ? "mastered" : "unavailable", until: waiting ? new Date(until!) : null } };
 }
 
 /** How much of what mastery takes is still to be shown, from 0 to 1. */

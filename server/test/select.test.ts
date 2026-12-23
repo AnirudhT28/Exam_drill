@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { PartEvidence } from "../src/drill/learner.js";
+import { assumeRight, pickNext } from "../src/drill/choose.js";
+import { foldAngle, type PartEvidence } from "../src/drill/learner.js";
 import { PURPOSE_INSTRUCTIONS, rankTargets, selectNext, type SelectorAngle, type SelectorInput, type SelectorMiss, type Target } from "../src/drill/select.js";
 import type { Cause, Purpose } from "../src/types.js";
 import { ANGLES as FIXTURE } from "./angleFixture.js";
@@ -230,13 +231,32 @@ describe("blocks with several parts", () => {
 describe("prerequisites of unseen angles", () => {
   const angles = [angle(1, { share: 0.9, requires: [2] }), angle(2)];
 
-  it("wait until each is probably known or mastered", () => {
+  it("wait until each is ready: probably known or mastered", () => {
     expect(rankTargets(after([], { angles })).map((t) => t.angleId)).toEqual([2]);
     expect(pick(after([[0, [2, "right"]]], { angles }))).toEqual([2, "variation"]);
     expect(pick(after([[0, [2, "right"]], [1, [2, "right"]]], { angles }))).toEqual([1, "first"]);
-    // Recovered after a miss is not "probably known" in F2's rules.
-    expect(selectNext(after([[0, [2, "unknown"]], [1, [2, "right"]], [2, [2, "right"]]], { angles }))).toEqual({ kind: "idle", why: "waiting", until: at(49) });
-    expect(pick(after([[0, [2, "unknown"]], [1, [2, "right"]], [2, [2, "right"]], [49, [2, "right"]]], { angles }))).toEqual([1, "first"]);
+  });
+
+  it.each<[string, Did[]]>([
+    ["a miss", ["unknown", "right", "right"]], ["help at first", ["helped", "right", "right"]], ["help in between", ["slip", "right", "helped", "right"]],
+    ["two misses", ["right", "slip", "setup", "right", "right"]],
+  ])("go on after %s once two are right without help since, though the angle is not \"probably known\" and still waits for its own recheck", (_, dids) => {
+    const input = after(dids.map((did, i): Said => [i, [2, did]]), { angles });
+    expect(foldAngle(input.evidence, input.now)).toMatchObject({ state: "learning", probablyKnown: false, recheckDue: false });
+    expect(rankTargets(input).map((t) => [t.angleId, t.purpose])).toEqual([[1, "first"]]);
+  });
+
+  it("go on after a mastered one was missed and is right twice again, while it is still shaky", () => {
+    const input = after([[0, [2, "right"]], [1, [2, "right"]], [48, [2, "right"]], [49, [2, "slip"]], [50, [2, "right"]], [51, [2, "right"]]], { angles });
+    expect(foldAngle(input.evidence, input.now).state).toBe("shaky");
+    expect(pick(input)).toEqual([1, "first"]);
+  });
+
+  it.each<[string, Did[]]>([
+    ["one right since the miss", ["unknown", "right"]], ["one right and one with help since the miss", ["unknown", "right", "helped"]], ["only help", ["helped", "helped", "helped"]],
+    ["help and one right", ["helped", "right"]], ["two right before the miss", ["right", "right", "slip"]], ["one right on each side of the miss", ["right", "slip", "right"]],
+  ])("still wait after %s", (_, dids) => {
+    expect(rankTargets(after(dids.map((did, i): Said => [i, [2, did]]), { angles })).map((t) => t.angleId)).toEqual([2]);
   });
 
   it("one that cannot be given holds nothing back, but what it needs itself still does", () => {
@@ -343,10 +363,65 @@ describe("nothing to give", () => {
   });
 });
 
+describe("idle while something is left that cannot be given", () => {
+  const known: Said[] = [[0, [1, "right"]], [1, [1, "right"]]];
+  const with2 = [angle(1), angle(2, { available: false })];
+
+  it("is not called waiting because another angle waits, whatever is left of the one without material", () => {
+    const unavailable = { kind: "idle", why: "unavailable", until: null };
+    expect(selectNext(after(known, { angles: with2 }))).toEqual(unavailable);
+    expect(selectNext(after([[-2, [2, "right"]], [-1, [2, "method"]], ...known], { angles: with2 }))).toEqual(unavailable);
+    // Its own recheck has come, and cannot be given.
+    expect(selectNext(after([[-50, [2, "right"]], [-49, [2, "right"]], ...known], { angles: with2 }))).toEqual(unavailable);
+    expect(pickNext(after(known, { angles: [angle(1), angle(2)] }), { ready: [], writable: new Set([1]), held: new Set(), passOver: null })).toEqual(unavailable);
+  });
+
+  it("is still waiting when the one without material is mastered, waits too, or is outside the focus", () => {
+    const waiting = { kind: "idle", why: "waiting", until: at(48) };
+    expect(selectNext(after([[-60, [2, "right"]], [-59, [2, "right"]], [-1, [2, "right"]], ...known], { angles: with2 }))).toEqual(waiting);
+    expect(selectNext(after([[-2, [2, "right"]], [-1, [2, "right"]], ...known], { angles: with2 }))).toEqual(waiting);
+    expect(selectNext(after(known, { angles: with2, focus: [1] }))).toEqual(waiting);
+  });
+});
+
+describe("choosing ahead", () => {
+  it("takes the blocks assumed right in the order planned, whatever their ids, when all have the same time", () => {
+    const angles = [angle(1), angle(2)];
+    const now = at(3);
+    // The current block, 10, is on angle 1; the ready one planned after it, 5, is on angle 2.
+    const first = assumeRight(after([], { angles, now }), { questionId: 10, angleIds: [1], purpose: "first" });
+    expect(pick(first)).toEqual([2, "first"]);
+    const both = assumeRight(first, { questionId: 5, angleIds: [2], purpose: "first" });
+    expect(pick(both)).toEqual([1, "variation"]);
+    expect(both.evidence.map((e) => e.at)).toEqual([now, now]);
+  });
+
+  it("puts an assumed block after one committed at the same time with a higher id, marks or none", () => {
+    const angles = [angle(1), angle(2)];
+    const committed = after([], { angles, now: at(3), blocks: [{ questionId: 12, at: at(3), angleIds: [2] }] });
+    expect(pick(assumeRight(committed, { questionId: 10, angleIds: [1], purpose: "first" }))).toEqual([2, "first"]);
+  });
+});
+
 describe("over a whole course", () => {
   const idOf = (key: string) => FIXTURE.findIndex((a) => a.key === key) + 1;
   const types = [...new Set(FIXTURE.map((a) => a.type))];
   const angles = FIXTURE.map((a) => angle(idOf(a.key), { name: a.name, typeId: types.indexOf(a.type) + 1, topicId: Math.floor(types.indexOf(a.type) / 2) + 1, requires: a.requires.map(idOf) }));
+
+  it.each<Did>(["unknown", "helped"])("each first answer %s and all later ones right: every angle is seen before the student has to wait", (first) => {
+    const said: Said[] = [];
+    const seen = new Set<number>();
+    for (;;) {
+      const next = selectNext(after(said, { angles, now: at(said.length / 4) }));
+      if (next.kind === "idle") {
+        expect(next.why).toBe("waiting");
+        break;
+      }
+      said.push([said.length / 4, [next.angleId, seen.has(next.angleId) ? "right" : first]]);
+      seen.add(next.angleId);
+    }
+    expect([seen.size, said.length]).toEqual([12, 36]);
+  });
 
   /** A small seeded generator, so a failing walk can be run again. */
   const dice = (seed: number) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; };

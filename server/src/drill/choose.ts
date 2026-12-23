@@ -55,9 +55,14 @@ export function selectorInput(db: Db, courseId: number, now: Date, materials: Ma
   };
 }
 
-/** The input as it will be once a question with a part on each of `angleIds` has been answered, all right and without help. */
+/**
+ * The input as it will be once a question with a part on each of `angleIds` has been answered, all right and without help.
+ * Blocks of one time are ordered by question id, and a ready question may be older than the one answered before it. So the
+ * question stands under an id above every one in the history, and calls made one after another keep their order.
+ */
 export function assumeRight(input: SelectorInput, question: { questionId: number; angleIds: number[]; purpose: Purpose }): SelectorInput {
-  const { questionId, angleIds, purpose } = question;
+  const { angleIds, purpose } = question;
+  const questionId = [...input.evidence, ...input.blocks].reduce((id, b) => Math.max(id, b.questionId + 1), question.questionId);
   return {
     ...input,
     evidence: [...input.evidence, ...angleIds.map((angleId, position) => ({ angleId, questionId, label: `${position}`, position, at: input.now, purpose, right: true, helped: false }))],
