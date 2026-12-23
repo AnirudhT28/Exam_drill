@@ -9,7 +9,6 @@ import {
 } from "../src/db/records.js";
 import { evidenceOfCourse } from "../src/drill/evidence.js";
 import { generateRequest, kindsFor } from "../src/drill/generate.js";
-import { rankTargets } from "../src/drill/select.js";
 import { selectorInput } from "../src/drill/choose.js";
 import { makeSession, type Feedback, type NextResult, type Session, type StudentBlock } from "../src/drill/session.js";
 import { makeSets, planSet } from "../src/drill/sets.js";
@@ -819,12 +818,107 @@ describe("prepared sets", () => {
   });
 });
 
-describe("the choice as F5 will read it", () => {
-  it("is the one the drill makes", async () => {
+describe("what the progress view says is next", () => {
+  /** What the question being answered is, in the words of the progress view. */
+  const served = (w: World, id: number) => {
+    const { angleId, followUp, reason } = w.row(id);
+    return { state: "angle", angleId, name: anglesOf(w.db, w.courseId).find((a) => a.id === angleId)!.name, followUp, reason };
+  };
+
+  it("is what the drill then gives, through misses of every cause, skips and rechecks, and nothing while a question is answered", async () => {
     const w = await world();
-    const target = rankTargets(selectorInput(w.db, w.courseId, w.now()))[0]!;
-    const row = w.row((await w.block()).questionId);
-    expect([row.angleId, row.purpose, row.reason]).toEqual([target.angleId, target.purpose, target.reason]);
+    const whys: Array<Why | undefined> = [{ cause: "method" }, { cause: "slip" }, undefined, { cause: "setup" }, { cause: "misread" }];
+    let compared = 0;
+    for (let i = 0; i < 60; i++) {
+      await w.session.idle();
+      const said = w.session.upcoming(w.courseId);
+      const given = w.session.next(w.courseId);
+      const result = given.state === "preparing" ? await w.next() : given;
+      if (result.state !== "block") {
+        expect(said).toEqual(result);
+        compared++;
+        w.time.ms += 24 * HOUR;
+        continue;
+      }
+      const id = result.block.questionId;
+      const { reason, ...rest } = served(w, id);
+      if (said?.state !== "deciding") {
+        expect(said, `block ${i}`).toEqual({ ...rest, reason: evidenceOfCourse(w.db, w.courseId).length === 0 ? null : reason });
+        compared++;
+      }
+      expect(w.session.upcoming(w.courseId)).toBeNull();
+      if (i % 11 === 10) {
+        // A skip gives the next question itself, or starts on it.
+        const after = w.session.skip(w.courseId, id);
+        if ("block" in after) await w.commit(after.block, true);
+      } else await w.commit(result.block, i % 4 !== 0, i % 4 === 0 ? whys[(i / 4) % 5] : undefined);
+    }
+    expect(compared).toBeGreaterThan(40);
+  });
+
+  it("goes past an angle that no question could be written for", async () => {
+    const w = await world();
+    w.model.failing.add(nameOfKey(S));
+    // With that angle out of the way, one that needs it is given first.
+    expect(await w.step(true)).toEqual(["reverse-percentage", "first"]);
+    await w.session.idle();
+    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(R).id });
+    expect(await w.step(true)).toEqual([R, "first"]);
+  });
+
+  it("is not decided while the follow-up of the block just marked is all there is and why it was missed is not known", async () => {
+    const w = await world({ focus: [0] });
+    setTypeExcluded(w.db, w.typeOf("solve-time"), true);
+    storeOnly(w, S);
+    const first = await w.block();
+    await w.commit(first, false);
+    // Not asked yet, then asked and with no reply, then known.
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "deciding" });
+    let release = () => {};
+    w.model.hold = { step: "diagnose", until: new Promise<void>((go) => (release = go)) };
+    w.model.why = { cause: "method" };
+    const diagnosing = w.session.diagnose(w.courseId, first.questionId, new Map([["a", "x"], ["b", "x"]]));
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "deciding" });
+    release();
+    await diagnosing;
+    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(S).id, followUp: true, reason: expect.stringContaining("KEY-MISTAKE") as string });
+  });
+
+  it("gives way to a question the student asked for, on its way or ready", async () => {
+    const w = await world();
+    await w.commit(await w.block(), true);
+    await w.session.idle();
+    w.session.request(w.courseId, w.typeOf(D));
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "asked for" });
+    await w.session.idle();
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "asked for" });
+    expect(w.row((await w.block()).questionId).typeId).toBe(w.typeOf(D));
+  });
+
+  it("is that the spend limit is reached, when only that is in the way", async () => {
+    const w = await world();
+    w.model.over = true;
+    setCeiling(w.db, 1);
+    w.db.prepare("INSERT INTO spend (course_id, step, tokens_in, tokens_out, dollars, at) VALUES (?, 'x', 0, 0, 1, ?)").run(w.courseId, w.now().toISOString());
+    expect(await w.next()).toEqual({ state: "over ceiling" });
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "over ceiling" });
+  });
+
+  it("passes over a ready question whose figure has been excluded, and leaves taking it away to the drill", async () => {
+    const w = await world({ focus: [0] });
+    const id = w.store(S, "first");
+    w.db.prepare(`INSERT INTO figure (question_id, position, page, box_json, start_box_json, source, slots_json, excluded)
+      VALUES ((SELECT id FROM source_question LIMIT 1), 0, 1, '[0,0,1,1]', '[0,0,1,1]', 'region', '[]', 1)`).run();
+    w.db.prepare("UPDATE question SET figure_id = (SELECT id FROM figure) WHERE id = ?").run(id);
+    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(S).id });
+    expect(w.row(id).status).toBe("ready");
+    await w.block();
+    expect(w.row(id).status).toBe("reported");
+  });
+
+  it("is nothing in a course with no angle map", async () => {
+    const w = await world({ mapped: false });
+    expect(w.session.upcoming(w.courseId)).toBeNull();
   });
 });
 

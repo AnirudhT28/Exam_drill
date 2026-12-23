@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldAngle, foldAngles, type PartEvidence } from "../src/drill/learner.js";
+import { blocksToMastery, foldAngle, foldAngles, type PartEvidence } from "../src/drill/learner.js";
 
 const HOUR = 3_600_000;
 const START = Date.UTC(2026, 11, 1, 9);
@@ -102,5 +102,22 @@ describe("order", () => {
     expect([...records.keys()].sort()).toEqual([1, 2]);
     expect(records.get(1)).toMatchObject({ state: "learning", attempts: 2 });
     expect(records.get(2)).toMatchObject({ state: "learning", attempts: 1 });
+  });
+});
+
+describe("the fewest blocks left to mastery", () => {
+  it("is what right answers alone take: that many blocks give mastery, and one fewer does not, after every short history", () => {
+    const kinds = ["right", "wrong", "helped"] as const;
+    for (let n = 0; n < 3 ** 6; n++) {
+      const all = Array.from({ length: 6 }, (_, i): Said => [i * 24, kinds[Math.floor(n / 3 ** i) % 3]!, i]);
+      for (let length = 0; length <= 6; length++) {
+        const said = all.slice(0, length);
+        const left = blocksToMastery(fold(...said));
+        // Each of those blocks with three parts, and two days between them.
+        const then = (blocks: number) => fold(...said, ...Array.from({ length: blocks * 3 }, (_, i): Said => [1000 + 48 * Math.floor(i / 3), "right", 100 + Math.floor(i / 3), i % 3])).state;
+        expect(then(left)).toBe("mastered");
+        if (left > 0) expect(then(left - 1)).not.toBe("mastered");
+      }
+    }
   });
 });

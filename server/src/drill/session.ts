@@ -98,6 +98,22 @@ export type NextResult =
   | { state: "waiting"; until: string }
   /** With an angle map only. Every angle in the focus is mastered. */
   | { state: "mastered" };
+/**
+ * What `next` would give now, for the progress view between questions. The angle and the reason are cues to the question that
+ * comes of it, so this is never sent while one is being answered.
+ */
+export type Upcoming =
+  /** `reason` is null until a question has been committed. */
+  | { state: "angle"; angleId: number; name: string; followUp: boolean; reason: string | null }
+  /** A question of the type the student asked for. */
+  | { state: "asked for" }
+  /** The follow-up of a miss whose cause is still to be given or worked out. */
+  | { state: "deciding" }
+  | { state: "waiting"; until: string }
+  | { state: "mastered" }
+  | { state: "over ceiling" }
+  /** Something is left to do, and no question can be written for it. */
+  | { state: "unavailable" };
 /** Every question of the course, by topic (in exam-share order) and question type, for the student to choose from. */
 export type QuestionList = {
   topics: Array<{
@@ -170,6 +186,8 @@ export type Session = {
    */
   request(courseId: number, typeId: number): NextResult | BadType;
   questions(courseId: number): QuestionList;
+  /** What comes next, without serving, preparing or storing anything; null while a question is being answered and in a course with no angle map. */
+  upcoming(courseId: number): Upcoming | null;
   /** Resolves when no production is running; for tests. */
   idle(): Promise<void>;
 };
@@ -502,21 +520,24 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
   type Choosing = { input: SelectorInput; materials: Materials; ready: QuestionRow[]; writable: Set<number> };
 
-  /** The history as it is, the ready blocks that may be served by themselves, and the angles a block can be written for now. */
-  function choosing(courseId: number, c: CourseState): Choosing {
+  /**
+   * The history as it is, the ready blocks that may be served by themselves, and the angles a block can be written for now.
+   * `gone` says which blocks have lost their figure.
+   */
+  function choosing(courseId: number, c: CourseState, gone = figureGone): Choosing {
     const materials = materialsOf(db, courseId);
     const input = selectorInput(db, courseId, now(), materials);
     // Asked-for blocks are served ahead of the choice, not by it. One on an angle that has left the map fits no target.
-    const ready = readyQuestions(db, courseId).filter((q) => q.skippedAt === null && !q.requested && !figureGone(q));
+    const ready = readyQuestions(db, courseId).filter((q) => q.skippedAt === null && !q.requested && !gone(q));
     const over = stillOver(c);
     return { input, materials, ready, writable: new Set(input.angles.filter((a) => a.available && !over && !c.failedAngles.has(a.id)).map((a) => a.id)) };
   }
 
   /** The asked-for block to serve now: one still on the map. */
-  function askedFor(courseId: number): QuestionRow | null {
+  function askedFor(courseId: number, gone = figureGone): QuestionRow | null {
     const mapped = isMapped(courseId);
     const here = new Set(anglesOf(db, courseId).map((a) => a.id));
-    return firstShowable(servable(courseId).filter((q) => q.requested && (!mapped || here.has(q.angleId))));
+    return servable(courseId).find((q) => q.requested && (!mapped || here.has(q.angleId)) && !gone(q)) ?? null;
   }
 
   /**
@@ -618,6 +639,23 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     // Waiting for the reply about a miss, with nothing else to give.
     const topicId = ch.input.angles.find((a) => a.id === picked.target.angleId)!.topicId;
     return { state: "preparing", topic: [...ch.materials.values()].find((m) => m.topicId === topicId)!.topicName, sinceSeconds: 0 };
+  }
+
+  function upcoming(courseId: number): Upcoming | null {
+    const c = stateOf(courseId);
+    if (!isMapped(courseId) || currentQuestion(db, courseId)) return null;
+    if (c.request || c.preparing?.requested || askedFor(courseId, figureExcluded)) return { state: "asked for" };
+    const ch = choosing(courseId, c, figureExcluded);
+    // The same choice as in `nextOnMap`.
+    const picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, held: undecided(courseId, c, ch.input, true), passOver: c.skip });
+    if (picked.kind === "idle") {
+      if (stillOver(c) && selectNext(ch.input).kind === "target") return { state: "over ceiling" };
+      return picked.why === "waiting" ? { state: "waiting", until: picked.until!.toISOString() } : { state: picked.why };
+    }
+    const { angleId, followUp, reason, owed } = picked.target;
+    // The student may still say why the last block was missed, which would change what this one is for.
+    if (picked.kind === "held" || (owed && undecided(courseId, c, ch.input, false).has(owed.questionId))) return { state: "deciding" };
+    return { state: "angle", angleId, name: ch.input.angles.find((a) => a.id === angleId)!.name, followUp, reason: ch.input.blocks.length > 0 ? reason : null };
   }
 
   /** For every topic of the course, its name and the types a question can be produced for now: not excluded, and with an angle that has material left and has not failed this run. */
@@ -945,9 +983,11 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     if (c.request || servable(courseId).length < BUFFER || planRetest(courseId, c) !== null) start(courseId);
   }
 
+  const figureExcluded = (row: QuestionRow): boolean => row.figureId !== null && figureFile(db, row.figureId)?.excluded === true;
+
   /** Whether the block's figure has since been excluded; such a block is never shown, and is marked reported. */
   function figureGone(row: QuestionRow): boolean {
-    if (row.figureId === null || !figureFile(db, row.figureId)?.excluded) return false;
+    if (!figureExcluded(row)) return false;
     reportQuestion(db, row.id);
     return true;
   }
@@ -1385,5 +1425,5 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     }
   }
 
-  return { next, commit, report, selfMark, hint, chat, diagnose, declineDiagnosis: decline, skipTopic, skip, setFocus, open, request, questions, idle };
+  return { next, commit, report, selfMark, hint, chat, diagnose, declineDiagnosis: decline, skipTopic, skip, setFocus, open, request, questions, upcoming, idle };
 }

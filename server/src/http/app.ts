@@ -9,6 +9,7 @@ import { CHAT_MAX_MESSAGE } from "../drill/chat.js";
 import { LINE_MAX } from "../drill/diagnose.js";
 import { topicMastery } from "../drill/evidence.js";
 import type { Answer } from "../drill/grade.js";
+import { progressOf } from "../drill/progress.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
 import { LIKELY_EACH, SET_MAX, type Sets } from "../drill/sets.js";
 import { isCeiling, OverCeiling, setCeiling, type Ask } from "../llm/ask.js";
@@ -192,6 +193,15 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   api.get("/courses/:id/map", (c) => {
     const id = courseOf(c);
     return id === null ? notFound(c) : c.json(mapOf(id));
+  });
+
+  /**
+   * Every angle with where the student stands on it, the mistakes that come back, and what is next. While a question is being
+   * answered the last two are left out, whatever the question is; see `Progress`.
+   */
+  api.get("/courses/:id/progress", (c) => {
+    const id = courseOf(c);
+    return id === null ? notFound(c) : c.json(progressOf(db, id, now(), session.upcoming(id)));
   });
 
   /** The topics to drill; an empty list means every topic. */

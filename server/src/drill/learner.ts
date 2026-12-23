@@ -74,6 +74,14 @@ export function foldAngle(attempts: PartEvidence[], now: Date): AngleRecord {
   };
 }
 
+/**
+ * The fewest blocks in which the angle can still be mastered: every part of them right without help, as many parts as it takes,
+ * and two days waited where they are needed. One block is enough only to finish successes that began on another.
+ */
+export function blocksToMastery({ state, successes }: Pick<AngleRecord, "state" | "successes">): number {
+  return state === "mastered" ? 0 : successes > 0 ? MASTERY_BLOCKS - 1 : MASTERY_BLOCKS;
+}
+
 /** The record of every angle there is an attempt at. */
 export function foldAngles(evidence: PartEvidence[], now: Date): Map<number, AngleRecord> {
   const byAngle = new Map<number, PartEvidence[]>();

@@ -901,15 +901,18 @@ export function courseById(db: Db, id: number): { id: number; name: string } | n
   return (db.prepare("SELECT id, name FROM course WHERE id = ?").get(id) as { id: number; name: string } | undefined) ?? null;
 }
 
-/** Every course with its number of topics and of source questions (on papers that are not excluded and have no error). */
-export function courseSummaries(db: Db): Array<{ id: number; name: string; topics: number; questions: number }> {
-  return db.prepare(
+/** Every course with its number of topics and of source questions (on papers that are not excluded and have no error), and whether it has an angle map. */
+export function courseSummaries(db: Db): Array<{ id: number; name: string; topics: number; questions: number; mapped: boolean }> {
+  const rows = db.prepare(
     `SELECT c.id AS id, c.name AS name,
        (SELECT COUNT(*) FROM topic o WHERE o.course_id = c.id) AS topics,
        (SELECT COUNT(*) FROM source_question q JOIN paper p ON p.id = q.paper_id
-         WHERE p.course_id = c.id AND p.excluded = 0 AND p.error IS NULL) AS questions
+         WHERE p.course_id = c.id AND p.excluded = 0 AND p.error IS NULL) AS questions,
+       EXISTS (SELECT 1 FROM angle a JOIN question_type t ON t.id = a.type_id JOIN topic o ON o.id = t.topic_id
+         WHERE o.course_id = c.id AND a.kind = 'mapped') AS mapped
      FROM course c ORDER BY c.id`,
-  ).all() as Array<{ id: number; name: string; topics: number; questions: number }>;
+  ).all() as Array<{ id: number; name: string; topics: number; questions: number; mapped: number }>;
+  return rows.map((r) => ({ ...r, mapped: r.mapped === 1 }));
 }
 
 /** A figure's image file, whether it is excluded, and the course it belongs to, or null when no such figure exists. */

@@ -128,7 +128,7 @@ describe("http api", () => {
     const w = await world();
     const r = await setup(w).call("GET", "/courses");
     expect(r.status).toBe(200);
-    expect(r.json).toEqual([{ id: w.courseId, name: "c", topics: 1, questions: 1 }]);
+    expect(r.json).toEqual([{ id: w.courseId, name: "c", topics: 1, questions: 1, mapped: false }]);
   });
 
   it("gives the map with levels, spend and ceiling", async () => {
