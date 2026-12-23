@@ -10,7 +10,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 | F4 Selection | Done | `e1f1714..ebb02c3` |
 | F5 Progress | Done | `96a120f..9d3cece` |
 | F6 Screens | Done | `546ea31..3cd3339` |
-| F7 Simulation | In progress | — |
+| F7 Simulation | In progress | `81e7c8c..35fa1c4` |
 | F8 Budgeted check | Not started | — |
 
 ## Decisions
@@ -193,7 +193,75 @@ Late reports now clear only the original drafts, never advance another question 
 
 Lead rerun passed typecheck, 1,277 tests in 55 files (2 skipped, 0 failed) and web build with the chunk warning. The builder saw a single unreproduced failure before edits, likely in the preview ordering test in nextQuestion.test.ts. That test passed 3/3 additional isolated lead reruns. The original failure detail was not captured.
 
-F7 and F8 have no measurements yet. Real-model work is outside this build.
+### F7
+
+**Failed marks 1 and 2a.** Lead rerun of `npm run simulate` reproduced both files exactly. Mark 5 passed, two runs with seed 20261223 yielded identical bytes. The 20 cases each use 200 paired simulated students across four strategies. No thresholds, learner rules, baselines or students were adjusted to improve a result. The protocol was frozen at `7051dc7`. An incorrect unit expectation for old-scheduler topic order was corrected before the first full run.
+
+| Mark | What | Cases passed | Result |
+| --- | --- | --- | --- |
+| 1 | identified within 6 blocks on the topic | 2/11 | **Fail** |
+| 2a | mastery in fewer blocks than the fixed set | 10/11 | **Fail** |
+| 2b | no more blocks than the fixed set | 1/1 | Pass |
+| 3a | false declarations with nothing left to chance | 12/12 | Pass |
+| 3b | false declarations when guessing | 6/6 | Pass |
+| 4 | mastery in fewer blocks than the fixed set at 70% diagnosis | 7/7 | Pass |
+
+| Mark | Case | Count | Needed | Result |
+| --- | --- | --- | --- | --- |
+| 1 | method | 155/200 (77.5%) | at least 180 | **Fail** |
+| 1 | setup | 155/200 (77.5%) | at least 180 | **Fail** |
+| 1 | slip | 155/200 (77.5%) | at least 180 | **Fail** |
+| 1 | slip half the time | 116/200 (58.0%) | at least 180 | **Fail** |
+| 1 | prerequisite | 200/200 (100.0%) | at least 180 | Pass |
+| 1 | two weaknesses | 122/200 (61.0%) | at least 180 | **Fail** |
+| 1 | method, guessing | 150/200 (75.0%) | at least 180 | **Fail** |
+| 1 | setup, guessing | 150/200 (75.0%) | at least 180 | **Fail** |
+| 1 | slip, guessing | 150/200 (75.0%) | at least 180 | **Fail** |
+| 1 | prerequisite, guessing | 197/200 (98.5%) | at least 180 | Pass |
+| 1 | two weaknesses, guessing | 111/200 (55.5%) | at least 180 | **Fail** |
+| 2a | method | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | setup | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | slip | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | slip half the time | 171/200 (85.5%) | at least 180 | **Fail** |
+| 2a | prerequisite | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | two weaknesses | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | method, guessing | 199/200 (99.5%) | at least 180 | Pass |
+| 2a | setup, guessing | 199/200 (99.5%) | at least 180 | Pass |
+| 2a | slip, guessing | 199/200 (99.5%) | at least 180 | Pass |
+| 2a | prerequisite, guessing | 200/200 (100.0%) | at least 180 | Pass |
+| 2a | two weaknesses, guessing | 200/200 (100.0%) | at least 180 | Pass |
+| 2b | no weakness | 200/200 (100.0%) | at least 200 | Pass |
+| 3a | no weakness | 0/2400 (0.0%) | 0 | Pass |
+| 3a | method | 0/2400 (0.0%) | 0 | Pass |
+| 3a | setup | 0/2400 (0.0%) | 0 | Pass |
+| 3a | slip | 0/2400 (0.0%) | 0 | Pass |
+| 3a | prerequisite | 0/2400 (0.0%) | 0 | Pass |
+| 3a | two weaknesses | 0/2400 (0.0%) | 0 | Pass |
+| 3a | method, 70% diagnosis | 0/2400 (0.0%) | 0 | Pass |
+| 3a | setup, 70% diagnosis | 0/2400 (0.0%) | 0 | Pass |
+| 3a | slip, 70% diagnosis | 0/2400 (0.0%) | 0 | Pass |
+| 3a | prerequisite, 70% diagnosis | 0/2400 (0.0%) | 0 | Pass |
+| 3a | two weaknesses, 70% diagnosis | 0/2400 (0.0%) | 0 | Pass |
+| 3a | one weakness, always misdiagnosed | 0/2400 (0.0%) | 0 | Pass |
+| 3b | method, guessing | 2/2400 (0.1%) | at most 120 | Pass |
+| 3b | setup, guessing | 2/2400 (0.1%) | at most 120 | Pass |
+| 3b | slip, guessing | 2/2400 (0.1%) | at most 120 | Pass |
+| 3b | prerequisite, guessing | 0/2400 (0.0%) | at most 120 | Pass |
+| 3b | two weaknesses, guessing | 3/2400 (0.1%) | at most 120 | Pass |
+| 3b | two weaknesses, 70% diagnosis, guessing | 3/2400 (0.1%) | at most 120 | Pass |
+| 4 | method, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
+| 4 | setup, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
+| 4 | slip, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
+| 4 | slip half the time, 70% diagnosis | 171/200 (85.5%) | at least 150 | Pass |
+| 4 | prerequisite, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
+| 4 | two weaknesses, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
+| 4 | two weaknesses, 70% diagnosis, guessing | 200/200 (100.0%) | at least 150 | Pass |
+
+Three prerequisites requiring two successes each can push first contact to topic block 7. In the half-rate slip case, 28 students never missed and 29 tied the fixed set. There were 40/200 false mastery declarations on weak angles in that case despite perfect diagnosis. The previous scheduler finished 0/200 in each case by the 480-block limit. With no weakness, 200 runs represent one student profile. A deterministic single weakness has only 36 distinct profiles. Even deliberately wrong diagnosis beat fixed in 200/200 runs, so these results do not establish diagnosis quality or gains for real students.
+
+Lead checks at `35fa1c4` passed typecheck, 1,319 tests in 56 files (2 skipped, 0 failed) and web build with a chunk warning. Review pending. See [protocol](../reports/f7-protocol.md), [four-strategy results](../reports/f7-simulation.md) and [limits](../reports/f7-findings.md).
+
+F8 has no measurements yet. Real-model work is outside this build.
 
 ## Run log
 
@@ -223,4 +291,5 @@ F7 and F8 have no measurements yet. Real-model work is outside this build.
 24. Front-end — F6 screen integration `1134e98` and `e33e9c3`, 30 new tests.
 25. Reviewer — F6 marks confirmed with seven findings.
 26. Front-end — F6 late replies and regression fixes `3cd3339`, 18 more tests passed.
-27. Quality — F7 measurement and seeded simulation in progress.
+27. Quality — F7 protocol and simulation `7051dc7` through `35fa1c4`. Two marks failed.
+28. Reviewer — F7 independent measurement review in progress.
