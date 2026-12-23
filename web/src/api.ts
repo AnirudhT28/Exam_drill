@@ -3,7 +3,8 @@
 export type Kind = "choice" | "value" | "expression" | "self_marked";
 export type Difficulty = "easy" | "exam" | "stretch";
 
-export type Course = { id: number; name: string; topics: number; questions: number };
+/** `mapped`: whether the course has an angle map. */
+export type Course = { id: number; name: string; topics: number; questions: number; mapped: boolean };
 export type MapTopic = {
   topicId: number; name: string; share: number; level: number;
   /** How many of the topic's angles are mastered, of all it has. Absent in a course without an angle map. */
@@ -138,6 +139,43 @@ export type SetStatus = {
 export type SetInfo = { set: SetStatus | null; max: number; fits: number; likelyEach: number };
 export type StartSetResult = { state: "started" | "already preparing" | "nothing to prepare" | "over ceiling"; info: SetInfo };
 
+/** Where the student stands on one angle; in a course with no angle map, on one question type. */
+export type ProgressAngle = {
+  angleId: number; name: string; topicId: number; topic: string; typeId: number; type: string;
+  /** Its question type's share of the exam; angles of one type have the same. */
+  share: number;
+  state: "unseen" | "learning" | "shaky" | "mastered";
+  /** The parts answered on it that have a mark. */
+  attempts: number;
+  /** How many different mistakes were made on it twice or more; null while a question is being answered. */
+  recurring: number | null;
+};
+/** A mistake made twice or more. `angleId` is null when its angle is no longer one of the course's. */
+export type ProgressMistake = { angleId: number | null; angle: string; cause: Cause; description: string; count: number };
+/** What the drill would give now. */
+export type Upcoming =
+  /** `reason` is null until a question has been marked. */
+  | { state: "angle"; angleId: number; name: string; followUp: boolean; reason: string | null }
+  | { state: "asked for" }
+  /** The follow-up of a miss whose cause is still to be given or worked out. */
+  | { state: "deciding" }
+  | { state: "waiting"; until: string }
+  | { state: "mastered" }
+  | { state: "over ceiling" }
+  /** Something is left to do, and no question can be written for it. */
+  | { state: "unavailable" };
+/** The whole course's standing; only `next` keeps to the `focus`. `next` and `mistakes` are null while a question is being answered. */
+export type Progress = {
+  mapped: boolean; answering: boolean; focus: number[]; mastered: number; total: number;
+  /** Null in a course with no angle map too. */
+  next: Upcoming | null;
+  /** In the order to show them. */
+  angles: ProgressAngle[];
+  mistakes: ProgressMistake[] | null;
+  /** The fewest questions that could master every angle, and how many angles need two, one and none. */
+  lowerBound: { blocks: number; needTwo: number; needOne: number; needNone: number };
+};
+
 export type Spend = { ceiling: number; spentThisMonth: number };
 
 export type FigureEntry = { id: number; paper: string; question: string; verdict: string | null; excluded: boolean };
@@ -159,6 +197,8 @@ export interface Api {
   open(courseId: number, questionId: number): Promise<OpenResult>;
   /** Asks for a new question of one type; it is prepared next and comes after the one being answered. */
   request(courseId: number, typeId: number): Promise<NextResult>;
+  /** Where the student stands on every angle, the mistakes that come back, and what is next. */
+  progress(courseId: number): Promise<Progress>;
   /** The set of questions being prepared ahead, or the last one. */
   set(courseId: number): Promise<SetInfo>;
   /** Sends `count` questions to be prepared ahead at half price. */
@@ -230,6 +270,7 @@ export const httpApi: Api = {
     return r.json;
   },
   request: async (id, typeId) => (await call<NextResult>("POST", `/courses/${id}/request`, { typeId })).json,
+  progress: async (id) => (await call<Progress>("GET", `/courses/${id}/progress`)).json,
   set: async (id) => (await call<SetInfo>("GET", `/courses/${id}/set`)).json,
   async startSet(id, count) {
     const r = await call<SetInfo & { error?: StartSetResult["state"] }>("POST", `/courses/${id}/set`, { count }, [402, 409]);

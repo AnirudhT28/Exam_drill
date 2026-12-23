@@ -304,6 +304,26 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
 .qprev { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .math.flat .katex { font-size: 1em; }
 
+/* ---------- the set and the mistakes of a course ---------- */
+.standing a, .settable a, .mistakes a { color: inherit; text-underline-offset: 3px; }
+.standing { margin: 0 0 calc(var(--u) * 4); padding: calc(var(--u) * 2) 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.standing p { margin: 0 0 var(--u); }
+.standing p:last-child { margin-bottom: 0; }
+.standing .mastered { font-weight: 600; }
+.setnote { margin: 0 0 calc(var(--u) * 3); }
+.settable { width: 100%; border-collapse: collapse; font-size: var(--t-m); line-height: 24px; }
+.settable thead th { font: 400 var(--t-xs)/16px var(--sans); color: var(--quiet); text-align: left; vertical-align: bottom; padding: 0 0 6px; border-bottom: 1px solid var(--rule); }
+.settable tbody th { font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.settable tbody th, .settable td { padding: calc(var(--u) * 1.5) 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); vertical-align: baseline; }
+.settable td, .settable thead th + th { padding-left: calc(var(--u) * 2); }
+.settable .n { text-align: right; font-variant-numeric: lining-nums tabular-nums; }
+.settable .angleof { display: block; font: 400 var(--t-xs)/18px var(--sans); color: var(--quiet); }
+.settable tr.here .anglename { font-weight: 600; }
+.settable tr.here th { box-shadow: inset 2px 0 0 var(--pen); padding-left: 8px; }
+.mistakes { list-style: none; margin: 0; padding: 0; }
+.mistakes li { padding: calc(var(--u) * 2) 0; border-top: 1px solid var(--rule); }
+.mistakes p { margin: 0; }
+
 /* ---------- figures view and course picker ---------- */
 .figures h1, .picker h1 { margin: 0 0 var(--u); font-size: var(--t-xl); line-height: 36px; }
 .figures .intro { margin: 0 0 calc(var(--u) * 5); color: var(--quiet); }
@@ -326,7 +346,8 @@ button.qrow:hover .qprev { text-decoration: underline; text-decoration-color: va
   .quietlink, .bar a, .toggle, .choice, .btn, .pick, .focusbox, .qrow, .sidetab { min-height: 44px; }
   .focusbox { align-items: center; }
   .map .focusbox input { margin-top: 0; }
-  .quietlink, .bar a { display: inline-flex; align-items: center; }
+  .quietlink, .bar a, .standing a, .settable a, .mistakes a { display: inline-flex; align-items: center; }
+  .standing a, .settable a, .mistakes a { min-height: 44px; }
 }
 
 /* ---------- phone ---------- */

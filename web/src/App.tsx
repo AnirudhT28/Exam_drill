@@ -5,9 +5,20 @@ import type { Entered } from "./Feedback";
 
 const Figures = lazy(() => import("./Figures").then((m) => ({ default: m.Figures })));
 const Questions = lazy(() => import("./Questions").then((m) => ({ default: m.Questions })));
+const CourseSet = lazy(() => import("./CourseSet").then((m) => ({ default: m.CourseSet })));
+const Mistakes = lazy(() => import("./CourseSet").then((m) => ({ default: m.Mistakes })));
 
-type View = "drill" | "figures" | "questions";
-const viewOfHash = (): View => (location.hash.startsWith("#figures") ? "figures" : location.hash.startsWith("#questions") ? "questions" : "drill");
+/** The views beside the drill, by the word their addresses start with. */
+const NAMES = { set: "Set", mistakes: "Mistakes", questions: "Questions", figures: "Figures" };
+type Side = keyof typeof NAMES;
+type View = "drill" | Side;
+const SIDES = Object.keys(NAMES) as Side[];
+const viewOf = (hash: string): View => SIDES.find((side) => hash.startsWith(`#${side}`)) ?? "drill";
+/** The angle whose row in the set the address points at. */
+const angleOf = (hash: string): number | null => {
+  const id = /^#set-angle-(\d+)$/.exec(hash)?.[1];
+  return id === undefined ? null : Number(id);
+};
 
 /** A whole-page view with one heading, which takes focus when the view appears. */
 export function Page({ title, children }: { title: string; children?: ReactNode }) {
@@ -45,7 +56,8 @@ export function App({ api }: { api: Api }) {
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [picked, setPicked] = useState<Course | null>(null);
-  const [view, setView] = useState<View>(viewOfHash);
+  const [hash, setHash] = useState(location.hash);
+  const view = viewOf(hash);
   /** Said on the drill screen once, after the student asked for a question while answering another. */
   const [notice, setNotice] = useState<string | null>(null);
   /** Typed answers by question id, in memory only: they survive a visit to Questions or Figures and back. */
@@ -56,9 +68,8 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     api.courses().then(setCourses, () => setFailed(true));
     const onHash = () => {
-      const next = viewOfHash();
-      setView(next);
-      if (next !== "drill") setNotice(null);
+      setHash(location.hash);
+      if (viewOf(location.hash) !== "drill") setNotice(null);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -86,8 +97,9 @@ export function App({ api }: { api: Api }) {
     <>
       {courses.length > 1 && <button type="button" className="quietlink" onClick={() => setPicked(null)}>Change course</button>}
       {view !== "drill" && <a className="quietlink" href="#drill">Back to the drill</a>}
-      {view !== "questions" && <a className="quietlink" href="#questions">Questions</a>}
-      {view !== "figures" && <a className="quietlink" href="#figures">Figures</a>}
+      {SIDES.filter((side) => side !== view && (course.mapped || (side !== "set" && side !== "mistakes"))).map((side) => (
+        <a key={side} className="quietlink" href={`#${side}`}>{NAMES[side]}</a>
+      ))}
     </>
   );
   /** A question was opened or asked for in the list: the drill screen shows it, or the wait for it. */
@@ -95,13 +107,15 @@ export function App({ api }: { api: Api }) {
     setNotice(said);
     location.hash = "#drill";
   };
-  if (view === "figures" || view === "questions") {
-    const name = view === "figures" ? "Figures" : "Questions";
+  if (view !== "drill") {
     return (
-      <section className="app" aria-label={name}>
+      <section className="app" aria-label={NAMES[view]}>
         <Bar course={course} skipTo={`${view}-list`} skipLabel={view}>{nav}</Bar>
         <Suspense fallback={<main className="paper"><p className="quiet">Loading the {view}…</p></main>}>
-          {view === "figures" ? <Figures api={api} course={course} /> : <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} />}
+          {view === "figures" ? <Figures api={api} course={course} />
+            : view === "questions" ? <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} />
+            : view === "set" ? <CourseSet key={course.id} api={api} course={course} target={angleOf(hash)} />
+            : <Mistakes key={course.id} api={api} course={course} />}
         </Suspense>
       </section>
     );

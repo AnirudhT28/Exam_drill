@@ -355,14 +355,14 @@ function Stop({ title, heading, children, form, actions }: {
 }
 
 /** The time a check is due, to the minute; rounded up, so it is never before the check can be had. */
-function dueTime(iso: string): string {
+export function dueTime(iso: string): string {
   const minute = 60_000;
   const due = new Date(Math.ceil(new Date(iso).getTime() / minute) * minute);
   return due.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 /** The topics being drilled, as a place: "this course", "the 2 topics you are drilling". `focus` is null while it is not known. */
-const drilled = (focus: number[] | null) => (focus === null ? "the topics you are drilling"
+export const drilled = (focus: number[] | null) => (focus === null ? "the topics you are drilling"
   : focus.length === 0 ? "this course"
   : focus.length === 1 ? "the topic you are drilling"
   : `the ${focus.length} topics you are drilling`);

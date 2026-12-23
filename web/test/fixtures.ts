@@ -1,9 +1,17 @@
 import { vi } from "vitest";
 import type {
-  Api, ChatResult, CommitResult, Course, CourseMap, Diagnosis, DiagnosisPart, DiagnosisResult, Feedback, HintResult, NextResult, OpenResult, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
+  Api, ChatResult, CommitResult, Course, CourseMap, Diagnosis, DiagnosisPart, DiagnosisResult, Feedback, HintResult, NextResult, OpenResult, Progress, QuestionList, SelfMarkResult, SetInfo, SkipResult, StartSetResult, StudentBlock,
 } from "../src/api";
+import scriptedProgress from "./scriptedProgress.json";
 
-export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40 };
+export const course: Course = { id: 1, name: "Math 241", topics: 2, questions: 40, mapped: false };
+export const mappedCourse: Course = { id: 2, name: "Larkmoor practical maths", topics: 3, questions: 9, mapped: true };
+
+/**
+ * What the server sent for the made-up fixture course after the ten blocks of `script` in server/test/progress.test.ts, whose
+ * numbers that file checks against a direct count and by hand.
+ */
+export const progress = scriptedProgress as Progress;
 
 export const map: CourseMap = {
   topics: [
@@ -135,6 +143,7 @@ export function fakeApi(results: NextResult[] = [{ state: "block", block }], ove
     questions: vi.fn(async (): Promise<QuestionList> => questionList),
     open: vi.fn(async (): Promise<OpenResult> => ({ state: "block", block })),
     request: vi.fn(async (): Promise<NextResult> => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 })),
+    progress: vi.fn(async (_c: number): Promise<Progress> => progress),
     set: vi.fn(async (): Promise<SetInfo> => ({ set: null, max: 40, fits: 40, likelyEach: 0.06 })),
     startSet: vi.fn(async (_c: number, count: number): Promise<StartSetResult> => ({
       state: "started",

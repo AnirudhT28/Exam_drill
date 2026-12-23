@@ -1,9 +1,9 @@
 /**
  * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over|due|mastered` (add `#figures` for the figure list,
- * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it, `&followup` for a follow-up with its reason after the check and `&focus` for
- * three focused topics. Made-up content from the design brief only.
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it, `&followup` for a follow-up with its reason after the check `&focus` for
+ * three focused topics and `&mapped` for a course with an angle map (add `#set` or `#mistakes`). Made-up content from the design brief only.
  */
-import type { Api, ChatTurn, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
+import type { Api, ChatTurn, Feedback, ListedQuestion, ListedType, NextResult, Progress, QuestionList, StudentBlock } from "./api";
 
 const bowl = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 250" width="600" height="500"><rect width="300" height="250" fill="#fff"/>
 <g fill="none" stroke="#000" stroke-width="1.4"><path d="M60 60 Q150 340 240 60"/><ellipse cx="150" cy="60" rx="90" ry="18"/>
@@ -144,8 +144,33 @@ export function demoApi(state: string): Api {
       }))
       .sort((a, b) => b.share - a.share || a.topicId - b.topicId),
   });
+  /** Where a student of the sample course might stand: on four angles, or on four question types without `&mapped`. */
+  const progress = (): Progress => {
+    const mapped = params.has("mapped");
+    const answering = !committed && results[state] === undefined;
+    const rows: Array<[string, Progress["angles"][number]["state"], number, number]> = [
+      ["Setting up a volume", "mastered", 4, 0], ["Choosing the direction of the normal", "learning", 5, 1],
+      ["Closing an open surface", "shaky", 6, 1], ["Flux through a flat piece", "unseen", 0, 0],
+    ];
+    return {
+      mapped, answering, focus, mastered: 1, total: rows.length,
+      next: !mapped || answering ? null
+        : state === "due" ? { state: "waiting", until: new Date(Date.UTC(2026, 11, 13, 15, 10)).toISOString() }
+        : state === "over" ? { state: "over ceiling" }
+        : { state: "angle", angleId: 3, name: rows[2]![0], followUp: true, reason: "You missed \"Closing an open surface\" because it was set up wrong, so this question is about the set-up." },
+      angles: rows.map(([name, at, attempts, recurring], i) => ({
+        angleId: i + 1, name, topicId: i === 0 ? 5 : 10, topic: i === 0 ? "Multiple integrals" : "Flux, Stokes and Divergence", typeId: i === 0 ? 111 : 101,
+        type: i === 0 ? "Volume between surfaces" : "Flux through a capped surface", share: 0.15, state: at, attempts, recurring: answering ? null : recurring,
+      })),
+      mistakes: answering ? null : !mapped ? [] : [
+        { angleId: 3, angle: rows[2]![0], cause: "setup", description: "Leaves out the flux through the disc that closes $S$.", count: 3 },
+        { angleId: 2, angle: rows[1]![0], cause: "slip", description: "Takes $\\mathbf{n}$ to point inward.", count: 2 },
+      ],
+      lowerBound: { blocks: 5, needTwo: 2, needOne: 1, needNone: 1 },
+    };
+  };
   return {
-    courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120 }],
+    courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120, mapped: params.has("mapped") }],
     map: async () => ({
       topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling, focus,
     }),
@@ -186,6 +211,7 @@ export function demoApi(state: string): Api {
     questions: async () => questions(),
     open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block: { ...block, chat }, feedback } : { state: "block", block: { ...block, chat } }),
     request: async () => ({ state: "block", block }),
+    progress: async () => progress(),
     set: async () => ({
       set: state === "waiting"
         ? { id: 2, stage: "writing", asked: 20, planned: 20, ready: 0, dropped: 0, startedAt: day(11, 20), finishedAt: null }
