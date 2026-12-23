@@ -1,11 +1,11 @@
-import { sendToModel } from "../llm/ask.js";
+import { sendOnce } from "../llm/ask.js";
 import { realcheckCommand } from "./realcheckCommand.js";
 
 /**
- * `npm run realcheck`. The app's transport leaves the client library's two silent repeats on, so each request counts three
- * times and even the $5 budget is refused. Change `attempts` to 1 only together with a transport that never repeats.
+ * `npm run realcheck`. `attempts` is 1 because `sendOnce` posts a request at most once, so one worst case is booked for each and
+ * a $5 budget covers the run's start. The two belong together: the app's `sendToModel` may post three times without saying so.
  */
-const LIVE = { send: sendToModel, attempts: 3 };
+const LIVE = { send: sendOnce, attempts: 1 };
 
 realcheckCommand(process.argv.slice(2), { env: process.env, transport: LIVE, cwd: process.cwd(), log: (line) => console.log(line) }).then(
   (code) => {

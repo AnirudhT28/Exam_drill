@@ -338,14 +338,14 @@ describe("the command", () => {
     expect(existsSync(join(dir, "r"))).toBe(false);
   });
 
-  it("npm run realcheck refuses to start with the key cleared", () => {
+  it("npm run realcheck refuses to start with the key removed", () => {
     const root = fileURLToPath(new URL("../..", import.meta.url));
     const dir = tmpDir();
     const script = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts.realcheck as string;
     expect(script).toBe("tsx server/src/sim/realcheckMain.ts");
-    // An environment of its own: nothing of this process's but where to find node.
-    const r = spawnSync("npm", ["run", "realcheck", "--", "--budget", "5", "--out", join(dir, "r")], {
-      cwd: root, env: { PATH: process.env.PATH, HOME: dir, ANTHROPIC_API_KEY: "", npm_config_update_notifier: "false" }, encoding: "utf8",
+    // An environment of its own: nothing of this process's but where to find node. The address cannot resolve, should the refusal ever fail.
+    const r = spawnSync("env", ["-u", "ANTHROPIC_API_KEY", "npm", "run", "realcheck", "--", "--budget", "5", "--out", join(dir, "r")], {
+      cwd: root, env: { PATH: process.env.PATH, HOME: dir, ANTHROPIC_BASE_URL: "https://model.invalid", npm_config_update_notifier: "false" }, encoding: "utf8",
     });
     expect(r.status).toBe(1);
     expect(r.stdout + r.stderr).toMatch(/ANTHROPIC_API_KEY is not set/);
