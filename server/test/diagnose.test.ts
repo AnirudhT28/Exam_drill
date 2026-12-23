@@ -435,9 +435,65 @@ describe("recurring mistakes", () => {
     ["Wrote $x^2$ for the power", "Wrote $x^3$ for the power", false],
     ["Wrote $a+b$ under the root", "Wrote $a-b$ under the root", false],
     ["Forgot the units", "Forgot the units conversion", false],
+    // Wording only.
+    ["Mistakenly used $x + 1$ for the bound", "Used $x+1$ for the bound", true],
+    ["Took z − 1 as the height", "took z - 1 as the height.", true],
+    ["Used $\\sin  x$, then stopped", "Used $\\sin x$ then stopped", true],
+    ["A minus sign was dropped", "The minus sign was dropped", true],
+    ["Applied the Chain Rule to the sum", "Applied the chain rule to the sum", true],
+    // The formula is another one.
+    ["Used Delta for the change", "Used delta for the change", false],
+    ["Used $x$ as the radius of the disk", "Used $\\sqrt{x}$ as the radius of the disk", false],
+    ["Used x as the radius of the disk", "Used sqrt{x} as the radius of the disk", false],
+    ["Wrote $\\ln|x|$ for the integral", "Wrote $\\ln x$ for the integral", false],
+    ["Wrote ln|x| for the integral", "Wrote ln x for the integral", false],
+    ["Expanded it as $2(x+1)$", "Expanded it as $2x+1$", false],
+    ["Expanded it as 2(x+1)", "Expanded it as 2x+1", false],
+    ["Took the half with $z \\ge 0$", "Took the half with $z \\le 0$", false],
+    ["Took the half with z ≥ 0", "Took the half with z ≤ 0", false],
+    ["Integrated $x$ and $y$ apart", "Integrated $x and y$ apart", false],
+    ["Used $\\Delta$ for the change", "Used $\\delta$ for the change", false],
+    ["Used \\Delta for the change", "Used \\delta for the change", false],
+    ["Wrote $dS$ for the area", "Wrote $ds$ for the area", false],
+    ["Wrote dS for the area", "Wrote ds for the area", false],
+    ["Wrote x² for the power", "Wrote x2 for the power", false],
+    ["Used 0.5 for the factor", "Used 5 for the factor", false],
+    ["Used n! ways in the count", "Used n ways in the count", false],
+    ["Wrote sin-cos under the root", "Wrote sin cos under the root", false],
+    ["Used f' in the quotient rule", "Used f in the quotient rule", false],
+    ["Used f(x,y) as the height", "Used f(xy) as the height", false],
+    // A letter that looks like an article is a quantity.
+    ["Multiplied a by the length of the side", "Multiplied by the length of the side", false],
+    ["Set a equal to the length of the side", "Set equal to the length of the side", false],
+    ["Wrote a sin t for the height", "Wrote sin t for the height", false],
+    // A qualifier says which thing it was.
+    ["Used the radius of the inner circle as the bound", "Used the radius of the outer circle as the bound", false],
+    ["Simplified the last fraction in the sum", "Simplified the last fraction in the sum incorrectly", false],
+    ["Did not differentiate the outer function", "Did not differentiate the outer function only", false],
+    ["Differentiated only the outer function", "Differentiated the only outer function", false],
   ])("%s / %s", (a, b, same) => {
     expect(groupMistakes([miss(a), miss(b, { questionId: 2 })])).toHaveLength(same ? 1 : 2);
     expect(groupMistakes([miss(b), miss(a, { questionId: 2 })])).toHaveLength(same ? 1 : 2);
+  });
+
+  const permutations = <T>(items: T[]): T[][] => (items.length < 2 ? [items]
+    : items.flatMap((item, i) => permutations(items.filter((_, j) => j !== i)).map((rest) => [item, ...rest])));
+  /** Each group's count under its first wording, less case and stop, for misses made in the given order. */
+  const countsOf = (descriptions: string[]) => Object.fromEntries(groupMistakes(descriptions.map((d, i) => miss(d, { questionId: i + 1, at: new Date(i) })))
+    .map((m) => [m.description.toLowerCase().replace(/\.$/, ""), m.count]));
+
+  it("a general wording never joins two specific ones, whichever came first", () => {
+    const plain = "Used the radius of the circle as the bound";
+    const inner = "Used the radius of the inner circle as the bound";
+    const outer = "Used the radius of the outer circle as the bound";
+    const once = permutations([plain, inner, outer]);
+    expect(once).toHaveLength(6);
+    for (const order of once) {
+      expect(countsOf(order)).toEqual({ [plain.toLowerCase()]: 1, [inner.toLowerCase()]: 1, [outer.toLowerCase()]: 1 });
+    }
+    for (const order of permutations([plain, inner, `${inner}.`, outer, outer.toLowerCase()])) {
+      expect(countsOf(order)).toEqual({ [plain.toLowerCase()]: 1, [inner.toLowerCase()]: 2, [outer.toLowerCase()]: 2 });
+    }
   });
 });
 
