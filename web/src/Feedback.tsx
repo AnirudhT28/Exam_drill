@@ -17,6 +17,10 @@ export function tally(feedback: FeedbackData): string {
   return `${wrong.length} part${wrong.length === 1 ? "" : "s"} to revisit: ${letters(wrong)}.`;
 }
 
+const ownMarks = (feedback: FeedbackData) => feedback.parts.filter((p) => p.selfMarked).length;
+/** Of two views of one question's marking, the later: the student's own marks are only ever added, whichever reply arrives last. */
+export const laterMarking = (now: FeedbackData, reply: FeedbackData): FeedbackData => (ownMarks(reply) >= ownMarks(now) ? reply : now);
+
 /** The marker's tick or cross, drawn in the margin under the part letter. */
 function Mark({ right }: { right: boolean }) {
   return (

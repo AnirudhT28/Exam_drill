@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Api, Course } from "./api";
 import { announced } from "./changes";
+import type { LineDrafts } from "./Diagnosis";
 import { Bar, Drill } from "./Drill";
 import type { Entered } from "./Feedback";
 
@@ -67,6 +68,8 @@ export function App({ api: given }: { api: Api }) {
   const drafts = useRef(new Map<number, Entered>());
   /** Typed, unsent chat messages by question id, kept the same way. */
   const chatDrafts = useRef(new Map<number, string>());
+  /** What the student typed on why a part was missed and has not sent, kept the same way. */
+  const lineDrafts = useRef<LineDrafts>(new Map());
 
   useEffect(() => {
     api.courses().then(setCourses, () => setFailed(true));
@@ -116,12 +119,17 @@ export function App({ api: given }: { api: Api }) {
         <Bar course={course} skipTo={`${view}-list`} skipLabel={view}>{nav}</Bar>
         <Suspense fallback={<main className="paper"><p className="quiet">Loading the {view}…</p></main>}>
           {view === "figures" ? <Figures api={api} course={course} />
-            : view === "questions" ? <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} />
+            : view === "questions" ? <Questions api={api} course={course} onDrill={toDrill} chatDrafts={chatDrafts.current} lineDrafts={lineDrafts.current} />
             : view === "set" ? <CourseSet key={course.id} api={api} changes={changes} course={course} target={angleOf(hash)} />
             : <Mistakes key={course.id} api={api} changes={changes} course={course} />}
         </Suspense>
       </section>
     );
   }
-  return <Drill key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} chatDrafts={chatDrafts.current} />;
+  return (
+    <Drill
+      key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} chatDrafts={chatDrafts.current}
+      lineDrafts={lineDrafts.current}
+    />
+  );
 }

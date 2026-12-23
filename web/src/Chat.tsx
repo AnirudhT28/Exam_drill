@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type Api, type ChatTurn, type Spend } from "./api";
-import { MathText } from "./MathText";
+import { hasMath, MathText } from "./MathText";
 import { money, SpendLimit } from "./SpendLimit";
 
 /** Said beside the chat box while the question is still being answered. */
 export const CHAT_NOTE = "Asking before you answer counts as help: the question will come back later. The chat explains wording and rules; it gives no answers until yours are checked.";
+/** The same in a course with an angle map, where help keeps an answer from counting and brings no question back by itself. */
+export const MAPPED_CHAT_NOTE = "Asking before you answer counts as help: right answers to this question will not count toward mastery. The chat explains wording and rules; it gives no answers until yours are checked.";
 /** Said beside the chat box once the answers are checked. */
 export const CHAT_OPEN_NOTE = "Your answers are checked, so the chat can discuss the solution and your marking. Asking now does not count as help.";
 /** The longest message the server takes. */
@@ -15,8 +17,11 @@ const MAX_MESSAGE = 1000;
  * it says that asking counts as help. The typed text is kept in `drafts` by question id until it is sent, and stays in the
  * box (and goes back into `drafts`) when a message fails. A reply is said through `say` and never takes the focus.
  */
-export function Chat({ api, courseId, questionId, committed, turns, onTurns, say, drafts, ceiling = null, onSpend }: {
-  api: Api; courseId: number; questionId: number;
+export function Chat({ api, courseId, mapped, questionId, committed, turns, onTurns, say, drafts, ceiling = null, onSpend }: {
+  api: Api; courseId: number;
+  /** Whether the course has an angle map. */
+  mapped: boolean;
+  questionId: number;
   /** Whether the question's answers have been checked. */
   committed: boolean;
   turns: ChatTurn[]; onTurns: (turns: ChatTurn[]) => void;
@@ -76,7 +81,7 @@ export function Chat({ api, courseId, questionId, committed, turns, onTurns, say
         case "replied":
           onTurns(result.exchanges);
           type("");
-          say(`The chat replied: ${result.reply}`);
+          say(mapped && hasMath(result.reply) ? "The chat replied. The reply has a formula and is in the chat." : `The chat replied: ${result.reply}`);
           break;
         case "over ceiling":
           fail("This month’s spending limit is reached, so the chat cannot answer. Your message is kept; raise the monthly limit below, then send it again.", true);
@@ -131,7 +136,7 @@ export function Chat({ api, courseId, questionId, committed, turns, onTurns, say
         </button>
       </div>
       <div id={`${id}-body`} className={open ? "chatbody open" : "chatbody"}>
-        <p className="chatnote" id={`${id}-note`}>{committed ? CHAT_OPEN_NOTE : CHAT_NOTE}</p>
+        <p className="chatnote" id={`${id}-note`}>{committed ? CHAT_OPEN_NOTE : mapped ? MAPPED_CHAT_NOTE : CHAT_NOTE}</p>
         {turns.length > 0 && (
           <ol className="chatlog" role="list" aria-label="Messages so far">
             {turns.map((turn, i) => (

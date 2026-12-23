@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { parseNumber } from "../../server/src/drill/number";
 import {
-  ApiError, type Answer, type Api, type ChatTurn, type Course, type CourseMap, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
+  ApiError, type Answer, type Api, type ChatTurn, type Course, type Feedback as FeedbackData, type NextResult, type Spend, type StudentBlock,
   type StudentPart,
 } from "./api";
 import { Chat } from "./Chat";
-import { Feedback, HELP_RUNG, tally, type Entered, type EnteredPart } from "./Feedback";
+import { useCourseMap } from "./courseMap";
+import { dropLines, type LineDrafts } from "./Diagnosis";
+import { Feedback, HELP_RUNG, laterMarking, tally, type Entered, type EnteredPart } from "./Feedback";
 import { letter, letters } from "./letters";
-import { asMath, MathText, Scroller } from "./MathText";
+import { asMath, hasMath, MathText, Scroller } from "./MathText";
 import { drilling, SkillMap } from "./SkillMap";
 import { money, SpendLimit } from "./SpendLimit";
 
@@ -38,6 +40,8 @@ const NOTHING_DUE = "No question is due yet.";
 const ALL_MASTERED = "Nothing is left to master here.";
 /** Said beside the hint button before the first hint that counts. */
 export const HELP_NOTE = "Hints 3 and 4 count as help: the question will come back later.";
+/** The same in a course with an angle map, where help keeps the part from counting and brings no question back by itself. */
+export const MAPPED_HELP_NOTE = "Hints 3 and 4 count as help: a right answer to this part will not count toward mastery.";
 const SIDE_KEY = "drill-side";
 type Side = "topics" | "chat";
 
@@ -194,7 +198,7 @@ function AnswerControl({ part, entered, onChange }: { part: StudentPart; entered
  * The hints of one part, under its answer field so that asking for one never moves the field: the hints shown so far,
  * numbered, then a button for the next one that says how many are left. Before the third it says that the next ones count.
  */
-function Hints({ part, asking, problem, onHint }: { part: StudentPart; asking: boolean; problem: boolean; onHint: () => void }) {
+function Hints({ part, helpNote, asking, problem, onHint }: { part: StudentPart; helpNote: string; asking: boolean; problem: boolean; onHint: () => void }) {
   const { shown, left } = part.hints;
   const list = useRef<HTMLOListElement>(null);
   const hadButton = useRef(left > 0);
@@ -221,7 +225,7 @@ function Hints({ part, asking, problem, onHint }: { part: StudentPart; asking: b
           >
             {shown.length === 0 ? "Hint" : "Next hint"} ({left} left)
           </button>
-          {counts && <span className="quiet small" id={noteId}>{HELP_NOTE}</span>}
+          {counts && <span className="quiet small" id={noteId}>{helpNote}</span>}
         </div>
       )}
       {problem && <p className="problem" role="alert">The hint could not be loaded. Try again.</p>}
@@ -262,8 +266,8 @@ export function BlockHead({ api, block, heading }: { api: Api; block: StudentBlo
   );
 }
 
-function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip, onHint, hinting, hintFailed, sending, skipping, problem, checkButton, limit }: {
-  api: Api; block: StudentBlock; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
+function Answering({ api, block, helpNote, heading, entered, setEntered, onCommit, onSkip, onHint, hinting, hintFailed, sending, skipping, problem, checkButton, limit }: {
+  api: Api; block: StudentBlock; helpNote: string; heading: Heading; entered: Entered; setEntered: (e: Entered) => void; onCommit: () => void;
   onSkip: () => void; onHint: (label: string) => void;
   /** The part a hint is being fetched for, and the part whose last hint could not be fetched. */
   hinting: string | null; hintFailed: string | null;
@@ -304,7 +308,7 @@ function Answering({ api, block, heading, entered, setEntered, onCommit, onSkip,
             <div className="body">
               <p className="qtext" id={`prompt-${part.label}`}><MathText text={part.prompt} /></p>
               <AnswerControl part={part} entered={entered[part.label]} onChange={(e) => setEntered({ ...entered, [part.label]: e })} />
-              <Hints part={part} asking={busy || hinting !== null} problem={hintFailed === part.label} onHint={() => onHint(part.label)} />
+              <Hints part={part} helpNote={helpNote} asking={busy || hinting !== null} problem={hintFailed === part.label} onHint={() => onHint(part.label)} />
             </div>
           </li>
         ))}
@@ -402,20 +406,21 @@ function Resting({ screen, focus, heading, problem, onNext, onAllTopics }: {
  * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
  * shown with the first block, and said in its place, when the student asked for a question while answering this one.
  */
-export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
+export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts }: {
   api: Api; course: Course; nav?: ReactNode; notice?: string | null;
   /** Typed answers by question id, kept by the caller so they survive a visit to another view. */
   drafts?: Map<number, Entered>;
   /** Typed, unsent chat messages by question id, kept the same way. */
   chatDrafts?: Map<number, string>;
+  /** Typed, unsent lines on why a part was missed, kept the same way. */
+  lineDrafts?: LineDrafts;
 }) {
   const [side, setSide] = useState<Side>(rememberedSide);
   const ownChatDrafts = useRef(new Map<number, string>());
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [note, setNote] = useState<string | null>(notice ?? null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
-  const [map, setMap] = useState<CourseMap | null>(null);
-  const [mapFailed, setMapFailed] = useState(false);
+  const { map, failed: mapFailed, load: loadMap, changeFocus: storeFocus, spent } = useCourseMap(api, course.id);
   const [entered, setEntered] = useState<Entered>({});
   const [sending, setSending] = useState(false);
   const [skipping, setSkipping] = useState(false);
@@ -425,6 +430,8 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
   const busy = useRef(false);
   const ownDrafts = useRef(new Map<number, Entered>());
   const kept = drafts ?? ownDrafts.current;
+  const ownLines = useRef<LineDrafts>(new Map());
+  const keptLines = lineDrafts ?? ownLines.current;
   const [problem, setProblem] = useState<string | null>(null);
   /** The spend limit stopped a commit: the limit field shows under the note. */
   const [limitStopped, setLimitStopped] = useState(false);
@@ -434,22 +441,14 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
   const shownId = useRef<number | null>(null);
   const preparing = useRef<string | null>(null);
   const alive = useRef(true);
+  /** The question whose marking is on the page, for a reply that may come after the student went on. */
+  const marking = useRef<number | null>(null);
+  marking.current = screen.kind === "feedback" ? screen.block.questionId : null;
   const heading = useRef<HTMLHeadingElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
 
   /** Writes into the page's one live region; the same words twice are still read out. */
   const say = useCallback((words: string) => setSaid((old) => (old === words ? `${words}${NBSP}` : words)), []);
-
-  const loadMap = useCallback(async () => {
-    try {
-      const m = await api.map(course.id);
-      if (alive.current) setMap(m);
-      return m;
-    } catch {
-      if (alive.current) setMapFailed(true);
-      return null;
-    }
-  }, [api, course.id]);
 
   const show = useCallback((result: NextResult) => {
     if (!alive.current) return;
@@ -623,6 +622,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
     const { block } = screen;
     const result = await api.selfMark(course.id, block.questionId, label, right);
     if (!alive.current) return;
+    if (marking.current !== block.questionId) return void loadMap();
     let feedback: FeedbackData;
     if (result.state === "marked") {
       feedback = result.feedback;
@@ -630,7 +630,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
     } else {
       // Already marked, perhaps in another tab: the stored feedback comes back from a repeated commit.
       const stored = await api.commit(course.id, block.questionId, answersFor(block, entered));
-      if (!alive.current) return;
+      if (!alive.current || marking.current !== block.questionId) return;
       if (stored.state !== "marked") {
         if (stored.state === "not current") await closedElsewhere();
         return;
@@ -638,7 +638,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
       feedback = stored.feedback;
       setProblem(`Part ${letter(label)} was already marked.`);
     }
-    setScreen((s) => (s.kind === "feedback" && s.block.questionId === feedback.questionId ? { ...s, feedback } : s));
+    setScreen((s) => (s.kind === "feedback" && s.block.questionId === feedback.questionId ? { ...s, feedback: laterMarking(s.feedback, feedback) } : s));
     void loadMap();
   };
 
@@ -655,6 +655,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
       return;
     }
     kept.delete(screen.block.questionId);
+    dropLines(keptLines, course.id, screen.block.questionId, screen.block.parts.map((p) => p.label));
     void loadMap();
     moveOn();
   };
@@ -678,7 +679,9 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
         ? { ...s, block: { ...s.block, parts: s.block.parts.map((p) => (p.label === label ? { ...p, hints } : p)) } }
         : s));
       const last = result.shown[result.shown.length - 1];
-      say(last === undefined ? `No hint for part ${letter(label)}.` : `Hint ${result.shown.length} for part ${letter(label)}: ${last}`);
+      say(last === undefined ? `No hint for part ${letter(label)}.`
+        : course.mapped && hasMath(last) ? `Hint ${result.shown.length} for part ${letter(label)} has a formula. It is under the part’s answer.`
+        : `Hint ${result.shown.length} for part ${letter(label)}: ${last}`);
     } catch {
       if (alive.current) setHintFailed(label);
     } finally {
@@ -723,20 +726,13 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
 
   /** The topics to drill: shown at once, then as the server stored them; put back if it did not. */
   const changeFocus = async (topicIds: number[]) => {
-    const before = map?.focus ?? [];
-    setMap((m) => (m ? { ...m, focus: topicIds } : m));
     setFocusProblem(null);
-    try {
-      const stored = await api.setFocus(course.id, topicIds);
-      if (!alive.current) return;
-      setMap(stored);
-      setScreen((s) => (s.kind === "waiting" || s.kind === "mastered" ? { ...s, changed: true } : s));
-      say(`${drilling(stored.focus.length)}.`);
-    } catch {
-      if (!alive.current) return;
-      setMap((m) => (m ? { ...m, focus: before } : m));
-      setFocusProblem("The focus was not saved. Try again.");
-    }
+    const { saved, newest, topics } = await storeFocus(topicIds);
+    if (!alive.current) return;
+    if (saved) setScreen((s) => (s.kind === "waiting" || s.kind === "mastered" ? { ...s, changed: true } : s));
+    if (!newest) return;
+    if (saved) say(`${drilling(topics)}.`);
+    else setFocusProblem("The focus was not saved. Try again.");
   };
 
   /** Clears the focus and goes on. The button that does it stays until the server has stored the change. */
@@ -746,15 +742,13 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
     busy.current = true;
     setProblem(null);
     try {
-      const stored = await api.setFocus(course.id, []);
+      const { saved } = await storeFocus([], false);
       if (!alive.current) return;
-      setMap(stored);
+      if (!saved) return setProblem("The focus was not saved. Try again.");
       setFocusProblem(null);
       await next();
       // The button goes with the topics it cleared. On a new view this is done again, for the heading that appears.
       if (alive.current && (document.activeElement === pressed || document.activeElement === document.body)) heading.current?.focus({ preventScroll: true });
-    } catch {
-      if (alive.current) setProblem("The focus was not saved. Try again.");
     } finally {
       busy.current = false;
     }
@@ -762,7 +756,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
 
   /** A new limit was saved: the map shows it, and the step it stopped is tried again. */
   const limitSaved = (spend: Spend) => {
-    setMap((m) => (m ? { ...m, ...spend } : m));
+    spent(spend);
     if (screen.kind === "answering") {
       setLimitStopped(false);
       setProblem(`The monthly limit is now ${money(spend.ceiling)}. Check your answers again.`);
@@ -781,7 +775,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
     case "answering":
       body = (
         <Answering
-          api={api} block={screen.block} heading={heading} entered={entered} setEntered={enter} onCommit={() => void commit()}
+          api={api} block={screen.block} helpNote={course.mapped ? MAPPED_HELP_NOTE : HELP_NOTE} heading={heading} entered={entered} setEntered={enter} onCommit={() => void commit()}
           onSkip={() => void skip()} onHint={(label) => void hint(label)} hinting={hinting} hintFailed={hintFailed} sending={sending} skipping={skipping} problem={problem} checkButton={checkButton}
           limit={limitStopped ? <SpendLimit api={api} ceiling={map?.ceiling ?? null} onSaved={limitSaved} /> : null}
         />
@@ -793,7 +787,7 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
           <BlockHead api={api} block={screen.block} heading={heading} />
           <Feedback
             block={screen.block} feedback={screen.feedback} onSelfMark={selfMark} onNext={() => moveOn()} onReport={() => void report()}
-            why={{ api, courseId: course.id, say }}
+            why={{ api, courseId: course.id, say, drafts: keptLines }}
           />
           {problem && <p className="problem actions-note" role="alert">{problem}</p>}
         </>
@@ -879,9 +873,9 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts }: {
           />
           {onPage ? (
             <Chat
-              key={onPage.questionId} api={api} courseId={course.id} questionId={onPage.questionId} committed={screen.kind === "feedback"}
+              key={onPage.questionId} api={api} courseId={course.id} mapped={course.mapped} questionId={onPage.questionId} committed={screen.kind === "feedback"}
               turns={onPage.chat} onTurns={(chat) => setChat(onPage.questionId, chat)} say={say} drafts={chatDrafts ?? ownChatDrafts.current}
-              ceiling={map?.ceiling ?? null} onSpend={(spend) => setMap((m) => (m ? { ...m, ...spend } : m))}
+              ceiling={map?.ceiling ?? null} onSpend={spent}
             />
           ) : (
             <section className="chat empty" aria-label="Chat about this question">

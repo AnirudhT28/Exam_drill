@@ -46,6 +46,9 @@ export function splitMath(text: string): Piece[] {
   return pieces;
 }
 
+/** Whether text has maths in it, which read out as typed would be its TeX. */
+export const hasMath = (text: string): boolean => splitMath(text).some((p) => p.kind === "math");
+
 /** Limits on every render, so model text cannot draw a huge rule or expand macros without end. */
 const LIMITS: KatexOptions = { strict: "ignore", maxSize: 20, maxExpand: 1000 };
 

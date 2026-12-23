@@ -1,14 +1,24 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Api, Cause, Diagnosis, DiagnosisPart } from "./api";
 import { letter, letters } from "./letters";
-import { MathText } from "./MathText";
+import { hasMath, MathText } from "./MathText";
 
 /** The longest line the server takes about one part, in UTF-16 code units, which is also how a field's maxLength counts. */
 const LINE_MAX = 300;
 const WAITING = "Working out what went wrong… You can go on without waiting.";
 
-/** What a marked block needs to ask why its parts were missed. `say` writes into the page's polite live region. */
-export type Why = { api: Pick<Api, "diagnose" | "declineDiagnosis">; courseId: number; say: (words: string) => void };
+/** Typed lines not stored yet, by course, question and part. */
+export type LineDrafts = Map<string, string>;
+const draftKey = (courseId: number, questionId: number, label: string) => `${courseId}:${questionId}:${label}`;
+export function dropLines(drafts: LineDrafts, courseId: number, questionId: number, labels: string[]): void {
+  for (const label of labels) drafts.delete(draftKey(courseId, questionId, label));
+}
+
+/**
+ * What a marked block needs to ask why its parts were missed. `say` writes into the page's polite live region. `drafts` is kept
+ * by the caller, so that a line typed and not sent survives a visit to another question or view.
+ */
+export type Why = { api: Pick<Api, "diagnose" | "declineDiagnosis">; courseId: number; say: (words: string) => void; drafts?: LineDrafts };
 
 /** Each cause in plain words. */
 const CAUSES: Record<Exclude<Cause, "prerequisite">, string> = {
@@ -30,8 +40,9 @@ function causeOf(part: DiagnosisPart): string {
 const isFound = (part: DiagnosisPart) => part.state === "done" && part.cause !== null && part.cause !== "unknown";
 const isSettled = (part: DiagnosisPart) => part.state !== "open" && part.state !== "pending";
 
+/** The causes as they are read out. The mistake itself is left to the part's result, where its maths is set and not read as TeX. */
 const spoken = (parts: DiagnosisPart[]) =>
-  parts.map((p) => `Part ${letter(p.label)}: ${causeOf(p)}${isFound(p) && p.description ? ` The mistake: ${p.description}` : ""}`).join(" ");
+  parts.map((p) => `Part ${letter(p.label)}: ${causeOf(p.prerequisite && hasMath(p.prerequisite.name) ? { ...p, prerequisite: null } : p)}`).join(" ");
 
 const RANK: Record<DiagnosisPart["state"], number> = { open: 0, pending: 1, failed: 2, done: 2, declined: 3 };
 
@@ -81,6 +92,16 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
   const view = why && stored ? (replied ? merged(stored, replied) : stored) : null;
   const open = view?.parts.filter((p) => p.state === "open") ?? [];
   const pending = view?.parts.filter((p) => p.state === "pending") ?? [];
+  const drafts = why?.drafts;
+  const courseId = why?.courseId;
+  /** The parts whose line is stored, whoever sent it: what was typed here for them is no draft any more. */
+  const drop = (parts: DiagnosisPart[]) => {
+    if (drafts && courseId !== undefined) dropLines(drafts, courseId, questionId, parts.filter((p) => p.state !== "open").map((p) => p.label));
+  };
+  useEffect(() => {
+    if (view) drop(view.parts);
+  });
+  const lineOf = (label: string) => lines[label] ?? (courseId === undefined ? undefined : drafts?.get(draftKey(courseId, questionId, label))) ?? "";
 
   const take = (diagnosis: Diagnosis, focusLabel: string | undefined) => {
     if (document.activeElement !== document.body) focusNext.current = focusLabel ?? null;
@@ -106,6 +127,8 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
     setProblem(null);
     try {
       const result = await (typed ? why.api.diagnose(why.courseId, questionId, typed) : why.api.diagnose(why.courseId, questionId));
+      // Even when the student has left: a stored line must not come back as unsent.
+      if (result.state === "diagnosed") drop(result.diagnosis.parts);
       if (!alive.current) return;
       const got = result.state === "diagnosed" ? result.diagnosis.parts.filter((p) => asked.includes(p.label) && isSettled(p)) : [];
       if (result.state !== "diagnosed" || got.length === 0) {
@@ -125,7 +148,7 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
   const submit = () => {
     if (!view || open.length === 0 || view.unmarked.length > 0 || busy.current) return;
     why?.say(WAITING);
-    void ask(open.map((p) => p.label), Object.fromEntries(open.map((p) => [p.label, lines[p.label] ?? ""])));
+    void ask(open.map((p) => p.label), Object.fromEntries(open.map((p) => [p.label, lineOf(p.label)])));
   };
 
   const join = () => void ask(pending.map((p) => p.label));
@@ -158,8 +181,11 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
   };
 
   return {
-    view, open, isPending, lines, sending, problem, joinFailed, declining, declineFailed, submit, join, decline,
-    setLine: (label: string, line: string) => setLines((all) => ({ ...all, [label]: line })),
+    view, open, isPending, lineOf, sending, problem, joinFailed, declining, declineFailed, submit, join, decline,
+    setLine: (label: string, line: string) => {
+      setLines((all) => ({ ...all, [label]: line }));
+      if (courseId !== undefined) drafts?.set(draftKey(courseId, questionId, label), line);
+    },
     resultRef: (label: string) => (el: HTMLElement | null) => {
       if (el) results.current.set(label, el);
       else results.current.delete(label);
@@ -178,7 +204,7 @@ export function WhyPart({ label, why }: { label: string; why: State }) {
       <div className="why">
         <label className="alabel" htmlFor={id}>What did you do? (optional)<span className="sr">, part {letter(label)}</span></label>
         <input
-          id={id} className="write wide" type="text" maxLength={LINE_MAX} autoComplete="off" value={why.lines[label] ?? ""} readOnly={why.sending}
+          id={id} className="write wide" type="text" maxLength={LINE_MAX} autoComplete="off" value={why.lineOf(label)} readOnly={why.sending}
           onChange={(e) => why.setLine(label, e.currentTarget.value)}
         />
       </div>
@@ -194,7 +220,7 @@ export function WhyPart({ label, why }: { label: string; why: State }) {
         : isFound(part) ? (
           <>
             <p className="whyhead">{part.confident ? "What went wrong" : "What may have gone wrong"}</p>
-            <p>{causeOf(part)}</p>
+            <p><MathText text={causeOf(part)} /></p>
             {part.description && <p>The mistake: <MathText text={part.description} /></p>}
             <button
               type="button" className="quietlink" aria-disabled={busy} aria-label={`That’s not it, for part ${letter(label)}`}
