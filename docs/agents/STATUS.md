@@ -149,7 +149,7 @@ Fixes in `3cdfbcb` and `ebb02c3` let both early-miss and early-help histories se
 
 ### F5
 
-Lead checks at `ff21f0d` passed typecheck, 1,178 tests across 52 files (2 skipped, 0 failed) and web build with a chunk warning. Review pending.
+Lead checks at `ff21f0d` passed typecheck, 1,178 tests across 52 files (2 skipped, 0 failed) and web build with a chunk warning. Review found 1 Critical, 1 Important and 3 Minor issues.
 
 - 10 scripted blocks produced 1/12 mastered, matching the independent tally and F2 totals. Two recurring mistakes had counts of 3 and 2.
 - Lower bounds matched 3/3 hand calculations. Fresh 12 × 2 = 24, mixed 10 × 2 + 1 = 21, mastered 0. A fresh course completed in 24 two-part blocks.
@@ -157,6 +157,14 @@ Lead checks at `ff21f0d` passed typecheck, 1,178 tests across 52 files (2 skippe
 
 - Both views rendered in component tests for all 3 sizes and legacy cases. The scripted page showed 1/12 mastered and a lower bound of 21. The 200-angle case showed 400. The UI calls a block a question.
 - A progress window left visible next to a drill window could retain an earlier recommendation. Review and mitigation pending. Links for a newly mapped course appear on reload.
+
+F5 review, open
+
+1. Critical. After a skip, progress disclosed the same reason and named mistake as later feedback on reopening.
+2. Important. Progress revealed the next reason before that block was served. Give precedence to F4 privacy. Show a generic upcoming question or follow-up and explain only the last committed block when safe.
+3. Minor. The spending limit can make the recommendation wrong.
+4. Minor. The saved page fixture needs a server contract comparison.
+5. Minor. A second visible window can keep stale cues.
 
 F6 through F8 have no measurements yet. Real-model work is outside this build.
 
@@ -180,4 +188,5 @@ F6 through F8 have no measurements yet. Real-model work is outside this build.
 16. Back-end — F4 review fixes and 23 more tests through `ebb02c3`.
 17. Back-end — F5 progress endpoint `4a8cda0`, 31 tests passed.
 18. Front-end — F5 set and mistakes views `ff21f0d`, 39 component tests.
-19. Reviewer — F5 independent review in progress.
+19. Reviewer — F5 marks confirmed with five findings.
+20. Back-end — F5 progress privacy and ceiling fixes in progress.
