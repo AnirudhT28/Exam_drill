@@ -218,7 +218,7 @@ function wordsOf(text: string): string[] {
  * Outside formulas, sentence case, punctuation, articles, plurals, fillers and a closing "only" are dropped. A formula is kept
  * whole but for its spacing, since any sign in it can be the whole difference between two mistakes. When in doubt they differ.
  */
-function meaningOf(description: string): string {
+export function meaningOf(description: string): string {
   const pieces = description.normalize("NFC").replace(/[−–]/g, "-").replace(/’/g, "'").split(FORMULA);
   const said = pieces.flatMap((piece, i) => {
     if (i % 2 === 0) return wordsOf(i === 0 ? piece.replace(FIRST_ARTICLE, " ") : piece);

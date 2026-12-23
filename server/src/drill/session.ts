@@ -99,12 +99,11 @@ export type NextResult =
   /** With an angle map only. Every angle in the focus is mastered. */
   | { state: "mastered" };
 /**
- * What `next` would give now, for the progress view between questions. The angle and the reason are cues to the question that
- * comes of it, so this is never sent while one is being answered.
+ * What `next` would give now, for the progress view between questions. Of a question to come it says what the question itself
+ * says before the commit and no more: its angle, what it is for and why are cues to it.
  */
 export type Upcoming =
-  /** `reason` is null until a question has been committed. */
-  | { state: "angle"; angleId: number; name: string; followUp: boolean; reason: string | null }
+  | { state: "question"; followUp: boolean }
   /** A question of the type the student asked for. */
   | { state: "asked for" }
   /** The follow-up of a miss whose cause is still to be given or worked out. */
@@ -522,14 +521,13 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
 
   /**
    * The history as it is, the ready blocks that may be served by themselves, and the angles a block can be written for now.
-   * `gone` says which blocks have lost their figure.
+   * `gone` says which blocks have lost their figure, and `over` whether the spend ceiling leaves only ready blocks.
    */
-  function choosing(courseId: number, c: CourseState, gone = figureGone): Choosing {
+  function choosing(courseId: number, c: CourseState, gone = figureGone, over = stillOver(c)): Choosing {
     const materials = materialsOf(db, courseId);
     const input = selectorInput(db, courseId, now(), materials);
     // Asked-for blocks are served ahead of the choice, not by it. One on an angle that has left the map fits no target.
     const ready = readyQuestions(db, courseId).filter((q) => q.skippedAt === null && !q.requested && !gone(q));
-    const over = stillOver(c);
     return { input, materials, ready, writable: new Set(input.angles.filter((a) => a.available && !over && !c.failedAngles.has(a.id)).map((a) => a.id)) };
   }
 
@@ -644,18 +642,22 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
   function upcoming(courseId: number): Upcoming | null {
     const c = stateOf(courseId);
     if (!isMapped(courseId) || currentQuestion(db, courseId)) return null;
-    if (c.request || c.preparing?.requested || askedFor(courseId, figureExcluded)) return { state: "asked for" };
-    const ch = choosing(courseId, c, figureExcluded);
+    if (askedFor(courseId, figureExcluded)) return { state: "asked for" };
+    // Read afresh, as this run may not have been refused a request yet. A question still to be written is then not promised, even
+    // one whose first request is out, as its check is another.
+    const over = noRoom(c);
+    if (c.request || c.preparing?.requested) return { state: over ? "over ceiling" : "asked for" };
+    const ch = choosing(courseId, c, figureExcluded, over);
     // The same choice as in `nextOnMap`.
     const picked = pickNext(ch.input, { ready: ch.ready, writable: ch.writable, held: undecided(courseId, c, ch.input, true), passOver: c.skip });
     if (picked.kind === "idle") {
-      if (stillOver(c) && selectNext(ch.input).kind === "target") return { state: "over ceiling" };
+      if (over && selectNext(ch.input).kind === "target") return { state: "over ceiling" };
       return picked.why === "waiting" ? { state: "waiting", until: picked.until!.toISOString() } : { state: picked.why };
     }
-    const { angleId, followUp, reason, owed } = picked.target;
+    const { followUp, owed } = picked.target;
     // The student may still say why the last block was missed, which would change what this one is for.
     if (picked.kind === "held" || (owed && undecided(courseId, c, ch.input, false).has(owed.questionId))) return { state: "deciding" };
-    return { state: "angle", angleId, name: ch.input.angles.find((a) => a.id === angleId)!.name, followUp, reason: ch.input.blocks.length > 0 ? reason : null };
+    return { state: "question", followUp };
   }
 
   /** For every topic of the course, its name and the types a question can be produced for now: not excluded, and with an angle that has material left and has not failed this run. */
@@ -949,17 +951,22 @@ export function makeSession(db: Db, ask: Ask, now: () => Date = () => new Date()
     });
   }
 
-  /**
-   * Whether the spend ceiling still leaves no room for a new question. Checked afresh on every call, so the state clears as
-   * soon as the ceiling is raised or a new month starts.
-   */
-  function stillOver(c: CourseState): boolean {
-    if (!c.overCeiling) return false;
+  /** Whether the spend ceiling leaves no room for a new question now; as last known when it cannot be checked. */
+  function noRoom(c: CourseState): boolean {
     try {
-      if (hasRoomFor(db, "generate", now())) c.overCeiling = false;
+      return !hasRoomFor(db, "generate", now());
     } catch (error) {
       log(`checking the spend ceiling failed: ${messageOf(error)}`);
+      return c.overCeiling;
     }
+  }
+
+  /**
+   * Whether the spend ceiling, once it has refused a request, still leaves no room for a new question. Checked afresh on every
+   * call, so the state clears as soon as the ceiling is raised or a new month starts.
+   */
+  function stillOver(c: CourseState): boolean {
+    if (c.overCeiling) c.overCeiling = noRoom(c);
     return c.overCeiling;
   }
 

@@ -1,7 +1,7 @@
 import type { Db } from "../db/open.js";
-import { angleName, anglesOf, currentQuestion, focusOf, mapOf, typeShares } from "../db/records.js";
-import type { Cause } from "../types.js";
-import { mistakesOf } from "./diagnose.js";
+import { allAnglesOf, angleName, anglesOf, currentQuestion, focusOf, mapOf, partAnglesOfQuestion, questionsOfCourse, typeShares } from "../db/records.js";
+import type { Cause, QuestionRow } from "../types.js";
+import { groupMistakes, meaningOf, missesOf, type Mistake } from "./diagnose.js";
 import { evidenceOfCourse } from "./evidence.js";
 import { blocksToMastery, foldAngle, foldAngles, MASTERY_BLOCKS, type AngleState } from "./learner.js";
 import type { Upcoming } from "./session.js";
@@ -18,7 +18,10 @@ export type ProgressAngle = {
   state: AngleState;
   /** The parts answered on it that have a mark. */
   attempts: number;
-  /** How many different mistakes have been made on it twice or more; null while a question is being answered. */
+  /**
+   * How many of `mistakes` are on it. Null while a question is being answered; and, while `mistakesPartial`, on every angle with
+   * none to show, as a null on those with something held back alone would give away which they are.
+   */
   recurring: number | null;
 };
 /** A mistake made twice or more. `angleId` is one of `angles`, or null when its angle is not among them any more. */
@@ -27,8 +30,8 @@ export type Progress = {
   /** Whether the course has an angle map. Without one each question type stands as one angle. */
   mapped: boolean;
   /**
-   * Whether a question is being answered. `next`, `mistakes` and each `recurring` are then null, whatever the question is, as
-   * any of them could be a cue to it; the rest is what it was before the question was given.
+   * Whether a question is being answered. `next`, `lastReason`, `mistakes` and each `recurring` are then null, whatever the
+   * question is, as any of them could be a cue to it; the rest is what it was before the question was given.
    */
   answering: boolean;
   /** The topics chosen to drill; empty for all. `next` keeps to it, and nothing else here does. */
@@ -36,10 +39,20 @@ export type Progress = {
   mastered: number; total: number;
   /** Null while `answering`, and in a course with no map. */
   next: Upcoming | null;
+  /**
+   * Why the last committed question was given, as its feedback says. Null while `answering`, when there is none or it has no reason
+   * on record, and when it could be a cue to a question put aside.
+   */
+  lastReason: string | null;
   /** In prerequisite order; see `inOrder`. */
   angles: ProgressAngle[];
   /** The most frequent first. */
   mistakes: ProgressMistake[] | null;
+  /**
+   * Whether a question put aside can still be answered, so `mistakes` leaves out any that could be a cue to it. It does not say
+   * that there is one, nor on which angle. False while `answering`, when all are left out.
+   */
+  mistakesPartial: boolean;
   /** The fewest blocks that could give mastery of every angle, were each part from now on right and without help; and how many angles need two, one and none. */
   lowerBound: { blocks: number; needTwo: number; needOne: number; needNone: number };
 };
@@ -62,6 +75,47 @@ export function inOrder<T extends { id: number; share: number; requires: number[
   return ordered;
 }
 
+/** What may be shown of the student's mistakes and of the last committed question, for the questions put aside and not yet answered. */
+type Shown = { mistakes: Mistake[]; lastReason: string | null; partial: boolean };
+
+/**
+ * A question put aside can be opened again and answered for credit, so nothing its feedback would say may be shown until then.
+ * That holds for every mistake, however often made, on an angle it has to do with, and for the same mistake on any other.
+ */
+function shownOf(db: Db, courseId: number): Shown {
+  const rows = questionsOfCourse(db, courseId);
+  const misses = missesOf(db, courseId);
+  const all = allAnglesOf(db, courseId);
+  const typeOf = new Map(all.map((a) => [a.id, a.typeId]));
+  const onMap = new Set(anglesOf(db, courseId).map((a) => a.id));
+
+  /**
+   * The angles a question has to do with: its own and those of its parts, the ones missed for want of any of those, which a step
+   * back goes back from, and the ones its stored reason names, as why they were missed may have been taken back since.
+   */
+  const anglesFor = (row: QuestionRow): Set<number> => {
+    const own = new Set([row.angleId, ...Object.values(partAnglesOfQuestion(db, row.id))]);
+    return new Set([
+      ...own,
+      ...misses.filter((m) => m.prerequisiteAngleId !== null && own.has(m.prerequisiteAngleId)).map((m) => m.angleId),
+      ...all.filter((a) => row.reason?.includes(`"${a.name}"`)).map((a) => a.id),
+    ]);
+  };
+  const aside = new Set(rows.filter((q) => q.status === "ready" && q.skippedAt !== null).flatMap((q) => [...anglesFor(q)]));
+  // An angle off the map may be the same idea as any other of its question type.
+  const isAside = (id: number) => aside.has(id) || [...aside].some((other) => typeOf.get(other) === typeOf.get(id) && !(onMap.has(other) && onMap.has(id)));
+
+  const mistakes = groupMistakes(misses);
+  const said = new Set(mistakes.filter((m) => isAside(m.angleId)).map((m) => meaningOf(m.description)));
+  const isHeld = (m: Mistake) => isAside(m.angleId) || said.has(meaningOf(m.description));
+
+  const last = rows.filter((q) => q.status === "committed")
+    .reduce<QuestionRow | null>((a, b) => (a === null || b.committedAt! > a.committedAt! || (b.committedAt === a.committedAt && b.id > a.id) ? b : a), null);
+  const about = last === null ? new Set<number>() : anglesFor(last);
+  const lastIsSafe = ![...about].some(isAside) && !mistakes.some((m) => about.has(m.angleId) && isHeld(m));
+  return { mistakes: mistakes.filter((m) => !isHeld(m)), lastReason: lastIsSafe ? last?.reason ?? null : null, partial: aside.size > 0 };
+}
+
 /** `upcoming` is what the session says is next. */
 export function progressOf(db: Db, courseId: number, now: Date, upcoming: Upcoming | null): Progress {
   const onMap = anglesOf(db, courseId);
@@ -69,7 +123,15 @@ export function progressOf(db: Db, courseId: number, now: Date, upcoming: Upcomi
   const shares = typeShares(db, courseId);
   const records = foldAngles(evidenceOfCourse(db, courseId), now);
   const answering = currentQuestion(db, courseId) !== null;
-  const mistakes = answering ? null : mistakesOf(db, courseId).filter((m) => m.count >= 2);
+  const mapped = onMap.some((a) => a.mapped);
+  const shown = answering ? null : shownOf(db, courseId);
+  const mistakes = shown && shown.mistakes.filter((m) => m.count >= 2);
+  // A course with no map has no mistakes on record, so none to leave out.
+  const mistakesPartial = mapped && shown !== null && shown.partial;
+  const recurringOn = (angleId: number): number | null => {
+    const count = mistakes === null ? null : mistakes.filter((m) => m.angleId === angleId).length;
+    return count === 0 && mistakesPartial ? null : count;
+  };
 
   // Those of an excluded type are left out, as in `topicMastery`: no question will be written on them.
   const placed = inOrder(onMap.map((a) => ({ ...a, share: shares.get(a.typeId) ?? 0, listed: !types.get(a.typeId)!.type.excluded })));
@@ -78,19 +140,21 @@ export function progressOf(db: Db, courseId: number, now: Date, upcoming: Upcomi
     const record = records.get(a.id) ?? foldAngle([], now);
     return {
       angleId: a.id, name: a.name, topicId: topic.id, topic: topic.name, typeId: type.id, type: type.name, share: a.share,
-      state: record.state, attempts: record.attempts, recurring: mistakes && mistakes.filter((m) => m.angleId === a.id).length, left: blocksToMastery(record),
+      state: record.state, attempts: record.attempts, recurring: recurringOn(a.id), left: blocksToMastery(record),
     };
   });
   const names = new Map(angles.map((a) => [a.angleId, a.name]));
   const needing = (blocks: number) => angles.filter((a) => a.left === blocks).length;
   return {
-    mapped: onMap.some((a) => a.mapped), answering, focus: focusOf(db, courseId),
+    mapped, answering, focus: focusOf(db, courseId),
     mastered: angles.filter((a) => a.state === "mastered").length, total: angles.length,
     next: answering ? null : upcoming,
+    lastReason: shown && shown.lastReason,
     angles: angles.map(({ left: _, ...angle }) => angle),
     mistakes: mistakes && mistakes.map(({ angleId, cause, description, count }) => ({
       angleId: names.has(angleId) ? angleId : null, angle: names.get(angleId) ?? angleName(db, angleId) ?? "", cause, description, count,
     })),
+    mistakesPartial,
     lowerBound: { blocks: angles.reduce((n, a) => n + a.left, 0), needTwo: needing(MASTERY_BLOCKS), needOne: needing(1), needNone: needing(0) },
   };
 }

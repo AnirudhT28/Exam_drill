@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/db/open.js";
 import {
@@ -18,7 +19,10 @@ const START = Date.UTC(2026, 11, 1, 9);
 const value = (label: string): Part => ({ kind: "value", label, prompt: "p", answer: 5, unit: "", tolerance: 0.02, steps: ["SECRET-STEP"], decidingStep: "SECRET-STEP", hints: ["one", "two", "three", "four"] });
 const nameOfKey = (key: string) => ANGLES.find((a) => a.key === key)!.name;
 
-type Why = { cause: Cause; description: string };
+/** `needs` is the fixture key of the missing earlier skill. */
+type Why = { cause: Cause; description: string; needs?: string };
+
+type More = { purpose?: Purpose; reason?: string; followUp?: boolean };
 
 /** A course driven through the routes alone, with a clock the test sets. A new question is never finished; a diagnosis is as told. */
 async function world(mapped = true, db: Db = openDb(":memory:"), name?: string) {
@@ -32,8 +36,9 @@ async function world(mapped = true, db: Db = openDb(":memory:"), name?: string) 
     model.steps.push(request.step);
     if (request.step !== "diagnose") return new Promise(() => {});
     const text = request.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-    const data = JSON.parse(/<question_data>\n(.*)\n/.exec(text)![1]!) as { parts: Array<{ label: string }> };
-    return { parts: data.parts.map((p) => ({ label: p.label, ...model.why, confident: true, prerequisite: null })) };
+    const data = JSON.parse(/<question_data>\n(.*)\n/.exec(text)![1]!) as { parts: Array<{ label: string; prerequisites: Array<{ key: string; name: string }> }> };
+    const { needs, ...why } = model.why;
+    return { parts: data.parts.map((p) => ({ label: p.label, ...why, confident: true, prerequisite: needs ? p.prerequisites.find((r) => r.name === nameOfKey(needs))!.key : null })) };
   };
   const app = makeApp(db, ask, { now, log: () => {} });
   const call = async (method: string, path: string, body: unknown = {}, id: number | string = courseId) => {
@@ -43,7 +48,7 @@ async function world(mapped = true, db: Db = openDb(":memory:"), name?: string) 
   };
   const angle = (key: string) => anglesOf(db, courseId).find((a) => a.name === (mapped ? nameOfKey(key) : key))!;
   const topicOf = (typeId: number) => mapOf(db, courseId).topics.find((t) => t.types.some((ty) => ty.id === typeId))!.id;
-  const serve = (key: string, parts = 1, more: { purpose?: Purpose; reason?: string; followUp?: boolean } = {}) => {
+  const serve = (key: string, parts = 1, more: More = {}) => {
     const { id: angleId, typeId } = angle(key);
     const block = { setup: "SETUP", parts: ["a", "b", "c"].slice(0, parts).map(value) };
     const id = addQuestion(db, { courseId, topicId: topicOf(typeId), typeId, angleId, figureId: null, difficulty: "exam", block, secondsToProduce: 1, createdAt: now(), ...more });
@@ -54,9 +59,9 @@ async function world(mapped = true, db: Db = openDb(":memory:"), name?: string) 
     ...seeded, db, time, now, model, app, call, angle, serve,
     progress: async (): Promise<Progress> => (await call("GET", "/progress")).json,
     /** Answers a block at `hours`, a mark per part, and has its misses diagnosed when `why` is given. */
-    answer: async (hours: number, key: string, marks: boolean[], why?: Why, rungs = 0) => {
+    answer: async (hours: number, key: string, marks: boolean[], why?: Why, rungs = 0, more: More = {}) => {
       time.hours = hours;
-      const questionId = serve(key, marks.length);
+      const questionId = serve(key, marks.length, more);
       for (let i = 0; i < rungs; i++) await call("POST", "/hint", { questionId, label: "a" });
       expect((await call("POST", "/commit", { questionId, answers: marks.map((right, i) => ({ label: "abc"[i], text: right ? "5" : "1" })) })).status).toBe(200);
       if (why) {
@@ -76,6 +81,9 @@ const SIGN: Why = { cause: "slip", description: "Drops the sign." };
 const BACK: Why = { cause: "method", description: "Puts the item back." };
 const TABLE: Why = { cause: "misread", description: "Misread the table." };
 
+const firstOn = (key: string) => `This is your first question on "${nameOfKey(key)}".`;
+const FIRST_ON_F = firstOn(F);
+
 /** Ten blocks that leave one angle mastered, one with a success, one shaky, and three with none; six angles are not seen. */
 async function script(w: World) {
   await w.answer(0, S, [true, true]);
@@ -87,7 +95,7 @@ async function script(w: World) {
   await w.answer(49, V, [true]);
   await w.answer(52, G, [true]);
   await w.answer(53, G, [false], TABLE);
-  await w.answer(54, F, [true], undefined, 3);
+  await w.answer(54, F, [true], undefined, 3, { reason: FIRST_ON_F });
 }
 
 /** Attempts and state of every mapped angle, counted from the rows with none of the app's rules. */
@@ -230,24 +238,30 @@ describe("the fewest blocks to mastery", () => {
 });
 
 describe("what is next", () => {
-  it("before any commit is an angle with no reason, and after one has the reason", async () => {
+  it("is a question and nothing about it, before any commit and after one", async () => {
     const w = await world();
-    expect((await w.progress()).next).toEqual({ state: "angle", angleId: w.angle(S).id, name: nameOfKey(S), followUp: false, reason: null });
+    expect((await w.progress()).next).toEqual({ state: "question", followUp: false });
     await w.answer(0, S, [true]);
-    expect((await w.progress()).next).toEqual({ state: "angle", angleId: w.angle(R).id, name: nameOfKey(R), followUp: false, reason: `This is your first question on "${nameOfKey(R)}".` });
+    expect((await w.progress()).next).toEqual({ state: "question", followUp: false });
   });
 
-  it("names the follow-up due, with the mistake it answers", async () => {
+  it("says that it is a follow-up, and not of what, why or what for", async () => {
     const w = await world();
     await w.answer(0, D, [false], BACK);
     await w.answer(1, S, [true]);
-    expect((await w.progress()).next).toMatchObject({ state: "angle", angleId: w.angle(D).id, followUp: true, reason: expect.stringContaining("Puts the item back") });
+    expect((await w.progress()).next).toEqual({ state: "question", followUp: true });
+    // The mistake was made once, so nothing in the response may hold it.
+    expect((await w.call("GET", "/progress")).text).not.toMatch(/item back|recognise|purpose|picking|method/i);
   });
 
-  it("stays in the focus", async () => {
+  it("keeps to the focus", async () => {
     const w = await world();
+    await w.answer(0, D, [false], BACK);
+    await w.answer(1, S, [true]);
+    await w.call("PUT", "/focus", { topicIds: [mapOf(w.db, w.courseId).topics[1]!.id] });
+    expect((await w.progress()).next).toEqual({ state: "question", followUp: false });
     await w.call("PUT", "/focus", { topicIds: [mapOf(w.db, w.courseId).topics[2]!.id] });
-    expect((await w.progress()).next).toMatchObject({ state: "angle", angleId: w.angle(D).id });
+    expect((await w.progress()).next).toEqual({ state: "question", followUp: true });
   });
 });
 
@@ -269,9 +283,9 @@ describe("while a question is being answered", () => {
     // One and the same response for all 48, so it cannot tell them apart.
     expect(seen.size).toBe(1);
     const [text] = [...seen];
-    expect(text).not.toMatch(/SECRET|SETUP|sign|item back|table|purpose|reason|followUp|recheck|slip|method|current/i);
+    expect(text).not.toMatch(/SECRET|SETUP|sign|item back|table|purpose|(?<!last)reason|followUp|recheck|slip|method|current/i);
     // What stays is what was there before it was served.
-    expect(JSON.parse(text!)).toEqual({ ...before, answering: true, next: null, mistakes: null, angles: before.angles.map((a) => ({ ...a, recurring: null })) });
+    expect(JSON.parse(text!)).toEqual({ ...before, answering: true, next: null, lastReason: null, mistakes: null, angles: before.angles.map((a) => ({ ...a, recurring: null })) });
   });
 
   it("the same holds for one put back and opened again, and it all returns after the commit", async () => {
@@ -279,7 +293,7 @@ describe("while a question is being answered", () => {
     await script(w);
     const id = w.serve(D);
     await w.call("POST", "/skip", { questionId: id });
-    expect(await w.progress()).toMatchObject({ answering: false, mistakes: [{}, {}] });
+    expect(await w.progress()).toMatchObject({ answering: false, mistakesPartial: true, mistakes: [{ angleId: w.angle(R).id }] });
     await w.call("POST", "/open", { questionId: id });
     expect(await w.progress()).toMatchObject({ answering: true, next: null, mistakes: null });
     // Looking back at a marked question does not end the one being answered.
@@ -288,7 +302,177 @@ describe("while a question is being answered", () => {
     expect(await w.progress()).toMatchObject({ answering: true, next: null, mistakes: null });
     await w.call("POST", "/commit", { questionId: id, answers: [{ label: "a", text: "5" }] });
     expect(questionById(w.db, id)!.status).toBe("committed");
-    expect(await w.progress()).toMatchObject({ answering: false, mistakes: [{}, {}], next: { state: "angle", reason: expect.any(String) } });
+    expect(await w.progress()).toMatchObject({ answering: false, mistakesPartial: false, mistakes: [{}, {}], next: { state: "question" } });
+  });
+});
+
+describe("while a question put aside can still be answered", () => {
+  const rowOf = (p: Progress, w: World, key: string) => p.angles.find((a) => a.angleId === w.angle(key).id)!;
+  const skip = async (w: World, id: number) => expect((await w.call("POST", "/skip", { questionId: id })).status).toBe(200);
+  const PICK: More = { purpose: "recognise", reason: "SECRET-REASON", followUp: true };
+
+  it.each([["the whole course", null], ["its own topic", 2], ["another topic", 1]] as const)("its reason and mistake are not in the response, with %s in focus, and it then counts", async (_, focus) => {
+    const w = await world();
+    await w.answer(0, R, [false, false], SIGN);
+    await w.answer(1, D, [false, false], BACK);
+    await w.answer(2, S, [true]);
+    if (focus !== null) await w.call("PUT", "/focus", { topicIds: [mapOf(w.db, w.courseId).topics[focus]!.id] });
+    const id = w.serve(D, 1, PICK);
+    await skip(w, id);
+
+    const { text, json } = await w.call("GET", "/progress");
+    expect(text).not.toMatch(/SECRET|item back|recognise|picking|purpose|"reason"/i);
+    const p = json as Progress;
+    expect(p.mistakes).toEqual([{ angleId: w.angle(R).id, angle: nameOfKey(R), cause: "slip", description: "Drops the sign.", count: 2 }]);
+    expect(p).toMatchObject({ answering: false, mistakesPartial: true });
+    // The angle it is on would be a cue too: it looks like every other with nothing to show.
+    expect(p.angles.filter((a) => a.recurring !== null).map((a) => [a.angleId, a.recurring])).toEqual([[w.angle(R).id, 1]]);
+
+    const opened = await w.call("POST", "/open", { questionId: id });
+    expect(opened.json).toMatchObject({ state: "block", block: { questionId: id, followUp: true } });
+    const marked = await w.call("POST", "/commit", { questionId: id, answers: [{ label: "a", text: "5" }] });
+    expect(marked.json).toMatchObject({ evidence: "correct", blockReason: expect.stringContaining("Puts the item back") });
+    const after = await w.progress();
+    expect(after).toMatchObject({ mistakesPartial: false, mistakes: [{}, {}] });
+    expect(rowOf(after, w, D).recurring).toBe(1);
+    expect(rowOf(after, w, S).recurring).toBe(0);
+  });
+
+  it("the mistake on a later angle that a step back goes back from is not either, whatever its purpose is by then", async () => {
+    for (const purpose of ["stepback", "first"] as const) {
+      const w = await world();
+      await w.answer(0, R, [false, false], SIGN);
+      await w.answer(1, V, [false, false], { cause: "prerequisite", description: "Adds the percentages.", needs: S });
+      await w.answer(2, D, [true]);
+      expect((await w.progress()).mistakes).toHaveLength(2);
+      const id = w.serve(S, 1, { purpose, reason: "SECRET-REASON", followUp: true });
+      await skip(w, id);
+      const { text, json } = await w.call("GET", "/progress");
+      expect(text).not.toMatch(/SECRET|percentages\./);
+      expect((json as Progress).mistakes!.map((m) => m.angleId)).toEqual([w.angle(R).id]);
+      await w.call("POST", "/open", { questionId: id });
+      const { json: marked } = await w.call("POST", "/commit", { questionId: id, answers: [{ label: "a", text: "5" }] });
+      if (purpose === "stepback") expect(marked.blockReason).toContain("Adds the percentages");
+      expect((await w.progress()).mistakes).toHaveLength(2);
+    }
+  });
+
+  it("nor is one on the angle of any of its parts, nor the same mistake where it was made on an angle that has nothing to do with it", async () => {
+    const w = await world();
+    await w.answer(0, D, [false, false], BACK);
+    await w.answer(1, R, [false, false], { ...BACK, description: "puts the item back" });
+    await w.answer(2, G, [false, false], TABLE);
+    await w.answer(3, F, [false, false], SIGN);
+    const id = w.serve(D, 2);
+    w.db.prepare("UPDATE question_part_angle SET angle_id = ? WHERE question_id = ? AND label = 'b'").run(w.angle(G).id, id);
+    await skip(w, id);
+    expect((await w.progress()).mistakes!.map((m) => m.angleId)).toEqual([w.angle(F).id]);
+  });
+
+  it("the response is the same whether or not there was a mistake to hide", async () => {
+    const seen = await Promise.all([true, false].map(async (recurs) => {
+      const w = await world();
+      await w.answer(0, R, [false, false], SIGN);
+      await w.answer(1, D, [false, false], recurs ? BACK : { cause: "unknown", description: "" });
+      await skip(w, w.serve(D));
+      return w.progress();
+    }));
+    expect(seen[0]).toEqual(seen[1]);
+  });
+
+  it("holds once its angle has left the map, for all of its question type and nothing else", async () => {
+    const w = await world();
+    await w.answer(0, D, [false, false], BACK);
+    await w.answer(1, R, [false, false], SIGN);
+    const id = w.serve(D);
+    await skip(w, id);
+    const { typeId } = w.angle(D);
+    storeAngles(w.db, w.courseId, [{ typeId, parts: [], angles: [{ ref: "n", name: "Renamed", description: "D.", mistakes: [], requires: [] }] }]);
+    const renamed = anglesOf(w.db, w.courseId).find((a) => a.name === "Renamed")!;
+    const made = await w.answer(2, S, [false, false], TABLE);
+    w.db.prepare("UPDATE question_part_angle SET angle_id = ? WHERE question_id = ?").run(renamed.id, made);
+    const p = await w.progress();
+    expect(p.mistakes!.map((m) => m.angleId)).toEqual([w.angle(R).id]);
+    expect(p.mistakesPartial).toBe(true);
+  });
+
+  it("the mistakes come back when it is reported, and those of another course are never held back", async () => {
+    const db = openDb(":memory:");
+    const w = await world(true, db);
+    const other = await world(true, db, "Other");
+    await w.answer(0, D, [false, false], BACK);
+    await other.answer(0, D, [false, false], BACK);
+    const id = w.serve(D);
+    await skip(w, id);
+    expect(await w.progress()).toMatchObject({ mistakesPartial: true, mistakes: [] });
+    expect(await other.progress()).toMatchObject({ mistakesPartial: false, mistakes: [{}] });
+    await w.call("POST", "/open", { questionId: id });
+    await w.call("POST", "/report", { questionId: id });
+    expect(await w.progress()).toMatchObject({ mistakesPartial: false, mistakes: [{}] });
+  });
+});
+
+describe("why the last question was given", () => {
+  const WHY = `You missed "${nameOfKey(D)}" because it was not clear which method to use, so this question is only about picking it. What went wrong: Puts the item back.`;
+
+  it("is of the last one committed, whatever comes next, and null before any and for one with no reason on record", async () => {
+    const w = await world();
+    expect((await w.progress()).lastReason).toBeNull();
+    await w.answer(0, S, [true], undefined, 0, { reason: firstOn(S) });
+    expect((await w.progress()).lastReason).toBe(firstOn(S));
+    const id = await w.answer(1, R, [true], undefined, 0, { reason: firstOn(R) });
+    expect((await w.progress()).lastReason).toBe(firstOn(R));
+    await w.call("POST", "/report", { questionId: id });
+    expect((await w.progress()).lastReason).toBe(firstOn(S));
+    await w.answer(2, G, [true]);
+    expect((await w.progress()).lastReason).toBeNull();
+  });
+
+  it("is held back while a question is answered, and while one put aside is on an angle it names or speaks of", async () => {
+    const w = await world();
+    await w.answer(0, D, [false, false], BACK);
+    await w.answer(1, D, [true], undefined, 0, { purpose: "recognise", reason: WHY, followUp: true });
+    expect((await w.progress()).lastReason).toBe(WHY);
+    const unrelated = w.serve(R);
+    expect((await w.progress()).lastReason).toBeNull();
+    await w.call("POST", "/skip", { questionId: unrelated });
+    expect((await w.progress()).lastReason).toBe(WHY);
+    const same = w.serve(D);
+    await w.call("POST", "/skip", { questionId: same });
+    expect(await w.progress()).toMatchObject({ lastReason: null, mistakesPartial: true });
+    await w.call("POST", "/open", { questionId: same });
+    await w.call("POST", "/report", { questionId: same });
+    expect((await w.progress()).lastReason).toBe(WHY);
+  });
+
+  it("is held back when it names the angle of the one put aside, though the cause that tied them has been taken back", async () => {
+    const w = await world();
+    const missed = await w.answer(0, V, [false], { cause: "prerequisite", description: "Adds the percentages.", needs: S });
+    await w.answer(1, S, [true], undefined, 0, { purpose: "stepback", reason: `You missed "${nameOfKey(V)}" because an earlier skill was missing.`, followUp: true });
+    await w.call("POST", "/diagnose/decline", { questionId: missed, label: "a" });
+    const id = w.serve(V);
+    await w.call("POST", "/skip", { questionId: id });
+    expect((await w.progress()).lastReason).toBeNull();
+  });
+
+  it("is held back when the mistake it quotes was made on the angle of the one put aside as well", async () => {
+    const w = await world();
+    await w.answer(0, D, [false], BACK);
+    await w.answer(1, R, [false], BACK);
+    const reason = `You missed "${nameOfKey(R)}" because it was not clear which method to use. What went wrong: Puts the item back.`;
+    await w.answer(2, R, [true], undefined, 0, { purpose: "recognise", reason, followUp: true });
+    expect((await w.progress()).lastReason).toBe(reason);
+    await w.call("POST", "/skip", { questionId: w.serve(D) });
+    expect((await w.progress()).lastReason).toBeNull();
+  });
+});
+
+describe("the saved response the page is tested with", () => {
+  it("is what the server sends after the scripted history", async () => {
+    const w = await world();
+    await script(w);
+    const saved = JSON.parse(readFileSync(new URL("./scriptedProgress.json", import.meta.url), "utf8")) as Progress;
+    expect((await w.call("GET", "/progress")).json).toStrictEqual(saved);
   });
 });
 
@@ -297,7 +481,7 @@ describe("courses of every size and age", () => {
     const w = await world();
     const empty = createCourse(w.db, "Empty").id;
     expect((await w.call("GET", "/progress", {}, empty)).json).toEqual({
-      mapped: false, answering: false, focus: [], mastered: 0, total: 0, next: null, angles: [], mistakes: [], lowerBound: { blocks: 0, needTwo: 0, needOne: 0, needNone: 0 },
+      mapped: false, answering: false, focus: [], mastered: 0, total: 0, next: null, lastReason: null, angles: [], mistakes: [], mistakesPartial: false, lowerBound: { blocks: 0, needTwo: 0, needOne: 0, needNone: 0 },
     });
   });
 
@@ -349,7 +533,7 @@ describe("courses of every size and age", () => {
       angles: [0, 1, 2, 3, 4].map((k) => ({ ref: `${i}-${k}`, name: `A${i}-${k}`, description: "D.", mistakes: [], requires: k > 0 ? [`${i}-${k - 1}`] : i < 39 ? [`${i + 1}-4`] : [] })),
     })));
     const p: Progress = (await w.call("GET", "/progress", {}, courseId)).json;
-    expect(p).toMatchObject({ mapped: true, mastered: 0, total: 200, next: { state: "angle", name: "A39-0" }, lowerBound: { blocks: 400, needTwo: 200 } });
+    expect(p).toMatchObject({ mapped: true, mastered: 0, total: 200, next: { state: "question", followUp: false }, lowerBound: { blocks: 400, needTwo: 200 } });
     expect(p.angles.map((a) => a.name)).toEqual(types.toReversed().flatMap((i) => [0, 1, 2, 3, 4].map((k) => `A${i}-${k}`)));
   });
 });

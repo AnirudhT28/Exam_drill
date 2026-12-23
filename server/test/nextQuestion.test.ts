@@ -819,12 +819,6 @@ describe("prepared sets", () => {
 });
 
 describe("what the progress view says is next", () => {
-  /** What the question being answered is, in the words of the progress view. */
-  const served = (w: World, id: number) => {
-    const { angleId, followUp, reason } = w.row(id);
-    return { state: "angle", angleId, name: anglesOf(w.db, w.courseId).find((a) => a.id === angleId)!.name, followUp, reason };
-  };
-
   it("is what the drill then gives, through misses of every cause, skips and rechecks, and nothing while a question is answered", async () => {
     const w = await world();
     const whys: Array<Why | undefined> = [{ cause: "method" }, { cause: "slip" }, undefined, { cause: "setup" }, { cause: "misread" }];
@@ -841,9 +835,9 @@ describe("what the progress view says is next", () => {
         continue;
       }
       const id = result.block.questionId;
-      const { reason, ...rest } = served(w, id);
       if (said?.state !== "deciding") {
-        expect(said, `block ${i}`).toEqual({ ...rest, reason: evidenceOfCourse(w.db, w.courseId).length === 0 ? null : reason });
+        // Whether it is a follow-up, which the question itself says too, and nothing else.
+        expect(said, `block ${i}`).toEqual({ state: "question", followUp: w.row(id).followUp });
         compared++;
       }
       expect(w.session.upcoming(w.courseId)).toBeNull();
@@ -856,13 +850,30 @@ describe("what the progress view says is next", () => {
     expect(compared).toBeGreaterThan(40);
   });
 
+  it("changes nothing of what the drill gives, however often it is asked", async () => {
+    const run = async (looks: boolean) => {
+      const w = await world();
+      const given: Array<[string, Purpose]> = [];
+      for (let i = 0; i < 20; i++) {
+        await w.session.idle();
+        // Long enough apart that a recheck falls due before nothing is left to give.
+        w.time.ms += 6 * HOUR;
+        if (looks) w.session.upcoming(w.courseId);
+        given.push(await w.step(i % 3 !== 0, i % 3 === 0 ? { cause: i % 2 === 0 ? "method" : "slip" } : undefined));
+        if (looks) w.session.upcoming(w.courseId);
+      }
+      return given;
+    };
+    expect(await run(true)).toEqual(await run(false));
+  });
+
   it("goes past an angle that no question could be written for", async () => {
     const w = await world();
     w.model.failing.add(nameOfKey(S));
     // With that angle out of the way, one that needs it is given first.
     expect(await w.step(true)).toEqual(["reverse-percentage", "first"]);
     await w.session.idle();
-    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(R).id });
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: false });
     expect(await w.step(true)).toEqual([R, "first"]);
   });
 
@@ -881,7 +892,7 @@ describe("what the progress view says is next", () => {
     expect(w.session.upcoming(w.courseId)).toEqual({ state: "deciding" });
     release();
     await diagnosing;
-    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(S).id, followUp: true, reason: expect.stringContaining("KEY-MISTAKE") as string });
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: true });
   });
 
   it("gives way to a question the student asked for, on its way or ready", async () => {
@@ -904,13 +915,61 @@ describe("what the progress view says is next", () => {
     expect(w.session.upcoming(w.courseId)).toEqual({ state: "over ceiling" });
   });
 
+  /** Leaves no room under the spend limit for another question, or room again. */
+  const limit = (w: World, reached: boolean) => {
+    setCeiling(w.db, reached ? 1 : 20);
+    if (reached) w.db.prepare("INSERT INTO spend (course_id, step, tokens_in, tokens_out, dollars, at) VALUES (?, 'x', 0, 0, 1, ?)").run(w.courseId, w.now().toISOString());
+  };
+
+  it("is that the spend limit is reached before any request has been refused, unless a question that fits is ready", async () => {
+    const w = await world();
+    limit(w, true);
+    // A new session, which has asked for nothing yet.
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "over ceiling" });
+    w.store(S, "recheck");
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "over ceiling" });
+    const id = w.store(R, "first");
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: false });
+    w.db.prepare("DELETE FROM question WHERE id = ?").run(id);
+    limit(w, false);
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: false });
+    expect(w.model.steps).toEqual([]);
+  });
+
+  it("is that the spend limit is reached for a question asked for and not ready, waiting its turn or being written", async () => {
+    const w = await world();
+    let release = () => {};
+    w.model.hold = { step: "generate", until: new Promise<void>((go) => (release = go)) };
+    w.session.next(w.courseId);
+    w.session.request(w.courseId, w.typeOf(D));
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "asked for" });
+    limit(w, true);
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "over ceiling" });
+    const id = w.store(R, "first", { requested: true });
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "asked for" });
+    w.db.prepare("DELETE FROM question WHERE id = ?").run(id);
+    limit(w, false);
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "asked for" });
+    release();
+    await w.session.idle();
+
+    const fresh = await world();
+    fresh.model.over = true;
+    limit(fresh, true);
+    fresh.session.request(fresh.courseId, fresh.typeOf(D));
+    expect(fresh.session.upcoming(fresh.courseId)).toEqual({ state: "over ceiling" });
+    await fresh.session.idle();
+    expect(fresh.session.upcoming(fresh.courseId)).toEqual({ state: "over ceiling" });
+    expect(await fresh.next()).toEqual({ state: "over ceiling" });
+  });
+
   it("passes over a ready question whose figure has been excluded, and leaves taking it away to the drill", async () => {
     const w = await world({ focus: [0] });
     const id = w.store(S, "first");
     w.db.prepare(`INSERT INTO figure (question_id, position, page, box_json, start_box_json, source, slots_json, excluded)
       VALUES ((SELECT id FROM source_question LIMIT 1), 0, 1, '[0,0,1,1]', '[0,0,1,1]', 'region', '[]', 1)`).run();
     w.db.prepare("UPDATE question SET figure_id = (SELECT id FROM figure) WHERE id = ?").run(id);
-    expect(w.session.upcoming(w.courseId)).toMatchObject({ state: "angle", angleId: w.angle(S).id });
+    expect(w.session.upcoming(w.courseId)).toEqual({ state: "question", followUp: false });
     expect(w.row(id).status).toBe("ready");
     await w.block();
     expect(w.row(id).status).toBe("reported");

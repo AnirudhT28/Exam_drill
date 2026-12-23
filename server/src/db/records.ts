@@ -372,6 +372,14 @@ export function angleName(db: Db, angleId: number): string | null {
   return (db.prepare("SELECT name FROM angle WHERE id = ?").get(angleId) as { name: string } | undefined)?.name ?? null;
 }
 
+/** Every angle there has ever been of the course's question types, on the map or not. */
+export function allAnglesOf(db: Db, courseId: number): Array<{ id: number; typeId: number; name: string }> {
+  return db.prepare(
+    `SELECT a.id, a.type_id AS typeId, a.name FROM angle a JOIN question_type t ON t.id = a.type_id JOIN topic o ON o.id = t.topic_id
+     WHERE o.course_id = ? ORDER BY a.id`,
+  ).all(courseId) as Array<{ id: number; typeId: number; name: string }>;
+}
+
 /** How many generated questions of the course, of any status, have each angle as their primary one. */
 export function angleUses(db: Db, courseId: number): Map<number, number> {
   const rows = db.prepare("SELECT angle_id AS id, count(*) AS n FROM question WHERE course_id = ? GROUP BY angle_id").all(courseId) as Array<{ id: number; n: number }>;

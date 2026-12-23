@@ -196,8 +196,8 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
   });
 
   /**
-   * Every angle with where the student stands on it, the mistakes that come back, and what is next. While a question is being
-   * answered the last two are left out, whatever the question is; see `Progress`.
+   * Every angle with where the student stands on it, the mistakes that come back, why the last question was given, and whether
+   * there is a next one. Nothing that could be a cue to a question being answered, put aside or still to come; see `Progress`.
    */
   api.get("/courses/:id/progress", (c) => {
     const id = courseOf(c);
