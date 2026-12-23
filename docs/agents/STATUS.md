@@ -257,9 +257,11 @@ Lead rerun passed typecheck, 1,277 tests in 55 files (2 skipped, 0 failed) and w
 | 4 | two weaknesses, 70% diagnosis | 200/200 (100.0%) | at least 150 | Pass |
 | 4 | two weaknesses, 70% diagnosis, guessing | 200/200 (100.0%) | at least 150 | Pass |
 
-Three prerequisites requiring two successes each can push first contact to topic block 7. In the half-rate slip case, 28 students never missed and 29 tied the fixed set. There were 40/200 false mastery declarations on weak angles in that case despite perfect diagnosis. The previous scheduler finished 0/200 in each case by the 480-block limit. With no weakness, 200 runs represent one student profile. A deterministic single weakness has only 36 distinct profiles. Even deliberately wrong diagnosis beat fixed in 200/200 runs, so these results do not establish diagnosis quality or gains for real students.
+Three prerequisites requiring two successes each can push first contact to topic block 7. In the half-rate slip case, 28 students never missed and 29 tied the fixed set. There were 40/200 false mastery declarations on weak angles in that case despite perfect diagnosis. Withdrawn baseline result. The previous scheduler initially appeared to finish 0/200 in each case. It omitted the real two-block buffer, which changes topic rotation. With no weakness, 200 runs represent one student profile. A deterministic single weakness has only 36 distinct profiles. Even deliberately wrong diagnosis beat fixed in 200/200 runs, so these results do not establish diagnosis quality or gains for real students.
 
-Lead checks at `35fa1c4` passed typecheck, 1,319 tests in 56 files (2 skipped, 0 failed) and web build with a chunk warning. Review pending. See [protocol](../reports/f7-protocol.md), [four-strategy results](../reports/f7-simulation.md) and [limits](../reports/f7-findings.md).
+Lead checks at `35fa1c4` passed typecheck, 1,319 tests in 56 files (2 skipped, 0 failed) and web build with a chunk warning. Independent review confirmed the failed marks but found one Important baseline error and two Minor issues. See [protocol](../reports/f7-protocol.md), [four-strategy results](../reports/f7-simulation.md) and [limits](../reports/f7-findings.md).
+
+Protocol correction after the first run. Model the actual legacy scheduler’s two prepared questions, topic exclusions and retest preparation. Compare it with a real session driven by a fake writer. No change to the frozen students, marks, clock, seeds, adaptive, fixed or random strategies. Record the earlier counting optimization. The optional fixed-order variant is outside the four predeclared comparisons. Repeating mastered angles limits what the fixed comparison can say about diagnosis.
 
 F8 has no measurements yet. Real-model work is outside this build.
 
@@ -292,4 +294,5 @@ F8 has no measurements yet. Real-model work is outside this build.
 25. Reviewer — F6 marks confirmed with seven findings.
 26. Front-end — F6 late replies and regression fixes `3cd3339`, 18 more tests passed.
 27. Quality — F7 protocol and simulation `7051dc7` through `35fa1c4`. Two marks failed.
-28. Reviewer — F7 independent measurement review in progress.
+28. Reviewer — F7 confirmed the two failed marks and found the previous-scheduler approximation materially wrong.
+29. Quality — F7 baseline correction and rerun in progress.
