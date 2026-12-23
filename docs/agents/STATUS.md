@@ -4,7 +4,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 
 | Feature | State | Commits |
 | --- | --- | --- |
-| F1 Angle map | Not started | — |
+| F1 Angle map | In progress | `5247014..acb1f3b` |
 | F2 Learner record | Not started | — |
 | F3 Diagnosis | Not started | — |
 | F4 Selection | Not started | — |
@@ -18,7 +18,7 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 - Use a shared synthetic course with 6 types and 12 angles so the map, simulation and check command can use the same ground truth.
 - Use the existing CLI for the angle command to keep the map operation local and explicit.
 - Assign one target angle to all parts of newly generated blocks so each part has a defined target.
-
+- Fixture angle keys are readable strings so the ground truth stays independent of database ids. Topic shares of 5/14, 5/14 and 4/14 allow ranking tests.
 - Reset qualifying successes on a miss so old successes cannot immediately restore mastery.
 - Count deep hints on the part where shown and pre-commit chat across the whole block because chat is shared.
 - Treat two days as 48 elapsed hours from the first qualifying attempt to avoid calendar and time-zone ambiguity.
@@ -30,7 +30,9 @@ Base `831a9ae` on Node 24.24.0. Installed dependencies. Starting typecheck passe
 
 ## Marks and review
 
-No feature measured or reviewed yet. No real-model work is included in this build.
+Fixture tests verify 3 topics, 6 types, 12 angles, 9 links and 30 assigned parts in 14 questions. Production map and independent review pending. No real-model work is included in this build.
 
 ## Run log
 
+1. Quality — F1 fixture and seed helper, `acb1f3b`. All 16 fixture tests passed. The course has no figures or solution papers.
+2. Back-end — F1 map, migration and command in progress.
