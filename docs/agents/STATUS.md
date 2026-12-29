@@ -384,3 +384,14 @@ Lead typecheck and web build passed at `9b21632`. Default tests had 1 timeout, 1
 35. Reviewer — Whole branch against F1–F8 through `2e7f96f`. Three Important and three Minor findings.
 36. Back-end — Final review I2, I3 and M1 server changes `9b21632`. Default suite hit progress test timeouts.
 37. Front-end — Final review feedback Next and preparing copy in progress.
+
+## After the build (Dec 30)
+
+Done by the parent session, not by the team.
+
+- The lead's last run ended with a tool error after its work was committed; nothing was lost. The checks were run again on the finished branch: typecheck and the web build pass; 1,479 tests pass and 2 are skipped, once the two 60-step progress tests were given 30 seconds in place of 5. Their scenarios and assertions are unchanged.
+- The server and the real-model check accept a sign-in token in `ANTHROPIC_AUTH_TOKEN` as well as a key.
+- `npm run demo:seed` stores the made-up course and its hand-written map in a database of its own, so the drill can be tried without a paper.
+- **Real-model check, run once, $0.80 of the $5 allowed** ([report](../reports/realcheck-2026-12-30.md)): the model built 18 angles where the hand-written map has 12, and all 12 have a match; 24 of 30 reference parts are on the matching angle; 6 of 9 prerequisite links were found. The cause of a miss matched the hand reading in 19 of 20 cases. A question was written and passed the checks for 6 of 6 purposes, and a blind judge picked the logged mistake for 4 of 6, where a guess is right 1 in 4 and knowing only the angle 1 in 2.
+- **One session through the page's routes with the real model** on the made-up course: a block was written in about 45 seconds; two parts answered by adding percentages were both given the cause "method"; after one block on another topic the next was a follow-up on the same angle that asks only for the method, with "P × 1.25" and "F ÷ 0.60" among its wrong choices. Five blocks written, about $0.34. This is one session by the person who built it, not a measurement.
+- Still not done: the page has not been looked at in a browser; no real student; no real paper since the map was added.

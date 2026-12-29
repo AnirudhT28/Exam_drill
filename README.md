@@ -38,6 +38,23 @@ Reload the course to see **Set** and **Mistakes**. Set shows how many angles you
 
 After checking an answer, you can describe how you approached each missed part and choose **Find out why**. This can make a paid diagnosis request. You can keep practising while it runs. The drill explains a follow-up after you check it. Progress hides possible clues while you answer and may omit mistakes related to a question you put aside. Courses without a map keep the topic-level drill and retests by type.
 
+### Try it on a made-up course
+
+No paper is needed to see the adaptive drill. This stores a small made-up course (3 topics, 12 angles) and its angle map, makes no model request and costs nothing:
+
+```sh
+npm run demo:seed -- --data data/demo
+ANTHROPIC_API_KEY=<your key> npm start -- --port 5180 --data data/demo
+```
+
+Then open http://127.0.0.1:5180. The questions are written by the real model as you go, about 10 cents each, up to that directory's own spend limit.
+
+A sign-in from the `ant` command works in place of a key, for about eight hours at a time:
+
+```sh
+ANTHROPIC_AUTH_TOKEN="$(ant auth print-credentials --access-token)" npm start -- --port 5180 --data data/demo
+```
+
 ### Check the feature with made-up material
 
 - `npm run simulate` runs offline and regenerates the [simulation tables](docs/reports/f7-simulation.md) and [JSON](docs/reports/f7-simulation.json). The [findings](docs/reports/f7-findings.md) explain two missed targets for early identification and questions saved.

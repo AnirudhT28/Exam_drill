@@ -39,7 +39,7 @@ function parse(argv: string[]): Args {
 
 function main(argv: string[]): void {
   const args = parse(argv);
-  if (!process.env.ANTHROPIC_API_KEY) throw new UsageError("ANTHROPIC_API_KEY is not set; set it in the environment and start again");
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) throw new UsageError("ANTHROPIC_API_KEY is not set; set it in the environment and start again");
   const webDir = resolve("web/dist");
   if (!args.apiOnly && !existsSync(join(webDir, "index.html"))) {
     throw new CannotStart(

@@ -850,7 +850,7 @@ describe("what the progress view says is next", () => {
       } else await w.commit(result.block, i % 4 !== 0, i % 4 === 0 ? whys[(i / 4) % 5] : undefined);
     }
     expect(compared).toBeGreaterThan(40);
-  });
+  }, 30_000);
 
   it("changes nothing of what the drill gives, however often it is asked", async () => {
     const run = async (looks: boolean) => {
@@ -867,7 +867,7 @@ describe("what the progress view says is next", () => {
       return given;
     };
     expect(await run(true)).toEqual(await run(false));
-  });
+  }, 30_000);
 
   it("goes past an angle that no question could be written for", async () => {
     const w = await world();

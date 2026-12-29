@@ -83,7 +83,7 @@ export function requireRoomFor(db: Database, step: Exclude<Step, "judge">, count
   );
 }
 
-/** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
+/** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default, or a sign-in token from ANTHROPIC_AUTH_TOKEN. */
 let client: Anthropic | null = null;
 
 function replyOf(message: Anthropic.Message): Reply {

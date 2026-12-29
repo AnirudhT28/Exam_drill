@@ -65,7 +65,7 @@ export async function realcheckCommand(
   try {
     const { budget, out } = readArgs(args);
     const dir = safeOut(out, cwd);
-    if (!env.ANTHROPIC_API_KEY?.trim()) throw new UsageError("ANTHROPIC_API_KEY is not set; set it in the environment and start again");
+    if (!env.ANTHROPIC_API_KEY?.trim() && !env.ANTHROPIC_AUTH_TOKEN?.trim()) throw new UsageError("ANTHROPIC_API_KEY is not set; set it in the environment and start again");
 
     const files = reportFiles(dir);
     const report = await runRealcheck({ budget, transport, ...(now ? { now } : {}), save: files.save });
