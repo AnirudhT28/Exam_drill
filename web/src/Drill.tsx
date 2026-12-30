@@ -430,7 +430,7 @@ function Resting({ screen, focus, heading, problem, onNext, onAllTopics }: {
  * The drill: one block at a time, its feedback, and the wait for the next one, with the skill map beside it. `notice` is
  * shown with the first block, and said in its place, when the student asked for a question while answering this one.
  */
-export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts }: {
+export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts, marked }: {
   api: Api; course: Course; nav?: ReactNode; notice?: string | null;
   /** Typed answers by question id, kept by the caller so they survive a visit to another view. */
   drafts?: Map<number, Entered>;
@@ -438,6 +438,11 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
   chatDrafts?: Map<number, string>;
   /** Typed, unsent lines on why a part was missed, kept the same way. */
   lineDrafts?: LineDrafts;
+  /**
+   * The question whose marking is on the page, kept by the caller: on coming back from another view its marking is shown
+   * again, as the server has it, rather than the next question.
+   */
+  marked?: { current: number | null };
 }) {
   const [side, setSide] = useState<Side>(rememberedSide);
   const ownChatDrafts = useRef(new Map<number, string>());
@@ -544,9 +549,28 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
 
   const next = useCallback(() => request(() => api.next(course.id)), [request, api, course.id]);
 
+  /** What to show first: the marking the student left for another view, read again, or else the question to answer. */
+  const begin = useCallback(async () => {
+    const questionId = marked?.current ?? null;
+    if (questionId !== null) {
+      const stored = await api.open(course.id, questionId).catch(() => null);
+      if (!alive.current) return;
+      if (stored?.state === "done") {
+        lastTopic.current = stored.block.topic;
+        shownId.current = questionId;
+        setShownIds((ids) => (ids.includes(questionId) ? ids : [...ids, questionId]));
+        setScreen({ kind: "feedback", block: stored.block, feedback: stored.feedback });
+        return;
+      }
+      marked!.current = null;
+    }
+    void next();
+  }, [marked, api, course.id, next]);
+
   /** A step the student asked for: the notes of the last screen go. */
   const moveOn = (call: () => Promise<NextResult> = () => api.next(course.id)) => {
     leaving.current = marking.current?.questionId ?? null;
+    if (marked) marked.current = null;
     setProblem(null);
     setLimitStopped(false);
     void request(call);
@@ -579,11 +603,17 @@ export function Drill({ api, course, nav, notice, drafts, chatDrafts, lineDrafts
   useEffect(() => {
     alive.current = true;
     void loadMap();
-    void next();
+    void begin();
     return () => {
       alive.current = false;
     };
-  }, [loadMap, next]);
+  }, [loadMap, begin]);
+
+  // The marking on the page is the one to come back to; any other screen that has loaded means there is none.
+  useEffect(() => {
+    if (!marked || screen.kind === "loading") return;
+    marked.current = screen.kind === "feedback" && leaving.current !== screen.block.questionId ? screen.block.questionId : null;
+  }, [marked, screen]);
 
   // While a question is being prepared, ask again once a second; not while the tab is hidden.
   useEffect(() => {

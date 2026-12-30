@@ -70,6 +70,8 @@ export function App({ api: given }: { api: Api }) {
   const chatDrafts = useRef(new Map<number, string>());
   /** What the student typed on why a part was missed and has not sent, kept the same way. */
   const lineDrafts = useRef<LineDrafts>(new Map());
+  /** The question whose marking was on the drill screen when the student left it for another view. */
+  const marked = useRef<number | null>(null);
 
   useEffect(() => {
     api.courses().then(setCourses, () => setFailed(true));
@@ -110,6 +112,7 @@ export function App({ api: given }: { api: Api }) {
   );
   /** A question was opened or asked for in the list: the drill screen shows it, or the wait for it. */
   const toDrill = (said: string | null) => {
+    marked.current = null;
     setNotice(said);
     location.hash = "#drill";
   };
@@ -129,7 +132,7 @@ export function App({ api: given }: { api: Api }) {
   return (
     <Drill
       key={course.id} api={api} course={course} nav={nav} notice={notice} drafts={drafts.current} chatDrafts={chatDrafts.current}
-      lineDrafts={lineDrafts.current}
+      lineDrafts={lineDrafts.current} marked={marked}
     />
   );
 }
