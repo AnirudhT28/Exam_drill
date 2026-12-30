@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Block, ChoicePart, Part, ValuePart } from "../src/drill/block.js";
+import type { Block, ChoicePart, ExpressionPart, Part, ValuePart } from "../src/drill/block.js";
 import { checkBlock } from "../src/drill/checks.js";
 import type { Kind } from "../src/types.js";
 
 const kinds: Kind[] = ["choice", "value", "expression", "self_marked"];
 const ctx = (over: Partial<{ kinds: Kind[]; hasFigure: boolean; slots: string[] }> = {}) => ({ kinds, hasFigure: false, slots: [], ...over });
+const hints = ["Look at $x$.", "A comparison.", "Ordering of reals.", "Write both down."];
 const choice = (over: Partial<ChoicePart> = {}): ChoicePart => ({
-  label: "a", prompt: "Which is larger?", steps: ["compare"], decidingStep: "compare", kind: "choice",
+  label: "a", prompt: "Which is larger?", steps: ["compare"], decidingStep: "compare", hints, kind: "choice",
   choices: ["$2$", "$3$", "$4$"], correct: 2, mistakes: ["slip", "slip", null], ...over,
 });
 const value = (over: Partial<ValuePart> = {}): ValuePart => ({
-  label: "b", prompt: "Find $x$.", steps: ["solve"], decidingStep: "solve", kind: "value", answer: 4, unit: "m", tolerance: 0.02, ...over,
+  label: "b", prompt: "Find $x$.", steps: ["solve"], decidingStep: "solve", hints, kind: "value", answer: 4, unit: "m", tolerance: 0.02, ...over,
 });
 const block = (parts: Part[], setup = "A setup with $x$."): Block => ({ setup, parts });
 
@@ -145,5 +146,107 @@ describe("checkBlock", () => {
 
   it("does not scan mistake names", () => {
     expect(checkBlock(block([choice({ mistakes: ["used $ and 3e8 shown", "x", null] })]), ctx())).toEqual([]);
+  });
+
+  describe("hints", () => {
+    const text = (over: Partial<ExpressionPart> = {}): ExpressionPart => ({
+      label: "c", prompt: "Differentiate.", steps: ["d"], decidingStep: "d", hints, kind: "expression", answer: "$3x^2 + 1$", ...over,
+    });
+
+    it("a part needs exactly four rungs, none empty", () => {
+      for (const given of [undefined, [], hints.slice(0, 3), [...hints, "a fifth"]]) {
+        const out = checkBlock(block([value({ hints: given })]), ctx());
+        expect(out, JSON.stringify(given)).toEqual([`part b has ${given?.length ?? 0} hints; it must have exactly 4`]);
+      }
+      expect(checkBlock(block([value({ hints: ["one", "two", "  ", "four"] })]), ctx())).toEqual(["part b hint 3 is empty"]);
+    });
+
+    it("a rung is read like the prompt: TeX numbers, balanced $ signs, no figure that is not there", () => {
+      expect(checkBlock(block([value({ hints: ["Use 3e8 here.", "two", "three", "four"] })]), ctx())).toHaveLength(1);
+      expect(checkBlock(block([value({ hints: ["one", "Find $x.", "three", "four"] })]), ctx())).toHaveLength(1);
+      const figure = ["Look at the slope shown in the figure.", "two", "three", "four"];
+      expect(checkBlock(block([value({ hints: figure })]), ctx())).toEqual(["part b hint 1 refers to a figure that does not exist"]);
+      expect(checkBlock(block([value({ hints: figure })]), ctx({ hasFigure: true }))).toEqual([]);
+    });
+
+    it("a rung must not state a written answer, whatever the case, spacing or $ signs", () => {
+      const leak = ["one", "two", "three", "So the derivative is  $3X^2 + 1$."];
+      expect(checkBlock(block([text({ hints: leak })]), ctx())).toEqual(["part c hint 4 states the answer"]);
+      expect(checkBlock(block([{ ...text({ hints: leak }), kind: "self_marked" }]), ctx())).toEqual(["part c hint 4 states the answer"]);
+      expect(checkBlock(block([text({ hints: ["one", "two", "three", "Differentiate $x^3$ first to get $3x^2$."] })]), ctx())).toEqual([]);
+    });
+
+    it("a rung must not name the correct choice, unless it names a wrong one too", () => {
+      const part = (rung: string) => choice({
+        choices: ["increasing", "decreasing", "constant"], correct: 0, mistakes: [null, "slip", "slip"], hints: ["one", "two", "three", rung],
+      });
+      expect(checkBlock(block([part("The slope is positive, so it is increasing.")]), ctx())).toEqual(["part a hint 4 states the answer"]);
+      expect(checkBlock(block([part("Decide whether it is increasing or decreasing from the sign of the slope.")]), ctx())).toEqual([]);
+      expect(checkBlock(block([part("Find the sign of the slope.")]), ctx())).toEqual([]);
+    });
+
+    it("short written answers are not looked for", () => {
+      expect(checkBlock(block([choice({ hints: ["one", "two", "three", "Compare $4$ with the others."] })]), ctx())).toEqual([]);
+      expect(checkBlock(block([text({ answer: "$2x$", hints: ["one", "two", "three", "Start from $2x$."] })]), ctx())).toEqual([]);
+    });
+
+    it("a short wrong choice, or one that is part of the right one, does not excuse a rung that states the answer", () => {
+      const leak = "The answer is it speeds up.";
+      const part = (choices: string[], rung = leak) => choice({ choices, correct: 0, mistakes: [null, ...choices.slice(1).map(() => "slip")], hints: ["one", "two", "three", rung] });
+      // "$s$" is in "speeds", "it" and "up" are in the answer itself.
+      expect(checkBlock(block([part(["It speeds up", "$s$", "It slows down"])]), ctx())).toEqual(["part a hint 4 states the answer"]);
+      expect(checkBlock(block([part(["It speeds up", "speeds", "It stops"])]), ctx())).toEqual(["part a hint 4 states the answer"]);
+      expect(checkBlock(block([part(["It speeds up", "up", "It"])]), ctx())).toEqual(["part a hint 4 states the answer"]);
+      // Weighing two full choices still passes, also when the other one contains the right one.
+      expect(checkBlock(block([part(["It speeds up", "It slows down", "$s$"], "Does the force make it so that it speeds up, or that it slows down?")]), ctx())).toEqual([]);
+      expect(checkBlock(block([part(["It speeds up", "It speeds up twice as fast", "$s$"], "Ask whether it speeds up twice as fast, or by less.")]), ctx())).toEqual([]);
+    });
+
+    it("a rung of a value part must not hold the answer's number", () => {
+      const out = (answer: number, rung: string, over: Partial<ValuePart> = {}) =>
+        checkBlock(block([value({ answer, hints: ["one", "two", "three", rung], ...over })]), ctx());
+      const stated = ["part b hint 4 states the answer"];
+      expect(out(12.5, "The answer is 12.5 m.")).toEqual(stated);
+      expect(out(12.5, "You should reach $12.50\\,\\text{m}$.")).toEqual(stated);
+      expect(out(12.5, "That gives $x = 12.5$.")).toEqual(stated);
+      expect(out(-12.5, "Its size is 12.5.")).toEqual(stated);
+      expect(out(12345, "You should reach 12345.")).toEqual(stated);
+      expect(out(12500000, "It comes to $1.25 \\times 10^{7}$ m.")).toEqual(stated);
+      // Rounded from the answer, with three digits or more.
+      expect(out(12.4587, "So $x \\approx 12.5$ m.")).toEqual(stated);
+      expect(out(12.4587, "About 12 m, roughly.")).toEqual([]);
+      // A small whole number only with the unit right after it.
+      expect(out(2, "The answer is 2 m.")).toEqual(stated);
+      expect(out(2, "It is $2\\,\\text{m}$ long.")).toEqual(stated);
+      expect(out(2, "Split the motion into 2 stages and treat each on its own.")).toEqual([]);
+      expect(out(2, "Use 2 more steps.")).toEqual([]);
+      expect(out(2, "The answer is 2.", { unit: "" })).toEqual([]);
+      expect(out(0, "Set the net force to 0 and solve.")).toEqual([]);
+    });
+
+    it("a rung of a value part may use other numbers, and any number the student was given", () => {
+      const out = (answer: number, rung: string, setup?: string, prompt = "Find $x$.") =>
+        checkBlock(block([value({ answer, prompt, hints: ["one", "two", "three", rung] })], setup), ctx());
+      expect(out(12.5, "Use $g = 9.81$ and the length 25 from the setup; halve it.", "A rod of length 25 m.")).toEqual([]);
+      // The answer happens to equal a number in the setup or the prompt: repeating that number gives nothing away.
+      expect(out(25, "Start from the length 25 m.", "A rod of length 25 m.")).toEqual([]);
+      expect(out(40, "The 40 N force acts along the rod.", "A rod.", "A force of 40 N acts. Find the tension.")).toEqual([]);
+      // Part of a name, a power or another number is not the number.
+      expect(out(12, "Compare $v_{12}$ with $v_1$, and note $x^{12}$ grows fast; T12 is not needed; 0.12 and 12.7 are other numbers.")).toEqual([]);
+      expect(out(125, "Use 12.5 and 1250, then 1.25.")).toEqual([]);
+    });
+
+    it("a rung of a choice part must not say which choice is right by its place or letter", () => {
+      const out = (rung: string) => checkBlock(block([choice({ hints: ["one", "two", "three", rung] })]), ctx());
+      const stated = ["part a hint 4 states the answer"];
+      for (const rung of [
+        "Choice B is what you get.", "So option 3 must be it.", "The second option is correct.", "The last choice is the answer.", "The answer is B.",
+        "The correct choice is (c).", "The right option is 2.", "The answer is the third one.",
+      ]) expect(out(rung), rung).toEqual(stated);
+      for (const rung of [
+        "Choice B is not possible, since energy would not be conserved.", "The first option is to use energy; the second is to use forces.",
+        "The answer is a vector, so think about direction.", "Ask what each choice assumes about friction.", "The answer is between the two extremes.",
+      ]) expect(out(rung), rung).toEqual([]);
+    });
   });
 });

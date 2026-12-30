@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, createCourse, figureUses, latestSet, mapOf, questionsOf, readyQuestions, replaceMap, replaceQuestions, setAsideForSets,
+  addChatExchange, addPaper, addQuestion, commitQuestion, createCourse, figureUses, markServed, latestSet, mapOf, questionsOf, readyQuestions, replaceMap, replaceQuestions, setAsideForSets,
   setFocus, setLevel, setSetting, spentThisMonth, updateFigure, usedUpFigures,
 } from "../src/db/records.js";
 import { parseBlock, type Block } from "../src/drill/block.js";
@@ -58,7 +58,7 @@ const reply = (json: unknown, over: Partial<Reply> = {}): Reply => ({ text: JSON
 const HALF = (1000 * 4 + 1000 * 20) / 1e6 / 2;
 
 function written(n: number, over: { setup?: string } = {}) {
-  const base = { steps: ["s"], deciding_step: "s" };
+  const base = { steps: ["s"], deciding_step: "s", hints: ["h1", "h2", "h3", "h4"] };
   return {
     setup: over.setup ?? `Block ${n}: a rod of length $L = ${100 + n}$ m and mass $M = ${300 + n}$ kg.`,
     parts: [
@@ -250,6 +250,26 @@ describe("prepared sets", () => {
     await session.idle();
   });
 
+  it("tells the writer what the student asked the chat on each question's topic, and nothing where nothing was asked", async () => {
+    const w = await world(plain3);
+    const at = new Date(Date.UTC(2026, 11, 11, 19, 0, 0));
+    const id = addQuestion(w.db, {
+      courseId: w.courseId, topicId: w.topicId("T1"), typeId: w.typeId("a1"), figureId: null, difficulty: "exam", block: (parseBlock(written(90)) as { block: Block }).block, secondsToProduce: 1, createdAt: at,
+    });
+    markServed(w.db, id, at);
+    commitQuestion(w.db, id, [], {}, at);
+    addChatExchange(w.db, { questionId: id, asked: "ASKED-ABOUT-RODS", reply: "REPLY-NOT-SENT", at, beforeCommit: true });
+    const batch = new FakeBatch();
+    started(await makeSets(w.db, noAsk, batch.send, clock()).start(w.courseId, 3));
+    const texts = batch.last.requests.map((r) => textOf(r.body));
+    const onT1 = texts.filter((t) => t.includes("Topic: T1\n"));
+    const onT2 = texts.filter((t) => t.includes("Topic: T2\n"));
+    expect([onT1.length, onT2.length]).toEqual([2, 1]);
+    for (const text of onT1) expect(text).toContain("What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat):\n  - ASKED-ABOUT-RODS\n");
+    for (const text of onT2) expect(text).not.toContain("asked the chat");
+    for (const text of texts) expect(text).not.toContain("REPLY-NOT-SENT");
+  });
+
   it("drops a question with no reply, one cut off, one in the wrong form and one repeating another, and pays only for replies", async () => {
     const w = await world([{ name: "T1", types: [{ name: "a1", refs: ["plain"] }, { name: "a2", refs: ["plain"] }, { name: "a3", refs: ["plain"] }] }]);
     const batch = new FakeBatch();
@@ -284,6 +304,31 @@ describe("prepared sets", () => {
     expect(readyQuestions(w.db, w.courseId)).toHaveLength(0);
     expect(spentThisMonth(w.db, now())).toBeCloseTo(6 * HALF);
     expect(lines[lines.length - 1]).toMatch(/^set 1: 0 of 6 questions ready; not kept: /);
+  });
+
+  it("drops a question written without hints, or with a hint that fails a check, like any other format failure", async () => {
+    const w = await world(plain3);
+    const batch = new FakeBatch();
+    const sets = makeSets(w.db, noAsk, batch.send, clock());
+    started(await sets.start(w.courseId, 3));
+    const without = (n: number) => {
+      const block = written(n);
+      return { ...block, parts: block.parts.map(({ hints: _hints, ...part }) => part) };
+    };
+    const short = (n: number) => {
+      const block = written(n);
+      return { ...block, parts: block.parts.map((part) => ({ ...part, hints: ["h1", "h2", "h3"] })) };
+    };
+    batch.write = (key, _text, n) => ({ q1: reply(without(n)), q2: reply(short(n)), q3: reply(written(n)) })[key]!;
+    batch.end();
+    await sets.tick();
+    const items = latestSet(w.db, w.courseId)!.items;
+    expect(items.map((i) => i.state)).toEqual(["dropped", "dropped", "checking"]);
+    expect(items[0]!.why).toBe(items[1]!.why);
+    expect(items[0]!.why).not.toBeNull();
+    expect(batch.last.requests.map((r) => r.key)).toEqual(["q3"]);
+    // The check request carries no hint.
+    expect(JSON.stringify(batch.last.requests[0]!.body)).not.toMatch(/"h[1-4]"|\bh[1-4]\b/);
   });
 
   it("finishes without a second batch when nothing written passes", async () => {
@@ -468,11 +513,12 @@ describe("prepared sets", () => {
     const batch = new FakeBatch();
     const sets = makeSets(w.db, noAsk, batch.send, clock());
     started(await sets.start(w.courseId, 3));
-    expect(latestSet(w.db, w.courseId)!.items.map((i) => i.figureId)).toEqual([f2, f3]);
+    const { items } = latestSet(w.db, w.courseId)!;
+    expect(items.map((i) => i.figureId)).toEqual([f2, f3]);
     rmSync(fileOf(f2!));
     batch.end();
     await sets.tick();
-    expect(batch.last.requests.map((r) => r.key)).toEqual(["q3"]);
+    expect(batch.last.requests.map((r) => r.key)).toEqual([items[1]!.key]);
     batch.end();
     await sets.tick();
     expect(sets.status(w.courseId)).toMatchObject({ stage: "done", planned: 2, ready: 1, dropped: 1 });

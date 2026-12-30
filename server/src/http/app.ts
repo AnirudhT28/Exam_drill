@@ -5,7 +5,11 @@ import type { Db } from "../db/open.js";
 import {
   courseById, courseSummaries, figureFile, figuresForReview, focusOf, getSetting, levelsOf, setFigureExcluded, spentThisMonth,
 } from "../db/records.js";
+import { CHAT_MAX_MESSAGE } from "../drill/chat.js";
+import { LINE_MAX } from "../drill/diagnose.js";
+import { topicMastery } from "../drill/evidence.js";
 import type { Answer } from "../drill/grade.js";
+import { progressOf } from "../drill/progress.js";
 import { makeSession, NO_FOCUSED_TOPIC, type NextResult } from "../drill/session.js";
 import { LIKELY_EACH, SET_MAX, type Sets } from "../drill/sets.js";
 import { isCeiling, OverCeiling, setCeiling, type Ask } from "../llm/ask.js";
@@ -45,6 +49,7 @@ function isLocalOrigin(origin: string, port: number | undefined): boolean {
 }
 
 const FAILED_REASON = "The question could not be prepared.";
+const CHAT_FAILED = "the chat gave no usable reply";
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
@@ -95,6 +100,16 @@ function answersOf(body: Record<string, unknown>): Answer[] {
     }
     return answer;
   });
+}
+
+/** The typed lines by part label, as they came. The caller checks that each label is one a line may be given for. */
+function linesOf(body: Record<string, unknown>): Map<string, string> {
+  if (body.lines === undefined) return new Map();
+  if (!isRecord(body.lines)) throw new BadBody("lines must be an object");
+  return new Map(Object.entries(body.lines).map(([label, line]): [string, string] => {
+    if (typeof line !== "string" || line.length > LINE_MAX) throw new BadBody(`each of lines must be a string of at most ${LINE_MAX} characters`);
+    return [label, line];
+  }));
 }
 
 /** The file for a request path inside `webDir`, falling back to index.html; null when the path leaves the folder. */
@@ -162,16 +177,31 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json({ ceiling: dollars, spentThisMonth: spentThisMonth(db, now()) });
   });
 
-  const mapOf = (id: number) => ({
-    topics: levelsOf(db, id).map((t) => ({ topicId: t.topicId, name: t.name, share: t.share, level: t.level })),
-    spentThisMonth: spentThisMonth(db, now()),
-    ceiling: Number(getSetting(db, "spend_ceiling", "20")),
-    focus: focusOf(db, id),
-  });
+  /** The topics with their levels. In a course with an angle map each also has `mastery`, two counts and nothing else of its angles. */
+  const mapOf = (id: number) => {
+    const mastery = topicMastery(db, id, now());
+    return {
+      topics: levelsOf(db, id).map((t) => ({
+        topicId: t.topicId, name: t.name, share: t.share, level: t.level, ...(mastery ? { mastery: mastery.get(t.topicId)! } : {}),
+      })),
+      spentThisMonth: spentThisMonth(db, now()),
+      ceiling: Number(getSetting(db, "spend_ceiling", "20")),
+      focus: focusOf(db, id),
+    };
+  };
 
   api.get("/courses/:id/map", (c) => {
     const id = courseOf(c);
     return id === null ? notFound(c) : c.json(mapOf(id));
+  });
+
+  /**
+   * Every angle with where the student stands on it, the mistakes that come back, why the last question was given, and whether
+   * there is a next one. Nothing that could be a cue to a question being answered, put aside or still to come; see `Progress`.
+   */
+  api.get("/courses/:id/progress", (c) => {
+    const id = courseOf(c);
+    return id === null ? notFound(c) : c.json(progressOf(db, id, now(), session.upcoming(id)));
   });
 
   /** The topics to drill; an empty list means every topic. */
@@ -235,9 +265,17 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
     return c.json({ ...result, ...setOf(opts.sets, id) }, result.error === "over ceiling" ? 402 : 409);
   });
 
+  /**
+   * The question to show now. `?diagnose=<questionId>` is for the Next button of a question's feedback alone, never a load or a
+   * poll: the student moves on from that question without a line, and why it was missed may be worked out from the choice
+   * made. The server decides from what is stored whether to; an id it has no use for changes nothing of the answer.
+   */
   api.post("/courses/:id/next", (c) => {
     const id = courseOf(c);
-    return id === null ? notFound(c) : c.json(forPage(session.next(id)));
+    if (id === null) return notFound(c);
+    const leaving = c.req.query("diagnose");
+    if (leaving !== undefined && !(/^[1-9]\d*$/.test(leaving) && Number.isSafeInteger(Number(leaving)))) throw new BadBody("diagnose must be a question id");
+    return c.json(forPage(session.next(id, leaving === undefined ? undefined : Number(leaving))));
   });
 
   api.post("/courses/:id/skip-topic", (c) => {
@@ -260,6 +298,65 @@ export function makeApp(db: Db, ask: Ask, opts: AppOptions = {}): Hono {
       if (error instanceof OverCeiling) return c.json({ error: "over ceiling" }, 402);
       throw error;
     }
+  });
+
+  /**
+   * The next hint rung of one part of the question being answered, with the rungs already shown on it. Only those: the
+   * rungs not yet asked for, and everything in the key, stay on the server.
+   */
+  api.post("/courses/:id/hint", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    if (typeof body.label !== "string") throw new BadBody("label must be a string");
+    const result = session.hint(id, questionId, body.label);
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "bad label") throw new BadBody("label must name a part of the question");
+    return c.json(result, 409);
+  });
+
+  /**
+   * One message to the side chat about a question, answered with the reply and the question's whole chat. Before the
+   * question is committed the model is shown only what the student sees, and the message counts as help.
+   */
+  api.post("/courses/:id/chat", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (message === "" || message.length > CHAT_MAX_MESSAGE) throw new BadBody(`message must be a non-empty string of at most ${CHAT_MAX_MESSAGE} characters`);
+    const result = await session.chat(id, questionId, message);
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "over ceiling") return c.json(result, 402);
+    if (result.error === "bad reply") return c.json({ error: CHAT_FAILED }, 502);
+    return c.json(result, 409);
+  });
+
+  /**
+   * Why the missed parts of a committed block were missed, from one optional typed line per missed part. Which parts those
+   * are is read from the stored marks, never from the body. Refused for any block that is not committed.
+   */
+  api.post("/courses/:id/diagnose", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const result = await session.diagnose(id, integerField(body, "questionId"), linesOf(body));
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "bad label") throw new BadBody("lines must be keyed by the labels of parts marked wrong");
+    return c.json(result, 409);
+  });
+
+  /** "That's not it": the cause given for one part is taken back and stays unknown. */
+  api.post("/courses/:id/diagnose/decline", async (c) => {
+    const id = courseOf(c);
+    if (id === null) return notFound(c);
+    const body = await bodyOf(c);
+    const questionId = integerField(body, "questionId");
+    if (typeof body.label !== "string") throw new BadBody("label must be a string");
+    const result = session.declineDiagnosis(id, questionId, body.label);
+    return "error" in result ? c.json(result, 409) : c.json(result);
   });
 
   api.post("/courses/:id/report", async (c) => {

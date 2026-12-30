@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Feedback as FeedbackData } from "../src/api";
@@ -25,6 +25,45 @@ describe("feedback", () => {
     expect(document.querySelector("s, del, [style*=line-through]")).toBeNull();
     expect(within(partOf("a")).getByText("8pi")).toBeTruthy();
     expect(within(partOf("a")).getByText("25.1327")).toBeTruthy();
+  });
+
+  it("says a new question of the type will come back, only when the question queued a retest", () => {
+    const line = "A new question of this type will come back later.";
+    const first = render(<Feedback block={block} feedback={feedback} onSelfMark={async () => {}} />);
+    expect(screen.queryByText(line)).toBeNull();
+    first.unmount();
+    show({ ...feedback, retestQueued: true });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("says in one quiet line how far the hints went, and that it counts as help from the third on", () => {
+    show();
+    expect(screen.queryByText(/^You used/)).toBeNull();
+    cleanup();
+    show({ ...feedback, hint: { rung: 1, label: "a" } });
+    expect(screen.getByText("You used the first hint on part (a).")).toBeTruthy();
+    cleanup();
+    show({ ...feedback, hint: { rung: 2, label: "b" } });
+    expect(screen.getByText("You used hints up to step 2 on part (b).")).toBeTruthy();
+    cleanup();
+    show({ ...feedback, evidence: "correct", retestQueued: true, hint: { rung: 3, label: "b" } });
+    const line = screen.getByText("You used hints up to step 3 on part (b), which counts as help.");
+    const retest = screen.getByText("A new question of this type will come back later.");
+    expect(line.compareDocumentPosition(retest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says that the chat was asked before answering, beside the hint line when there is one, and nothing otherwise", () => {
+    show();
+    expect(screen.queryByText(/asked the chat/)).toBeNull();
+    cleanup();
+    show({ ...feedback, evidence: "correct", retestQueued: true, chat: true });
+    const line = screen.getByText("You asked the chat before answering, which counts as help.");
+    expect(line.compareDocumentPosition(screen.getByText("A new question of this type will come back later.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/^You used/)).toBeNull();
+    cleanup();
+    show({ ...feedback, hint: { rung: 2, label: "b" }, chat: true });
+    expect(screen.getByText("You used hints up to step 2 on part (b).")).toBeTruthy();
+    expect(screen.getByText("You asked the chat before answering, which counts as help.")).toBeTruthy();
   });
 
   it("shows every choice with its tag, then the named mistake and the steps", () => {

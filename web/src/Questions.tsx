@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ApiError, type Api, type Course, type Feedback as FeedbackData, type ListedQuestion, type ListedTopic, type ListedType, type QuestionList,
+  ApiError, type Api, type ChatTurn, type Course, type Feedback as FeedbackData, type ListedQuestion, type ListedTopic, type ListedType, type QuestionList,
   type StudentBlock,
 } from "./api";
+import { Chat } from "./Chat";
+import type { LineDrafts } from "./Diagnosis";
 import { BlockHead } from "./Drill";
-import { Feedback, letter, tally } from "./Feedback";
+import { Feedback, laterMarking, tally } from "./Feedback";
+import { focusAnswered, focusOrder, storeFocus } from "./focusOrder";
+import { letter } from "./letters";
 import { MathText } from "./MathText";
 import { PrepareSet } from "./PrepareSet";
 import { drilling, FocusBox, FocusLine, percent } from "./SkillMap";
@@ -72,6 +76,7 @@ function TypeBlock({ type, preparing, onOpen, onAsk, busy }: {
         </button>
       </div>
       {type.why && <p className="quiet small" id={reasonId}>{WHY[type.why]}</p>}
+      {type.retest && <p className="quiet small">A retest of this type is waiting.</p>}
       {preparing && <p className="quiet small">A question of this type is being prepared.</p>}
       {type.questions.length > 0 && (
         <ul className="qlist" role="list">
@@ -116,11 +121,20 @@ function TopicBlock({ topic, focus, onFocus, ...rest }: {
  * opened from here: to answer on the drill screen, or, once done, read back here with its marking. `onDrill` goes to the
  * drill screen, with words for it to say when the student asked for a question while answering another.
  */
-export function Questions({ api, course, onDrill }: { api: Api; course: Course; onDrill: (notice: string | null) => void }) {
+export function Questions({ api, course, onDrill, chatDrafts, lineDrafts }: {
+  api: Api; course: Course; onDrill: (notice: string | null) => void;
+  /** Typed, unsent chat messages by question id, kept by the caller. */
+  chatDrafts?: Map<number, string>;
+  /** Typed, unsent lines on why a part was missed, kept by the caller. */
+  lineDrafts?: LineDrafts;
+}) {
   const [list, setList] = useState<QuestionList | null>(null);
   const [failed, setFailed] = useState(false);
   /** A done question read back, with when it was answered. */
   const [review, setReview] = useState<{ block: StudentBlock; feedback: FeedbackData; answered?: string | null } | null>(null);
+  /** The question read back and its marking, for a reply that may come once it is closed. */
+  const reading = useRef<{ questionId: number; feedback: FeedbackData } | null>(null);
+  reading.current = review && { questionId: review.block.questionId, feedback: review.feedback };
   const [problem, setProblem] = useState<string | null>(null);
   const [focusProblem, setFocusProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -132,24 +146,42 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
 
   const say = useCallback((words: string) => setSaid((old) => (old === words ? `${words}${NBSP}` : words)), []);
 
+  /** Which focus to show, as the list carries it too and is read again while a change of it may be on its way. */
+  const [order] = useState(focusOrder);
+  /** The number of the request the list on the page is from. */
+  const listAt = useRef(0);
+  const withFocus = useCallback((l: QuestionList): QuestionList => (
+    { ...l, topics: l.topics.map((t) => ({ ...t, focused: order.focus().includes(t.topicId) })) }
+  ), [order]);
+  const showFocus = () => setList((l) => l && withFocus(l));
+
   const load = useCallback(async () => {
+    const at = order.ask();
     try {
       const fresh = await api.questions(course.id);
       if (!alive.current) return;
-      setList(fresh);
+      order.read(at, fresh.topics.filter((t) => t.focused).map((t) => t.topicId));
+      if (at > listAt.current) {
+        listAt.current = at;
+        setList(withFocus(fresh));
+      }
       setLoads((n) => n + 1);
     } catch {
       if (alive.current) setFailed(true);
     }
-  }, [api, course.id]);
+  }, [api, course.id, order, withFocus]);
 
   useEffect(() => {
     alive.current = true;
     void load();
+    // A change of focus asked for on a view the student has left may be stored after this list was read.
+    void focusAnswered(api, course.id)?.then(() => {
+      if (alive.current) void load();
+    });
     return () => {
       alive.current = false;
     };
-  }, [load]);
+  }, [api, course.id, load]);
 
   // While a question is being prepared, the list is fetched again every few seconds so it shows up; not while the tab is
   // hidden, and not while a done question is read back.
@@ -212,6 +244,12 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
     try {
       const result = await api.request(course.id, type.typeId);
       if (!alive.current) return;
+      if (result.state === "waiting" || result.state === "mastered") {
+        // Nothing came of the request. The drill screen would only say that nothing is due, which is why the student is here.
+        setProblem(`No new question on ${type.name} could be prepared just now. Open one from the list, or ask for another type.`);
+        void load();
+        return;
+      }
       onDrill(result.state === "block" ? `Your question on ${topic.name} is being prepared. It will come next.` : null);
     } catch (error) {
       if (alive.current) failure(error, "No question was asked for; try again.");
@@ -221,39 +259,54 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
   };
 
   const focus = list?.topics.filter((t) => t.focused).map((t) => t.topicId).sort((a, b) => a - b) ?? [];
-  const setFocused = (ids: number[]) => setList((l) => (l ? { ...l, topics: l.topics.map((t) => ({ ...t, focused: ids.includes(t.topicId) })) } : l));
   const changeFocus = async (ids: number[]) => {
-    const before = focus;
-    setFocused(ids);
+    const at = order.want(ids);
+    showFocus();
     setFocusProblem(null);
     try {
-      const stored = await api.setFocus(course.id, ids);
+      const stored = await storeFocus(api, course.id, ids);
+      const newest = order.done(at, stored.focus);
       if (!alive.current) return;
-      setFocused(stored.focus);
-      say(`${drilling(stored.focus.length)}.`);
+      showFocus();
+      if (newest) say(`${drilling(stored.focus.length)}.`);
     } catch {
+      const newest = order.done(at, null);
       if (!alive.current) return;
-      setFocused(before);
-      setFocusProblem("The focus was not saved. Try again.");
+      showFocus();
+      if (newest) setFocusProblem("The focus was not saved. Try again.");
     }
   };
 
   const selfMark = async (label: string, right: boolean) => {
     if (!review) return;
-    const { block } = review;
-    const result = await api.selfMark(course.id, block.questionId, label, right);
-    if (!alive.current) return;
+    const { questionId } = review.block;
+    /** The reply may come after the student went back to the list, which it must not close again. */
+    const here = () => (alive.current && reading.current?.questionId === questionId ? reading.current : null);
+    const result = await api.selfMark(course.id, questionId, label, right);
+    const now = here();
+    if (!now) {
+      // The list was read when the student went back to it, perhaps before the mark was stored.
+      if (alive.current && !reading.current) void load();
+      return;
+    }
     if (result.state === "marked") {
-      setReview({ ...review, block, feedback: result.feedback });
-      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(result.feedback)}`);
+      // Of two marks answered in the wrong order the later marking stays: the tally said is the one on the page.
+      const feedback = laterMarking(now.feedback, result.feedback);
+      reading.current = { questionId, feedback };
+      setReview((r) => r && { ...r, feedback: laterMarking(r.feedback, feedback) });
+      say(`Part ${letter(label)} marked ${right ? "right" : "wrong"}. ${tally(feedback)}`);
       return;
     }
     // Already marked, perhaps in another tab: the stored marking is read again.
-    const stored = await api.open(course.id, block.questionId);
-    if (!alive.current) return;
-    if (stored.state === "done") setReview({ ...review, block: stored.block, feedback: stored.feedback });
+    const stored = await api.open(course.id, questionId);
+    if (!here()) return;
+    if (stored.state === "done") setReview((r) => r && { ...r, block: stored.block, feedback: laterMarking(r.feedback, stored.feedback) });
     setProblem(`Part ${letter(label)} was already marked.`);
   };
+
+  /** The chat of the question read back, as the server has it after a new message. */
+  const setChat = (questionId: number, chat: ChatTurn[]) =>
+    setReview((r) => (r && r.block.questionId === questionId ? { ...r, block: { ...r.block, chat } } : r));
 
   const back = () => {
     setReview(null);
@@ -271,10 +324,14 @@ export function Questions({ api, course, onDrill }: { api: Api; course: Course; 
         </p>
         <BlockHead api={api} block={review.block} heading={heading} />
         <Feedback
-          block={review.block} feedback={review.feedback} onSelfMark={selfMark}
+          block={review.block} feedback={review.feedback} onSelfMark={selfMark} why={{ api, courseId: course.id, say, drafts: lineDrafts }}
           actions={<button type="button" className="btn secondary" onClick={back}>Back to questions</button>}
         />
         {problem && <p className="problem actions-note" role="alert">{problem}</p>}
+        <Chat
+          key={review.block.questionId} api={api} courseId={course.id} mapped={course.mapped} questionId={review.block.questionId} committed turns={review.block.chat}
+          onTurns={(chat) => setChat(review.block.questionId, chat)} say={say} drafts={chatDrafts}
+        />
       </>
     );
   } else {

@@ -30,9 +30,18 @@ async function run(over: Partial<Parameters<typeof generateBlock>[0]> = {}) {
 describe("generateBlock", () => {
   it("is a versioned generate step with the block schema, returning the raw reply", async () => {
     const { request, reply } = await run();
-    expect(GENERATE_VERSION).toBe(2);
+    expect(GENERATE_VERSION).toBe(3);
     expect(request).toMatchObject({ step: "generate", courseId: 7, schema: BLOCK_SCHEMA, effort: "medium" });
     expect(reply).toEqual({ setup: "s", parts: [] });
+  });
+
+  it("asks for four hints per part that never state the answer, the fourth being only the first step", async () => {
+    const { text } = await run();
+    expect(text).toContain("hints is exactly four hints for the part");
+    for (const rung of ["(1) where to look", "(2) what kind of problem this is, without naming a rule", "(3) the rule the part needs, by name", "(4) the first step of the solution, and only the first step"]) {
+      expect(text).toContain(rung);
+    }
+    expect(text).toContain("No hint may state the answer, say which choice is correct, or rule a choice out.");
   });
 
   it("the request shows the figure image first, at most 3 references, and their official answers", async () => {
@@ -73,6 +82,16 @@ describe("generateBlock", () => {
     ] };
     expect(summaryOf(block)).toBe("Setup $a+b$. First? Second?");
     expect(summaryOf({ ...block, setup: "x".repeat(500) })).toHaveLength(400);
+  });
+
+  it("recent chat questions go in under their own heading, one per line; with none the request is the same as without the argument", async () => {
+    const heading = "What this student asked the chat on this topic recently (write a question that exercises what they were unsure about; do not mention the chat):";
+    const plain = (await run()).text;
+    expect(plain).not.toContain("asked the chat");
+    expect((await run({ asked: [] })).text).toBe(plain);
+    const { text } = await run({ asked: ["Why is the sign\nnegative?", "What is a moment?"] });
+    expect(text).toContain(`${heading}\n  - Why is the sign negative?\n  - What is a moment?\n\nDifficulty: exam`);
+    expect(text.replace(`${heading}\n  - Why is the sign negative?\n  - What is a moment?\n\n`, "")).toBe(plain);
   });
 
   it("the instructions tell the model to differ from every question already asked", async () => {

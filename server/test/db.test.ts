@@ -4,9 +4,9 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db/open.js";
 import {
-  addPaper, addQuestion, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
+  addPaper, addQuestion, anglesOf, addSpend, commitQuestion, committedQuestionsOfTopic, currentQuestion, figuresForReview, lastTopics,
   figureUses, markFigureUsedUp, usedUpFigures, blocksOfType, levelsOf, markServed, focusOf, questionsOfCourse, setFocus, skipQuestion, questionById, questionCount, readyQuestions, reportQuestion, setFigureExcluded, setLevel,
-  setQuestionResult, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
+  setQuestionResult, showNextHint, DrillProgressExists, courseByName, createCourse, getSetting, mapOf, markStep, pagesOf, papersOf,
   questionsOf, replaceMap, replaceQuestions, setPaperError, setPaperFacts, setPages, setPartAnswers,
   setSetting, spentThisMonth, stepDone, typeForGeneration, updateFigure,
 } from "../src/db/records.js";
@@ -179,7 +179,7 @@ describe("records", () => {
     markStep(db, course.id, "all", "map", "sig");
     addSpend(db, { at: new Date("2027-01-02"), courseId: course.id, step: "map", tokensIn: 1, tokensOut: 1, dollars: 1 });
     db.prepare("DELETE FROM course WHERE id = ?").run(course.id);
-    for (const t of ["paper", "page", "source_question", "source_part", "figure", "topic", "question_type", "spend", "step_done"]) {
+    for (const t of ["paper", "page", "source_question", "source_part", "figure", "topic", "question_type", "angle", "spend", "step_done"]) {
       expect((db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n, t).toBe(0);
     }
   });
@@ -285,14 +285,14 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(3);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(courseByName(db, "c")?.id).toBe(1);
     expect(db.prepare("SELECT excluded FROM figure WHERE id = 1").get()).toEqual({ excluded: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM question").get()).toEqual({ n: 0 });
     db.close();
 
     const again = openDb(path);
-    expect(again.pragma("user_version", { simple: true })).toBe(3);
+    expect(again.pragma("user_version", { simple: true })).toBe(10);
     expect(courseByName(again, "c")?.id).toBe(1);
     again.close();
   });
@@ -313,7 +313,7 @@ describe("migrations", () => {
 
   it("brings a fresh database to the current version", () => {
     const db = openDb(":memory:");
-    expect(db.pragma("user_version", { simple: true })).toBe(3);
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
     expect(db.prepare("SELECT count(*) AS n FROM topic_level").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT count(*) AS n FROM course_focus").get()).toEqual({ n: 0 });
   });
@@ -333,8 +333,8 @@ describe("migrations", () => {
     old.close();
 
     const db = openDb(path);
-    expect(db.pragma("user_version", { simple: true })).toBe(3);
-    expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, block: { setup: "s" } });
+    expect(db.pragma("user_version", { simple: true })).toBe(10);
+    expect(questionById(db, 1)).toMatchObject({ status: "served", servedAt: "t2", skippedAt: null, requested: false, hintsShown: {}, block: { setup: "s" } });
     expect(questionById(db, 2)).toMatchObject({ status: "ready", skippedAt: null, requested: false });
     expect(levelsOf(db, 1)[0]).toMatchObject({ level: 3 });
     expect(focusOf(db, 1)).toEqual([]);
@@ -368,13 +368,30 @@ describe("generated questions", () => {
     });
   }
 
+  it("shows hint rungs one at a time on a served block only, up to the part's number, and keeps them through a skip", () => {
+    const s = seedDrill();
+    const id = add(s, "one", 1);
+    expect(showNextHint(s.db, id, "a", 4)).toBeNull();
+    markServed(s.db, id, at(2));
+    expect([1, 2, 3, 4, 5, 6].map(() => showNextHint(s.db, id, "a", 4))).toEqual([1, 2, 3, 4, 4, 4]);
+    expect(showNextHint(s.db, id, "b", 4)).toBe(1);
+    expect(questionById(s.db, id)?.hintsShown).toEqual({ a: 4, b: 1 });
+    skipQuestion(s.db, id, at(3));
+    expect(showNextHint(s.db, id, "b", 4)).toBeNull();
+    expect(questionById(s.db, id)?.hintsShown).toEqual({ a: 4, b: 1 });
+    markServed(s.db, id, at(4));
+    commitQuestion(s.db, id, [], {}, at(5));
+    expect(showNextHint(s.db, id, "b", 4)).toBeNull();
+    expect(showNextHint(s.db, 999, "a", 4)).toBeNull();
+  });
+
   it("round-trips a question through its lifecycle", () => {
     const s = seedDrill();
     const id = add(s, "one", 1);
     expect(questionById(s.db, id)).toEqual({
-      id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, figureId: null, difficulty: "exam", block: block("one"),
-      status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false,
-      secondsToProduce: 3.5, answers: null, result: null,
+      id, courseId: s.course.id, topicId: s.t1, typeId: s.ty1, angleId: anglesOf(s.db, s.course.id)[0]!.id, figureId: null, difficulty: "exam", block: block("one"),
+      purpose: "first", reason: null, followUp: false, status: "ready", createdAt: at(1).toISOString(), servedAt: null, committedAt: null, skippedAt: null, requested: false, retest: false,
+      hintsShown: {}, secondsToProduce: 3.5, answers: null, result: null,
     });
     expect(questionById(s.db, 999)).toBeNull();
     expect(currentQuestion(s.db, s.course.id)).toBeNull();

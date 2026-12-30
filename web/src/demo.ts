@@ -1,9 +1,9 @@
 /**
- * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over` (add `#figures` for the figure list,
- * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part and `&focus` for
- * three focused topics. Made-up content from the design brief only.
+ * Demo fixture mode, for looking at the page without a server: `?demo=answering|feedback|waiting|failed|over|due|mastered` (add `#figures` for the figure list,
+ * `#questions` for the question list), plus `&grid` for a six-picture figure, `&written` for a self-marked part, `&hints=2` for hints already shown, `&chat` for a chat with two messages in it, `&followup` for a follow-up with its reason after the check `&focus` for
+ * three focused topics and `&mapped` for a course with an angle map (add `#set` or `#mistakes`). Made-up content from the design brief only.
  */
-import type { Api, Feedback, ListedQuestion, ListedType, NextResult, QuestionList, StudentBlock } from "./api";
+import type { Api, ChatTurn, Feedback, ListedQuestion, ListedType, NextResult, Progress, QuestionList, StudentBlock } from "./api";
 
 const bowl = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 250" width="600" height="500"><rect width="300" height="250" fill="#fff"/>
 <g fill="none" stroke="#000" stroke-width="1.4"><path d="M60 60 Q150 340 240 60"/><ellipse cx="150" cy="60" rx="90" ry="18"/>
@@ -30,20 +30,56 @@ const topics: Array<[string, number, number]> = [
 export function demoApi(state: string): Api {
   const params = new URLSearchParams(location.search);
   const written = params.has("written");
+  /** Every hint of each part; the page is given them one at a time, as the server would. `&hints=2` starts with two shown. */
+  const rungs: Record<string, string[]> = {
+    a: [
+      "Look at $\\mathbf{F}$ and at the two surfaces that bound $E$.",
+      "A triple integral of a function of $z$ over a solid with a circular cross-section.",
+      "Cylindrical coordinates, with $dV = r\\,dz\\,dr\\,d\\theta$.",
+      "Start by computing $\\operatorname{div}\\mathbf{F}$ from the three components of $\\mathbf{F}$.",
+    ],
+    b: [
+      "Look at the height of the top disc and the direction of its normal.",
+      "A surface integral over a flat piece of surface.",
+      "Flux through a surface: $\\iint \\mathbf{F}\\cdot\\mathbf{n}\\,dS$.",
+      "Write the unit normal of the disc and take its dot product with $\\mathbf{F}$.",
+    ],
+    c: [
+      "Look at where the paraboloid meets the plane.",
+      "Setting up the limits of a triple integral.",
+      "Cylindrical coordinates: $x^2 + y^2 = r^2$.",
+      "Find the radius of the circle where $z = r^2$ meets $z = 4$.",
+    ],
+  };
+  const shownCount: Record<string, number> = { a: Math.min(4, Number(params.get("hints") ?? 0) || 0) };
+  const hintsOf = (label: string) => {
+    const all = rungs[label] ?? [];
+    const shown = all.slice(0, shownCount[label] ?? 0);
+    return { shown, left: all.length - shown.length };
+  };
   const block: StudentBlock = {
     questionId: 7, topic: "Flux, Stokes and Divergence", type: "Flux through a capped surface", difficulty: "exam",
     figure: { id: 1 },
     setup: "Let $E$ be the solid bounded below by the paraboloid $z = x^2 + y^2$ and above by the plane $z = 4$, and let $\\mathbf{F} = \\langle x z,\\; y z,\\; 3 \\rangle$. The surface $S$ is the curved part of the boundary of $E$, oriented outward.",
     parts: [
-      { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "" },
-      { label: "b", kind: "choice", prompt: "The flux of $\\mathbf{F}$ through the top disc, with upward normal, is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "" },
-      { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "" },
-      ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "" }] : []),
+      { label: "a", kind: "value", prompt: "Compute $\\displaystyle\\iiint_E \\operatorname{div}\\mathbf{F}\\,dV$.", choices: [], unit: "", hints: hintsOf("a") },
+      { label: "b", kind: "choice", prompt: "The flux of $\\mathbf{F}$ through the top disc, with upward normal, is:", choices: ["$-12\\pi$", "$0$", "$12\\pi$", "$48\\pi$"], unit: "", hints: hintsOf("b") },
+      { label: "c", kind: "expression", prompt: "Write an iterated integral in cylindrical coordinates for the volume of $E$.", choices: [], unit: "", hints: hintsOf("c") },
+      ...(written ? [{ label: "d", kind: "self_marked" as const, prompt: "Explain why the flux through $S$ is the difference of the two answers above.", choices: [], unit: "", hints: hintsOf("d") }] : []),
     ],
+    retest: params.has("retest"), ...(params.has("followup") ? { followUp: true } : {}), chat: [],
   };
+  /** The chat of the sample question; a canned reply is added to it for every message. */
+  let chat: ChatTurn[] = params.has("chat") ? [
+    { role: "student", text: "What does oriented outward mean here?", beforeCommit: true },
+    { role: "tutor", text: "It says which way the normal $\\mathbf{n}$ of $S$ points: away from the solid $E$. The sign of a flux $\\iint_S \\mathbf{F}\\cdot\\mathbf{n}\\,dS$ depends on that choice.", beforeCommit: true },
+  ] : [];
+  let committed = false;
   const common = { reason: "", mistake: null, decidingStep: "", correctChoice: null, yourChoice: null };
   const feedback: Feedback = {
-    questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 },
+    questionId: 7, evidence: "neutral", level: { topic: "Flux, Stokes and Divergence", before: 2, after: 2 }, retestQueued: true,
+    ...(params.has("followup") ? { retestQueued: false, blockReason: "You missed \"Flux through a flat piece\" because it was set up wrong, so this question is about the set-up. Last time: \"took $\\mathbf{F}\\cdot\\mathbf{k}$ to be zero on the disc\"." } : {}),
+    ...(params.has("hints") ? { hint: { rung: Math.max(1, shownCount.a ?? 0), label: "a" } } : {}),
     parts: [
       { ...common, label: "a", right: true, yourAnswer: "128pi/3", correctAnswer: "134.041", steps: ["$\\operatorname{div}\\mathbf{F} = 2z$.", "$\\displaystyle\\int_0^{2\\pi}\\!\\int_0^2\\!\\int_{r^2}^4 2z\\,r\\,dz\\,dr\\,d\\theta = \\frac{128\\pi}{3}$."] },
       {
@@ -67,6 +103,8 @@ export function demoApi(state: string): Api {
     waiting: { state: "preparing", topic: "Change of variables", sinceSeconds: 14 },
     failed: { state: "failed", reason: "The question could not be prepared." },
     over: { state: "over ceiling" },
+    due: { state: "waiting", until: new Date(Date.UTC(2026, 11, 13, 15, 10)).toISOString() },
+    mastered: { state: "mastered" },
   };
   if (state === "feedback") answerSoon();
   let ceiling = 20;
@@ -76,7 +114,7 @@ export function demoApi(state: string): Api {
     questionId, status, difficulty: "exam", preview, createdAt: day(d), committedAt: status === "done" ? day(d, 10) : null, evidence: null, ...over,
   });
   const type = (typeId: number, name: string, questions: ListedQuestion[] = [], why: ListedType["why"] = null): ListedType => ({
-    typeId, name, canGenerate: why === null, why, questions,
+    typeId, name, canGenerate: why === null, why, retest: questions.some((q) => q.evidence === "miss"), questions,
   });
   /** Sample questions for two topics; the other topics have types with no questions yet. */
   const listed: Record<string, ListedType[]> = {
@@ -106,17 +144,64 @@ export function demoApi(state: string): Api {
       }))
       .sort((a, b) => b.share - a.share || a.topicId - b.topicId),
   });
+  /** Where a student of the sample course might stand: on four angles, or on four question types without `&mapped`. */
+  const progress = (): Progress => {
+    const mapped = params.has("mapped");
+    const answering = !committed && results[state] === undefined;
+    const rows: Array<[string, Progress["angles"][number]["state"], number, number]> = [
+      ["Setting up a volume", "mastered", 4, 0], ["Choosing the direction of the normal", "learning", 5, 1],
+      ["Closing an open surface", "shaky", 6, 1], ["Flux through a flat piece", "unseen", 0, 0],
+    ];
+    return {
+      mapped, answering, focus, mastered: 1, total: rows.length,
+      next: !mapped || answering ? null
+        : state === "due" ? { state: "waiting", until: new Date(Date.UTC(2026, 11, 13, 15, 10)).toISOString() }
+        : state === "over" ? { state: "over ceiling" }
+        : { state: "question", followUp: true },
+      lastReason: !mapped || answering ? null : "This is your first question on \"Choosing the direction of the normal\".",
+      angles: rows.map(([name, at, attempts, recurring], i) => ({
+        angleId: i + 1, name, topicId: i === 0 ? 5 : 10, topic: i === 0 ? "Multiple integrals" : "Flux, Stokes and Divergence", typeId: i === 0 ? 111 : 101,
+        type: i === 0 ? "Volume between surfaces" : "Flux through a capped surface", share: 0.15, state: at, attempts, recurring: answering ? null : recurring,
+      })),
+      mistakes: answering ? null : !mapped ? [] : [
+        { angleId: 3, angle: rows[2]![0], cause: "setup", description: "Leaves out the flux through the disc that closes $S$.", count: 3 },
+        { angleId: 2, angle: rows[1]![0], cause: "slip", description: "Takes $\\mathbf{n}$ to point inward.", count: 2 },
+      ],
+      mistakesPartial: false,
+      lowerBound: { blocks: 5, needTwo: 2, needOne: 1, needNone: 1 },
+    };
+  };
   return {
-    courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120 }],
+    courses: async () => [{ id: 1, name: "Multivariable calculus", topics: topics.length, questions: 120, mapped: params.has("mapped") }],
     map: async () => ({
       topics: topics.map(([name, level, share], i) => ({ topicId: i + 1, name, level, share: share / 100 })), spentThisMonth: 19.42, ceiling, focus,
     }),
-    next: async () => results[state] ?? { state: "block", block: { ...block, figure: params.has("nofigure") ? null : block.figure } },
+    next: async () => results[state] ?? {
+      state: "block",
+      block: { ...block, chat, figure: params.has("nofigure") ? null : block.figure, parts: block.parts.map((p) => ({ ...p, hints: hintsOf(p.label) })) },
+    },
+    chat: async (_c, _q, message) => {
+      const reply = committed
+        ? "On the top disc the normal is $\\mathbf{k}$, so only the third component of $\\mathbf{F}$ counts, and that is $3$, not $0$."
+        : "I can’t say that before you check your answers. I can explain what a term or a rule means.";
+      chat = [...chat, { role: "student", text: message, beforeCommit: !committed }, { role: "tutor", text: reply, beforeCommit: !committed }];
+      return { state: "replied", reply, exchanges: chat };
+    },
+    hint: async (_c, _q, label) => {
+      shownCount[label] = Math.min(rungs[label]?.length ?? 0, (shownCount[label] ?? 0) + 1);
+      return { state: "shown", label, ...hintsOf(label) };
+    },
     skipTopic: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
-    commit: async () => ({ state: "marked", feedback }),
+    commit: async () => {
+      committed = true;
+      return { state: "marked", feedback: { ...feedback, ...(chat.some((t) => t.beforeCommit) ? { chat: true as const } : {}) } };
+    },
     selfMark: async (_c, _q, label, right) => ({
       state: "marked", feedback: { ...feedback, parts: feedback.parts.map((p) => (p.label === label ? { ...p, right, selfMarked: true } : p)) },
     }),
+    // The sample course has no angle map, so nothing asks why a part was missed.
+    diagnose: async () => ({ state: "not allowed" }),
+    declineDiagnosis: async () => ({ state: "not allowed" }),
     report: async () => ({ ok: true }),
     skip: async () => ({ state: "preparing", topic: "Multiple integrals", sinceSeconds: 0 }),
     setFocus: async (_c, topicIds) => {
@@ -126,8 +211,9 @@ export function demoApi(state: string): Api {
       };
     },
     questions: async () => questions(),
-    open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block, feedback } : { state: "block", block }),
+    open: async (_c, questionId) => (questionId === 6 || questionId === 5 ? { state: "done", block: { ...block, chat }, feedback } : { state: "block", block: { ...block, chat } }),
     request: async () => ({ state: "block", block }),
+    progress: async () => progress(),
     set: async () => ({
       set: state === "waiting"
         ? { id: 2, stage: "writing", asked: 20, planned: 20, ready: 0, dropped: 0, startedAt: day(11, 20), finishedAt: null }

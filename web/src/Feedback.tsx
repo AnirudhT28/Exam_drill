@@ -1,20 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NOT_READ } from "../../server/src/drill/number";
 import type { Feedback as FeedbackData, FeedbackPart, StudentBlock, StudentPart } from "./api";
+import { useDiagnosis, WhyPart, WhySubmit, type Why } from "./Diagnosis";
+import { letter, letters } from "./letters";
 import { asMath, MathText } from "./MathText";
 
 /** What the student entered for one part, and for every part by label. */
 export type EnteredPart = { choice?: number; text?: string };
 export type Entered = Record<string, EnteredPart>;
-
-/** "(a)" for a part labelled "a" or "(a)". */
-export const letter = (label: string) => `(${label.replace(/^\((.*)\)$/, "$1")})`;
-
-/** "(a)", "(a) and (b)", "(a), (b) and (c)". */
-export function letters(labels: string[]): string {
-  const shown = labels.map(letter);
-  return shown.length <= 1 ? (shown[0] ?? "") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
-}
 
 /** "2 parts to revisit: (b) and (d)." or "All 3 parts right." */
 export function tally(feedback: FeedbackData): string {
@@ -23,6 +16,10 @@ export function tally(feedback: FeedbackData): string {
   if (wrong.length === 0) return n === 1 ? "The part is right." : `All ${n} parts right.`;
   return `${wrong.length} part${wrong.length === 1 ? "" : "s"} to revisit: ${letters(wrong)}.`;
 }
+
+const ownMarks = (feedback: FeedbackData) => feedback.parts.filter((p) => p.selfMarked).length;
+/** Of two views of one question's marking, the later: the student's own marks are only ever added, whichever reply arrives last. */
+export const laterMarking = (now: FeedbackData, reply: FeedbackData): FeedbackData => (ownMarks(reply) >= ownMarks(now) ? reply : now);
 
 /** The marker's tick or cross, drawn in the margin under the part letter. */
 function Mark({ right }: { right: boolean }) {
@@ -144,8 +141,10 @@ function SelfMarked({ result, onSelfMark }: { result: FeedbackPart; onSelfMark: 
   );
 }
 
-function PartResult({ part, result, onSelfMark }: {
+function PartResult({ part, result, onSelfMark, why }: {
   part: StudentPart; result: FeedbackPart; onSelfMark: (label: string, right: boolean) => Promise<void>;
+  /** Why the part was missed, or the field that asks. */
+  why: ReactNode;
 }) {
   const selfMarked = part.kind === "self_marked";
   const marked = !selfMarked || result.selfMarked === true;
@@ -173,12 +172,28 @@ function PartResult({ part, result, onSelfMark }: {
           {part.kind === "choice" && <Choices part={part} result={result} />}
           {(part.kind === "value" || part.kind === "expression") && <Pair part={part} result={result} />}
           {selfMarked && <SelfMarked result={result} onSelfMark={(right) => onSelfMark(part.label, right)} />}
+          {why}
           <Working label={part.label} steps={result.steps} open={!result.right && !selfMarked} />
         </div>
       </div>
     </li>
   );
 }
+
+/** Said after a question that put its type on the retest queue. */
+export const RETEST_QUEUED = "A new question of this type will come back later.";
+
+/** From this hint on, a question counts as answered with help: the rule's name, then the first step. */
+export const HELP_RUNG = 3;
+
+/** "You used hints up to step 3 on part (b), which counts as help." The first two hints do not count. */
+export function hintLine(hint: NonNullable<FeedbackData["hint"]>): string {
+  const used = hint.rung === 1 ? `You used the first hint on part ${letter(hint.label)}` : `You used hints up to step ${hint.rung} on part ${letter(hint.label)}`;
+  return hint.rung >= HELP_RUNG ? `${used}, which counts as help.` : `${used}.`;
+}
+
+/** Said after a question the student asked the chat about before answering. */
+export const CHAT_LINE = "You asked the chat before answering, which counts as help.";
 
 function LevelLine({ level }: { level: FeedbackData["level"] }) {
   const change = level.after > level.before ? `goes up from ${level.before} to ${level.after}`
@@ -193,35 +208,77 @@ function LevelLine({ level }: { level: FeedbackData["level"] }) {
 
 /**
  * The marked block: each part with its verdict, then the tally, the level line and what to do next: "Next question" and
- * the report, or `actions` in their place.
+ * the report, or `actions` in their place. With `why`, and when the feedback carries a diagnosis, each missed part asks
+ * what the student did and shows what came of it.
  */
-export function Feedback({ block, feedback, onSelfMark, onNext, onReport, actions }: {
+export function Feedback(props: FeedbackProps) {
+  // Typed lines and replies belong to one question: another one starts with none.
+  return <MarkedBlock key={props.block.questionId} {...props} />;
+}
+type FeedbackProps = {
   block: StudentBlock; feedback: FeedbackData; onSelfMark: (label: string, right: boolean) => Promise<void>;
-  onNext?: () => void; onReport?: () => void; actions?: ReactNode;
-}) {
-  const report = () => {
-    if (window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) onReport?.();
+  /** `leaving` is the question's id when its named mistakes are to be used, as the page has then said. */
+  onNext?: (leaving?: number) => void;
+  /** Answers whether the report was stored. */
+  onReport?: () => Promise<boolean>; actions?: ReactNode; why?: Why;
+};
+
+/** The missed parts with a named mistake that going on would have looked at, with no line typed. */
+function explainable(feedback: FeedbackData, why: ReturnType<typeof useDiagnosis>): string[] {
+  if (feedback.blockReason === undefined || !why.untouched) return [];
+  const named = feedback.parts.filter((p) => !p.right && (p.mistake ?? "").trim() !== "").map((p) => p.label);
+  return why.open.map((p) => p.label).filter((label) => named.includes(label));
+}
+
+function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, why }: FeedbackProps) {
+  const diagnosis = useDiagnosis(why, block.questionId, feedback.diagnosis);
+  const [reporting, setReporting] = useState(false);
+  const noteId = useId();
+  // A question reported, or being reported, is not looked at: its marking may be wrong.
+  const used = actions || reporting ? [] : explainable(feedback, diagnosis);
+  const report = async () => {
+    if (!window.confirm("Report this question as wrong? It is taken out of your level and not shown again.")) return;
+    setReporting(true);
+    if (!(await onReport?.())) setReporting(false);
   };
   return (
     <>
       <ol className="parts" role="list">
         {block.parts.map((part) => {
           const result = feedback.parts.find((r) => r.label === part.label);
-          return result ? <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} /> : null;
+          return result ? (
+            <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} why={<WhyPart label={part.label} why={diagnosis} named={result.mistake} />} />
+          ) : null;
         })}
       </ol>
+      <WhySubmit why={diagnosis} />
       <div className="tally">
         <p>{tally(feedback)}</p>
         <LevelLine level={feedback.level} />
+        {feedback.blockReason && <p>Why this question: <MathText text={feedback.blockReason} /></p>}
+        {feedback.hint && <p className="quiet small">{hintLine(feedback.hint)}</p>}
+        {feedback.chat && <p className="quiet small">{CHAT_LINE}</p>}
+        {feedback.retestQueued && <p className="quiet small">{RETEST_QUEUED}</p>}
       </div>
       <div className="actions">
         {actions ?? (
           <>
-            <button type="button" className="btn" onClick={onNext}>Next question</button>
-            <button type="button" className="quietlink" onClick={report}>This question is wrong</button>
+            <button
+              type="button" className="btn" aria-describedby={used.length > 0 ? noteId : undefined}
+              onClick={() => (used.length > 0 ? onNext?.(block.questionId) : onNext?.())}
+            >
+              Next question
+            </button>
+            <button type="button" className="quietlink" onClick={() => void report()}>This question is wrong</button>
           </>
         )}
       </div>
+      {used.length > 0 && (
+        <p className="quiet small actions-note" id={noteId}>
+          You left every line empty. Next question still works out why you missed {used.length === 1 ? "part" : "parts"} {letters(used)},
+          from the mistake named for your {used.length === 1 ? "answer" : "answers"}. This may cost money.
+        </p>
+      )}
     </>
   );
 }

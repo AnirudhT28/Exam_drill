@@ -1,9 +1,10 @@
 import type { Db } from "../db/open.js";
 import { ReplyNotJson, StoppedEarly, type Ask } from "../llm/ask.js";
-import type { GenerationSource, StoredFigure } from "../types.js";
+import type { Angle, GenerationSource, StoredFigure } from "../types.js";
 import { parseBlock, type Block, type Difficulty } from "./block.js";
 import { checkBlock } from "./checks.js";
-import { generateBlock, summaryOf } from "./generate.js";
+import type { Brief } from "./choose.js";
+import { generateBlock, kindsFor, summaryOf } from "./generate.js";
 import { isRepeat } from "./repeats.js";
 import { compareBlock, verifyBlock, type Judged, type Verification } from "./verify.js";
 
@@ -30,6 +31,12 @@ type Args = {
   db: Db; source: GenerationSource; figure: StoredFigure | null; difficulty: Difficulty; avoid: string[]; earlier: Block[]; seed: number; courseId: number; ask: Ask;
   /** Whether a stored question of this type was already written on the figure. */
   figureUsedBefore?: boolean;
+  /** What the student asked the side chat on recent blocks of the topic, for the writer; see `generateRequest`. */
+  asked?: string[];
+  /** The angle the block is written for; see `generateRequest`. */
+  angle?: Angle;
+  /** What the block is for; see `generateRequest`. */
+  brief?: Brief;
   onAttempt?: (attempt: Attempt) => void;
 };
 
@@ -38,7 +45,7 @@ type Args = {
  * JSON, ends the attempt; only other errors propagate.
  */
 async function attempt(args: Args): Promise<Attempt> {
-  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask } = args;
+  const { source, figure, difficulty, avoid, earlier, seed, courseId, ask, asked, angle, brief } = args;
   const started = Date.now();
   const result: Attempt = { outcome: "served", reasons: [], block: null, verification: null, judged: [], seconds: 0 };
   const end = (outcome: Outcome, reasons: string[]): Attempt => {
@@ -50,11 +57,11 @@ async function attempt(args: Args): Promise<Attempt> {
   // The request a ReplyNotJson came from.
   let stage: "generate" | "verify" | "judge" = "generate";
   try {
-    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask }));
+    const parsed = parseBlock(await generateBlock({ source, figure, difficulty, avoid, courseId, ask, ...(asked ? { asked } : {}), ...(angle ? { angle } : {}), ...(brief ? { brief } : {}) }));
     if ("problems" in parsed) return end("unparsable", parsed.problems);
     const block = parsed.block;
     result.block = block;
-    const problems = checkBlock(block, { kinds: source.kinds, hasFigure: figure !== null, slots: figure?.slots ?? [] });
+    const problems = checkBlock(block, { kinds: kindsFor(source.kinds, brief?.purpose), hasFigure: figure !== null, slots: figure?.slots ?? [] });
     if (problems.length > 0) return end("failed checks", problems);
     const repeat = isRepeat(block, earlier);
     if (repeat.repeat) return end("repeat", [`repeats an earlier block (similarity ${repeat.score.toFixed(2)})`]);

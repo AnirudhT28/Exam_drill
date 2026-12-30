@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { type Middleware } from "@anthropic-ai/sdk";
 import type { Database } from "better-sqlite3";
 import { addSpend, getSetting, setAsideForSets, setSetting, spentThisMonth } from "../db/records.js";
 import type { Effort } from "../types.js";
 
-export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge";
+export type Step = "extract" | "check" | "describe" | "map" | "solve" | "pair" | "generate" | "verify" | "judge" | "chat" | "angles" | "diagnose";
 export type Content = Array<{ type: "text"; text: string } | { type: "image"; path: string }>;
 export type AskRequest = { step: Step; courseId: number | null; content: Content; schema: object; effort?: Effort; maxTokens?: number };
 export type Ask = (request: AskRequest) => Promise<unknown>;
@@ -36,7 +36,7 @@ const PRICE_OUT = 20 / 1e6;
 const HELD_BACK = 1;
 
 /** Likely cost in dollars of one request of each step, set aside while it is in flight. */
-export const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01 };
+export const LIKELY_COST: Record<Step, number> = { extract: 0.6, pair: 0.4, map: 0.6, solve: 0.05, check: 0.04, describe: 0.03, generate: 0.08, verify: 0.08, judge: 0.01, chat: 0.03, angles: 0.15, diagnose: 0.04 };
 
 /** The monthly spend ceiling in dollars: the stored setting, $20 when none is stored. Throws when the setting is not a number. */
 export function ceilingOf(db: Database): number {
@@ -74,7 +74,16 @@ export function roomLeft(db: Database, now: Date): number {
   return Math.max(0, ceilingOf(db) - HELD_BACK - spentThisMonth(db, now) - setAsideForSets(db));
 }
 
-/** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default. */
+/** Throws OverCeiling, before anything is sent, unless the month has room for `count` requests of this step at their likely cost. */
+export function requireRoomFor(db: Database, step: Exclude<Step, "judge">, count: number, now: Date): void {
+  const cost = count * LIKELY_COST[step];
+  if (cost <= roomLeft(db, now) + 1e-9) return;
+  throw new OverCeiling(
+    `spent $${spentThisMonth(db, now).toFixed(2)} with $${setAsideForSets(db).toFixed(2)} set aside for prepared questions; ${count} ${step} request${count === 1 ? "" : "s"} could cost $${cost.toFixed(2)}; ceiling $${ceilingOf(db).toFixed(2)} less $${HELD_BACK} held back`,
+  );
+}
+
+/** This file holds the only code that touches the network. The key comes from ANTHROPIC_API_KEY via the SDK default, or a sign-in token from ANTHROPIC_AUTH_TOKEN. */
 let client: Anthropic | null = null;
 
 function replyOf(message: Anthropic.Message): Reply {
@@ -90,6 +99,34 @@ function replyOf(message: Anthropic.Message): Reply {
 export const sendToModel: Send = async (body) => {
   client ??= new Anthropic();
   return replyOf(await client.messages.stream(body as unknown as Anthropic.MessageStreamParams).finalMessage());
+};
+
+/** Lets one try through to the network and refuses any later one, whatever in the client library asked for it. */
+function oneTry(): Middleware {
+  let tried = false;
+  return async (request, next) => {
+    if (tried) throw new Error("the request was already sent and is not sent a second time");
+    tried = true;
+    return next(request);
+  };
+}
+
+let onceClient: Anthropic | null = null;
+
+/**
+ * `sendToModel` without repeats, for a caller that must bound what one call can cost: each call posts the body at most once,
+ * and any failure is thrown. A thrown failure can still have been charged for. Its client is opened on the first call.
+ *
+ * Not covered: Node's own fetch posts again, on a new connection, after a 421, which says the server did not take the request.
+ */
+export const sendOnce: Send = async (body) => {
+  onceClient ??= new Anthropic({ maxRetries: 0 });
+  const stream = onceClient.messages.stream(body as unknown as Anthropic.MessageStreamParams, {
+    maxRetries: 0,
+    middleware: [oneTry()],
+    fetchOptions: { redirect: "error" }, // following a 307 or 308 would post the body again
+  });
+  return replyOf(await stream.finalMessage());
 };
 
 /**

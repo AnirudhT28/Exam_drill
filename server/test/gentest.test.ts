@@ -54,11 +54,11 @@ function blockReply(setup: string) {
       {
         label: "a", prompt: "Pick one.", kind: "choice", choices: [`$${n}1$`, `$${n}2$`, "$3$", `$${n}4$`], correct_choice: 3,
         mistakes: ["MISTAKE-1", "MISTAKE-2", "", "MISTAKE-4"], value: null, unit: "", tolerance: null, answer_text: "",
-        steps: ["STEP-SECRET"], deciding_step: "DECIDE-SECRET",
+        steps: ["STEP-SECRET"], deciding_step: "DECIDE-SECRET", hints: ["H1", "H2", "H3", "H4"],
       },
       {
         label: "b", prompt: "Find $y$.", kind: "value", choices: [], correct_choice: null, mistakes: [], value: 2, unit: "m",
-        tolerance: 0.02, answer_text: "", steps: ["VALUE-STEP"], deciding_step: "VALUE-STEP",
+        tolerance: 0.02, answer_text: "", steps: ["VALUE-STEP"], deciding_step: "VALUE-STEP", hints: ["H1", "H2", "H3", "H4"],
       },
     ],
   };

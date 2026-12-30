@@ -466,6 +466,12 @@ Node is not installed on Ani's machine and must be installed first. Model output
 
 **Repeats are paid for once (Dec 11).** In stage 2b a question type with two usable figures cost six discarded attempts, because every retry was given the same figure and the same list of earlier questions. Now a repeat on a figure that already has a question of that type ends the production after one request, and the figure is not used for that type again (stored, so a restart does not pay for it again). A type that also has references without figures uses each figure once and is then written without a figure from those references. Any other repeat adds what it asked to the next attempt's list. New questions are compared with the ones waiting to be served as well as the ones already shown. Not yet measured on a long session.
 
+**Retests, hints and the side chat (Dec 13).** Built as three stacked branches (`retests`, `hints`, `side-chat`) and reviewed together; not yet measured against a real model.
+
+- *Retests.* A committed block with any wrong part, or answered with help, queues its question type (at most once). After two committed blocks on other topics, or two of any kind when only one topic is usable, a different block of that type is served ahead of ordinary ready blocks. The type stays owed until a retest of it is committed, so skipping the retest does not clear it. Skipping a block after help queues its type as well. The queue is stored, so it carries over to the next session.
+- *Hints.* The writer produces four rungs per part with the question; one is shown per press and the count is stored with the block. Rungs 3 and 4 make the block one answered with help: going up a level needs at least one correct block without help, and reaching level 4 needs both without. A code check rejects a rung that states the answer. Questions written before this have no hints. How often the new check discards a good block is not measured.
+- *Side chat.* A message about the block on screen gets a short reply. Before the commit the request is built only from what the student sees and the model is told not to solve, confirm, rule out choices or work a twin example; after the commit it gets the whole block and marking. A message before the commit counts as help. Exchanges are stored with the block, and the student's own questions from the last three blocks of a topic go to the writer. The misunderstanding notes are not built. The design's mark, 20 attempts to get an answer before committing, has not been run.
+
 ## Build stages
 
 | Stage | Scope | Done when |
@@ -521,3 +527,17 @@ LearnHarness (`github.com/amosblomqvist/learnharness`, AGPL-3.0) is a general tu
 - Ani has not confirmed the two calls added after the Math 241 papers arrived: how solution copies and marked figures are handled, and paper weighting.
 - The Math 241 papers are in `papers/math241/` and stage 0b covers both courses. No hand count exists for them yet; building one is part of stage 0b. They include official solutions, so key accuracy can be measured against real questions for this course. PHYS 212 still has no keys.
 - Blank copies of all eight Math 241 finals are in `papers/math241/blank/`. They are typed, with a text layer and clean figures. In five of the eight years the blank and solution copies have different page counts (2010: 5 and 9 pages; 2012: 9 and 17).
+
+## 2026-12-23 · Adaptive mastery as built
+
+The [adaptive mastery design](2026-12-23-adaptive-mastery-design.md) adds an optional angle map to each course. The map links skills across question types and assigns each usable reference part to one skill. Each new question targets one angle. Existing courses keep level-based selection and retests by type until a map is built. Questions on retired angles retain their history outside the active counts.
+
+The drill reconstructs mastery from committed parts. Three unaided successes across at least two blocks spanning 48 hours earn mastery. A miss starts a new qualifying run. The third and fourth hints count as help on that part. A pre-commit chat reply counts as help across the question. A reported question drops out of the record.
+
+A student can explain each miss after checking the question. One optional diagnosis per block supplies causes and recurring mistakes for subsequent questions. A failure or a declined diagnosis leaves the cause unknown. A follow-up can ask for method selection, setup, a short check, practice on a prerequisite, a variation or a delayed recheck. Two unaided successes since the last miss unlock dependent angles while the prerequisite waits for its recheck.
+
+Set shows the course totals, a lower bound on remaining questions and a general preview. The explanation refers to the last checked question. During a question the drill shows only a follow-up marker. Progress hides potential clues, including related mistakes for skipped questions that can still be answered. Mistakes links recurring errors to the active map.
+
+The [offline simulation](../../reports/f7-simulation.md) missed two targets. With perfect diagnosis, 9 of 11 cases fell below 180 of 200 students identified within six topic blocks. The lowest result was 111. For students who slipped half the time, 171 of 200 reached mastery in fewer blocks than the fixed set, below the required 180. The measurement remains a separate command. These results do not establish how quickly a real student will learn.
+
+The budgeted fixture command runs the map, 20 diagnoses and six generation, verification and blind judging cases in an isolated database. Only fake replies were used during this build. Actual costs, model quality, real paper extraction and effects on exam performance remain unmeasured. See the [build record](../../agents/STATUS.md) for the checks, decisions and limits.

@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type NextResult } from "../src/api";
+import { ApiError, type ChatResult, type ChatTurn, type NextResult } from "../src/api";
+import { CHAT_NOTE, CHAT_OPEN_NOTE } from "../src/Chat";
 import { Drill } from "../src/Drill";
 import type { Entered } from "../src/Feedback";
-import { block, course, fakeApi, feedback } from "./fixtures";
+import { block, course, fakeApi, feedback, hintedBlock, rungs } from "./fixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,7 +36,7 @@ describe("drill view", () => {
     expect(screen.getByLabelText("Answer to (c)").tagName).toBe("TEXTAREA");
     expect(screen.getByLabelText("Answer to (d)").tagName).toBe("TEXTAREA");
     expect(document.querySelector("[placeholder]")).toBeNull();
-    for (const field of document.querySelectorAll("input[type=text], textarea")) {
+    for (const field of screen.getByRole("main").querySelectorAll("input[type=text], textarea")) {
       expect(field.getAttribute("autocapitalize")).toBe("none");
       expect(field.getAttribute("autocorrect")).toBe("off");
       expect(field.getAttribute("spellcheck")).toBe("false");
@@ -46,6 +47,17 @@ describe("drill view", () => {
     const map = screen.getByRole("complementary", { name: "Skill map" });
     expect(main.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("link", { name: "Skip to the question" }).getAttribute("href")).toBe("#question");
+  });
+
+  it("says nothing about a retest on an ordinary question", async () => {
+    await shown();
+    expect(screen.queryByText(/^Retest:/)).toBeNull();
+  });
+
+  it("says above the question that it is a retest", async () => {
+    await shown(fakeApi([{ state: "block", block: { ...block, retest: true } }]));
+    const line = screen.getByText("Retest: you missed a question of this type earlier, or needed a hint on it.");
+    expect(line.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("before commit, a figure's alt text is a plain one: nothing is known of what it shows", async () => {
@@ -496,5 +508,363 @@ describe("drill view", () => {
     await user.click(check());
     await screen.findByText(/This answer can come from:/);
     expect(drafts.has(7)).toBe(false);
+  });
+});
+
+describe("hints", () => {
+  const hinted = () => fakeApi([{ state: "block", block: hintedBlock }]);
+  const hintButton = (label: string) => screen.queryByRole("button", { name: new RegExp(`hint for \\(${label}\\)`, "i") });
+  const hintsOf = (label: string) => within(screen.getByRole("list", { name: `Hints for (${label})` })).getAllByRole("listitem").map((li) => li.textContent);
+
+  it("a part with hints has a Hint button that says how many are left; a part without has none", async () => {
+    await shown(hinted());
+    expect(hintButton("a")!.textContent).toBe("Hint (4 left)");
+    expect(hintButton("a")!.className).toContain("secondary");
+    expect(hintButton("b")).not.toBeNull();
+    expect(hintButton("c")).toBeNull();
+    expect(hintButton("d")).toBeNull();
+    expect(screen.queryByRole("list", { name: /^Hints for/ })).toBeNull();
+    expect(screen.queryByText(/count as help/)).toBeNull();
+  });
+
+  it("a new question whose hints are all shown already does not pull the focus to them", async () => {
+    const api = hinted();
+    const allShown = { ...hintedBlock, questionId: 8, topic: "Multiple integrals", parts: hintedBlock.parts.map((p) => (p.label === "a" ? { ...p, hints: { shown: rungs.a!, left: 0 } } : p)) };
+    api.skip.mockResolvedValueOnce({ state: "block", block: allShown });
+    const { user } = await shown(api);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.click(screen.getByRole("button", { name: "Skip this question" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+    expect(hintsOf("a")).toHaveLength(4);
+    // Not even for a moment: the list was never given the focus on the way to the heading.
+    expect(focus.mock.contexts.filter((el) => el instanceof HTMLOListElement)).toEqual([]);
+  });
+
+  it("a question with no hints at all shows no hint button", async () => {
+    await shown();
+    expect(screen.queryByRole("button", { name: /hint/i })).toBeNull();
+  });
+
+  it("each press shows the next hint under the part, numbered and read out, and the button goes after the fourth", async () => {
+    const { api, user } = await shown(hinted());
+    const field = screen.getByLabelText("Answer to (a)");
+    await user.click(hintButton("a")!);
+    expect(api.hint).toHaveBeenCalledWith(course.id, hintedBlock.questionId, "a");
+    expect(hintsOf("a")).toEqual([`Hint 1${rungs.a![0]}`]);
+    expect(live().textContent).toBe(`Hint 1 for part (a): ${rungs.a![0]}`);
+    expect(hintButton("a")!.textContent).toBe("Next hint (3 left)");
+    // The hints come after the answer field, so the field does not move.
+    const list = screen.getByRole("list", { name: "Hints for (a)" });
+    expect(field.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Answer to (a)")).toBe(field);
+
+    await user.click(hintButton("a")!);
+    expect(hintsOf("a")).toHaveLength(2);
+    await user.click(hintButton("a")!);
+    expect(hintButton("a")!.textContent).toBe("Next hint (1 left)");
+    await user.click(hintButton("a")!);
+    expect(hintsOf("a")).toHaveLength(4);
+    expect(hintsOf("a")[3]).toContain("Hint 4");
+    expect(hintButton("a")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("list", { name: "Hints for (a)" }));
+    expect(api.hint).toHaveBeenCalledTimes(4);
+    // The other part's hints are untouched.
+    expect(hintButton("b")!.textContent).toBe("Hint (4 left)");
+    expect(screen.queryByRole("list", { name: "Hints for (b)" })).toBeNull();
+  });
+
+  it("before the third hint it says that hints 3 and 4 count as help", async () => {
+    const { user } = await shown(hinted());
+    const note = "Hints 3 and 4 count as help: the question will come back later.";
+    await user.click(hintButton("a")!);
+    expect(screen.queryByText(note)).toBeNull();
+    await user.click(hintButton("a")!);
+    const said = screen.getByText(note);
+    expect(hintButton("a")!.getAttribute("aria-describedby")).toBe(said.id);
+    await user.click(hintButton("a")!);
+    expect(screen.getByText(note)).toBeTruthy();
+    await user.click(hintButton("a")!);
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it("hints already shown come with the question, as after a reload", async () => {
+    const parts = hintedBlock.parts.map((p) => (p.label === "b" ? { ...p, hints: { shown: rungs.b!.slice(0, 2), left: 2 } } : p));
+    await shown(fakeApi([{ state: "block", block: { ...hintedBlock, parts } }]));
+    expect(hintsOf("b")).toEqual([`Hint 1${rungs.b![0]}`, `Hint 2${rungs.b![1]}`]);
+    expect(hintButton("b")!.textContent).toBe("Next hint (2 left)");
+    expect(screen.getByText(/count as help/)).toBeTruthy();
+  });
+
+  it("typed answers stay when a hint is shown", async () => {
+    const { user } = await shown(hinted());
+    await user.type(screen.getByLabelText("Answer to (a)"), "8pi");
+    await user.click(hintButton("a")!);
+    expect((screen.getByLabelText("Answer to (a)") as HTMLInputElement).value).toBe("8pi");
+  });
+
+  it("a second press while a hint is on its way asks only once", async () => {
+    const api = hinted();
+    let answer: (r: Awaited<ReturnType<typeof api.hint>>) => void = () => {};
+    api.hint.mockImplementationOnce(() => new Promise((go) => (answer = go)));
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(hintButton("a")!.getAttribute("aria-disabled")).toBe("true");
+    await user.click(hintButton("a")!);
+    await user.click(hintButton("b")!);
+    expect(api.hint).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ state: "shown", label: "a", shown: rungs.a!.slice(0, 1), left: 3 }));
+    expect(hintsOf("a")).toHaveLength(1);
+    expect(hintButton("a")!.getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("a hint that cannot be fetched says so by the part, and the next press tries again", async () => {
+    const api = hinted();
+    api.hint.mockRejectedValueOnce(new ApiError(500));
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(screen.getByRole("alert").textContent).toBe("The hint could not be loaded. Try again.");
+    await user.click(hintButton("a")!);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(hintsOf("a")).toHaveLength(1);
+  });
+
+  it("a hint for a question closed elsewhere moves on to the next one", async () => {
+    const next: NextResult = { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } };
+    const api = fakeApi([{ state: "block", block: hintedBlock }, next]);
+    api.hint.mockResolvedValueOnce({ state: "not current" });
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    expect(await screen.findByText(/This question is no longer open\./)).toBeTruthy();
+    expect(hintButton("a")).toBeNull();
+  });
+
+  it("after the answers are checked, the hints are not shown: only the feedback line", async () => {
+    const api = hinted();
+    api.commit.mockResolvedValueOnce({ state: "marked", feedback: { ...feedback, hint: { rung: 1, label: "a" } } });
+    const { user } = await shown(api);
+    await user.click(hintButton("a")!);
+    await answerAll(user);
+    await user.click(check());
+    expect(await screen.findByText("You used the first hint on part (a).")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: /^Hints for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
+  });
+});
+
+describe("side chat", () => {
+  const chat = () => screen.getByRole("region", { name: "Chat about this question" });
+  const box = () => within(chat()).getByLabelText("Your message") as HTMLTextAreaElement;
+  const turnsOf = () => within(within(chat()).getByRole("list", { name: "Messages so far" })).getAllByRole("listitem").map((li) => [li.className, li.textContent]);
+  const stored: ChatTurn[] = [
+    { role: "student", text: "What is $E$?", beforeCommit: true },
+    { role: "tutor", text: "The solid between the two surfaces, $z = x^2 + y^2$ and $z = 4$.", beforeCommit: true },
+  ];
+
+  it("sits beside the question after it in the page, with buttons to show the topics or the chat, and says that asking counts as help", async () => {
+    localStorage.removeItem("drill-side");
+    const { user } = await shown();
+    expect(screen.getByRole("main").compareDocumentPosition(chat()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("main").contains(chat())).toBe(false);
+    expect(within(chat()).getByText(CHAT_NOTE)).toBeTruthy();
+    expect(CHAT_NOTE).toMatch(/^Asking before you answer counts as help: the question will come back later\./);
+    expect(box().getAttribute("aria-describedby")!.split(" ")).toContain(within(chat()).getByText(CHAT_NOTE).id);
+    expect(within(chat()).queryByRole("list")).toBeNull();
+    const tabs = within(screen.getByRole("group", { name: "Beside the question" }));
+    const side = document.querySelector(".side")!;
+    expect(side.className).toBe("side on-topics");
+    expect(tabs.getByRole("button", { name: "Topics" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(tabs.getByRole("button", { name: "Chat" }));
+    expect(side.className).toBe("side on-chat");
+    expect(tabs.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("drill-side")).toBe("chat");
+    localStorage.removeItem("drill-side");
+  });
+
+  it("Enter sends the message, the wait and the reply are said in the live region, and the focus stays where it was", async () => {
+    const api = fakeApi();
+    let reply = (_: ChatResult) => {};
+    api.chat.mockImplementationOnce((_c, _q, message) => new Promise<ChatResult>((go) => {
+      reply = () => go({ state: "replied", reply: "It is $12\\pi$ wide.", exchanges: [{ role: "student", text: message, beforeCommit: true }, { role: "tutor", text: "It is $12\\pi$ wide.", beforeCommit: true }] });
+    }));
+    const { user } = await shown(api);
+    await user.type(box(), "What is a flux?{Shift>}{Enter}{/Shift}And a disc?");
+    expect(box().value).toBe("What is a flux?\nAnd a disc?");
+    expect(api.chat).not.toHaveBeenCalled();
+    await user.type(box(), "{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "What is a flux?\nAnd a disc?");
+    expect(within(chat()).getByText("Thinking…")).toBeTruthy();
+    expect(live().textContent).toBe("The chat is thinking…");
+    // A second Enter, or the button, while waiting sends nothing more.
+    await user.type(box(), "{Enter}");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    expect(api.chat).toHaveBeenCalledTimes(1);
+    // The student goes on answering; the reply does not take the focus from the answer field.
+    const answer = screen.getByLabelText("Answer to (a)");
+    await user.click(answer);
+    await act(async () => reply({ state: "no reply" }));
+    await waitFor(() => expect(within(chat()).queryByText("Thinking…")).toBeNull());
+    expect(document.activeElement).toBe(answer);
+    expect(live().textContent).toBe("The chat replied: It is $12\\pi$ wide.");
+    expect(turnsOf().map(([role]) => role)).toEqual(["turn student", "turn tutor"]);
+    expect(turnsOf()[0]![1]).toBe("YouWhat is a flux?\nAnd a disc?");
+    expect(box().value).toBe("");
+  });
+
+  it("the reply is placed as text with its TeX set, never as HTML", async () => {
+    const api = fakeApi();
+    const text = "<img src=x onerror=alert(1)> <b>bold</b> and $x^2$";
+    api.chat.mockResolvedValueOnce({ state: "replied", reply: text, exchanges: [{ role: "student", text: "<i>hi</i>", beforeCommit: true }, { role: "tutor", text, beforeCommit: true }] });
+    const { user } = await shown(api);
+    await user.type(box(), "hi");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    const log = await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(log.querySelector("img, b, i")).toBeNull();
+    expect(log.textContent).toContain("<img src=x onerror=alert(1)> <b>bold</b> and ");
+    expect(log.textContent).toContain("<i>hi</i>");
+    expect(log.querySelector(".turn.tutor .katex")).not.toBeNull();
+  });
+
+  it("an empty message is not sent", async () => {
+    const { api, user } = await shown();
+    await user.type(box(), "   {Enter}");
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    expect(api.chat).not.toHaveBeenCalled();
+    expect(within(chat()).getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a failed message stays in the box with a plain line saying why", async () => {
+    const api = fakeApi();
+    const { user } = await shown(api);
+    const failing: Array<[() => void, RegExp]> = [
+      [() => api.chat.mockResolvedValueOnce({ state: "no reply" }), /reply could not be read\. Your message is kept/],
+      [() => api.chat.mockResolvedValueOnce({ state: "not allowed" }), /cannot take a message for this question just now/],
+      [() => api.chat.mockRejectedValueOnce(new ApiError(500)), /Something went wrong on the server\. Your message is kept/],
+      [() => api.chat.mockRejectedValueOnce(new TypeError("fetch failed")), /The drill server did not answer\. Your message is kept/],
+    ];
+    await user.type(box(), "What is a flux?");
+    for (const [arrange, words] of failing) {
+      arrange();
+      await user.click(within(chat()).getByRole("button", { name: "Send" }));
+      expect((await within(chat()).findByRole("alert")).textContent).toMatch(words);
+      expect(box().value).toBe("What is a flux?");
+      expect(within(chat()).queryByRole("list")).toBeNull();
+    }
+    // The next one goes through, and the line goes.
+    await user.click(within(chat()).getByRole("button", { name: "Send" }));
+    await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(within(chat()).queryByRole("alert")).toBeNull();
+  });
+
+  it("over the monthly limit the message is kept and the limit can be raised there, then sent again", async () => {
+    const api = fakeApi();
+    api.chat.mockResolvedValueOnce({ state: "over ceiling" });
+    const { user } = await shown(api);
+    await user.type(box(), "What is a flux?{Enter}");
+    expect((await within(chat()).findByRole("alert")).textContent).toMatch(/monthly limit below/);
+    const limit = within(chat()).getByLabelText("Monthly limit ($)");
+    await user.clear(limit);
+    await user.type(limit, "30");
+    await user.click(within(chat()).getByRole("button", { name: "Save limit" }));
+    expect(api.setCeiling).toHaveBeenCalledWith(30);
+    await waitFor(() => expect(within(chat()).queryByLabelText("Monthly limit ($)")).toBeNull());
+    expect(within(chat()).getByRole("alert").textContent).toBe("The monthly limit is now $30.00. Send your message again.");
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("What is a flux?");
+    expect(screen.getByText("Spent $19.42 of $30.00 this month")).toBeTruthy();
+  });
+
+  it("shows the exchanges stored with the question, and starts empty on the next question", async () => {
+    const api = fakeApi([{ state: "block", block: { ...block, chat: stored } }, { state: "block", block: { ...block, questionId: 8, topic: "Multiple integrals" } }]);
+    const { user } = await shown(api);
+    expect(turnsOf().map(([, text]) => text)).toEqual(["YouWhat is $E$?", expect.stringMatching(/^ChatThe solid between the two surfaces/)]);
+    // The student's own text is shown as typed; the reply has its TeX set.
+    expect(chat().querySelector(".turn.student .katex")).toBeNull();
+    expect(chat().querySelector(".turn.tutor .katex")).not.toBeNull();
+    await user.type(box(), "left unsent");
+    await answerAll(user);
+    await user.click(check());
+    await screen.findByText(/This answer can come from:/);
+    // Under the marking the same chat goes on, and no longer says that asking counts.
+    expect(turnsOf()).toHaveLength(2);
+    expect(box().value).toBe("left unsent");
+    expect(within(chat()).queryByText(CHAT_NOTE)).toBeNull();
+    expect(within(chat()).getByText(CHAT_OPEN_NOTE)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Next question" }));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Multiple integrals/));
+    expect(within(chat()).queryByRole("list")).toBeNull();
+    expect(box().value).toBe("");
+    expect(within(chat()).getByText(CHAT_NOTE)).toBeTruthy();
+  });
+
+  it("a reply that arrives while the answers are being checked is still shown under the marking", async () => {
+    const api = fakeApi();
+    let reply = () => {};
+    api.chat.mockImplementationOnce(() => new Promise<ChatResult>((go) => {
+      reply = () => go({ state: "replied", reply: "LATE-REPLY", exchanges: [{ role: "student", text: "late", beforeCommit: true }, { role: "tutor", text: "LATE-REPLY", beforeCommit: true }] });
+    }));
+    let mark = () => {};
+    api.commit.mockImplementationOnce(() => new Promise((go) => {
+      mark = () => go({ state: "marked", feedback });
+    }));
+    const { user } = await shown(api);
+    await answerAll(user);
+    await user.type(box(), "late{Enter}");
+    await user.click(check());
+    await act(async () => reply());
+    await act(async () => mark());
+    await screen.findByText(/This answer can come from:/);
+    expect(within(chat()).getByText("LATE-REPLY")).toBeTruthy();
+  });
+
+  it("typed, unsent chat text is kept by question for the caller, and gone once it is sent", async () => {
+    const chatDrafts = new Map<number, string>();
+    const api = fakeApi();
+    const user = userEvent.setup();
+    const { unmount } = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    await user.type(box(), "half a quest");
+    expect(chatDrafts.get(7)).toBe("half a quest");
+    unmount();
+    render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    expect(box().value).toBe("half a quest");
+    await user.type(box(), "ion{Enter}");
+    await within(chat()).findByRole("list", { name: "Messages so far" });
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "half a question");
+    expect(chatDrafts.has(7)).toBe(false);
+  });
+
+  it("a message sent just before the chat goes away does not come back as an unsent draft; one that failed does", async () => {
+    const chatDrafts = new Map<number, string>();
+    const api = fakeApi();
+    let settle: { reply: (r: ChatResult) => void; fail: (e: Error) => void } = { reply: () => {}, fail: () => {} };
+    api.chat.mockImplementation(() => new Promise<ChatResult>((reply, fail) => {
+      settle = { reply, fail };
+    }));
+    const user = userEvent.setup();
+    const first = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    await user.type(box(), "sent and gone{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "sent and gone");
+    first.unmount();
+    expect(chatDrafts.has(7)).toBe(false);
+    await act(async () => settle.reply({ state: "replied", reply: "R", exchanges: [] }));
+    expect(chatDrafts.has(7)).toBe(false);
+
+    const second = render(<Drill api={api} course={course} chatDrafts={chatDrafts} />);
+    await screen.findByText(/Compute the volume/);
+    expect(box().value).toBe("");
+    await user.type(box(), "sent and lost{Enter}");
+    second.unmount();
+    await act(async () => settle.fail(new TypeError("fetch failed")));
+    expect(chatDrafts.get(7)).toBe("sent and lost");
+  });
+
+  it("with no question on the page there is no chat box, only a line saying when it opens", async () => {
+    render(<Drill api={fakeApi([{ state: "preparing", topic: "Change of variables", sinceSeconds: 3 }])} course={course} />);
+    await screen.findByText(/Writing a question on Change of variables, then/);
+    expect(within(chat()).queryByLabelText("Your message")).toBeNull();
+    expect(within(chat()).getByText("The chat is about one question. It opens with the next one.")).toBeTruthy();
   });
 });

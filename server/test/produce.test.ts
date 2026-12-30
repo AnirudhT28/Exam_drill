@@ -9,7 +9,7 @@ import { FakeAskSeq } from "./fixtures.js";
 
 const valuePart = (over: Record<string, unknown> = {}) => ({
   label: "a", prompt: "Find $x$.", kind: "value", choices: [], correct_choice: null, mistakes: [], value: 2, unit: "m",
-  tolerance: 0.02, answer_text: "", steps: ["solve it"], deciding_step: "solve it", ...over,
+  tolerance: 0.02, answer_text: "", steps: ["solve it"], deciding_step: "solve it", hints: ["look", "kind", "rule", "first step"], ...over,
 });
 const good = { setup: "A rod of length $2$ m.", parts: [valuePart()] };
 const unparsable = { setup: "s", parts: [] };

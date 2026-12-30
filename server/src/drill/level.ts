@@ -13,9 +13,22 @@ export function evidenceOf(partsRight: boolean[]): Evidence {
   return right * 2 < partsRight.length ? "miss" : "neutral";
 }
 
+/** The level a topic reaches only on two correct blocks that were both answered without a hint. */
+const ALONE_LEVEL = 4;
+
+/**
+ * Whether `run` (correct blocks, in order) holds two that take the level up: on different question types unless the topic
+ * has only one, and at least one of them without a hint, or both when `bothAlone`.
+ */
+function twoCount(run: StreakEntry[], singleType: boolean, bothAlone: boolean): boolean {
+  return run.some((a, i) => !a.hint && run.some((b, j) => i !== j && (singleType || a.typeId !== b.typeId) && !(bothAlone && b.hint)));
+}
+
 /**
  * Moves the level by the new block's evidence; see the drill design for the two rules. Going up takes two correct blocks at
- * the level's difficulty on two different question types, or of any type when the topic has only one (`singleType`).
+ * the level's difficulty on two different question types, or of any type when the topic has only one (`singleType`), at
+ * least one of them answered without a hint; moving to level 4 takes both without a hint. An entry stored before hints has
+ * no `hint` and counts as without one. A correct block ends a run of misses whether or not a hint was used.
  */
 export function applyEvidence(
   state: { level: number; streak: StreakEntry[] },
@@ -32,7 +45,7 @@ export function applyEvidence(
     });
     const wanted = difficultyFor(state.level);
     const run = streak.slice(lastMiss + 1).filter((e) => e.evidence === "correct" && e.difficulty === wanted);
-    if (run.length >= 2 && (topic.singleType || new Set(run.map((e) => e.typeId)).size >= 2)) {
+    if (twoCount(run, topic.singleType, state.level + 1 === ALONE_LEVEL)) {
       return { level: Math.min(MAX_LEVEL, state.level + 1), streak: [] };
     }
   }

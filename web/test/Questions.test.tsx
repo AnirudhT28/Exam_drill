@@ -27,9 +27,23 @@ const live = () => document.querySelectorAll("[aria-live]");
 const rowFor = (preview: string) => screen.getByText(preview).closest("li")!;
 
 describe("questions view", () => {
+  it("notes a question type that has a retest waiting", async () => {
+    const list: QuestionList = {
+      ...questionList,
+      topics: questionList.topics.map((t) => ({ ...t, types: t.types.map((ty) => ({ ...ty, retest: ty.typeId === 11 })) })),
+    };
+    const api = fakeApi();
+    api.questions.mockResolvedValue(list);
+    await shown(api);
+    const note = screen.getByText("A retest of this type is waiting.");
+    expect(screen.getAllByText("A retest of this type is waiting.")).toHaveLength(1);
+    expect(within(note.closest("section, li, div")!).getByRole("heading", { level: 3 }).textContent).toBe("Volume between surfaces");
+  });
+
   it("lists topics in exam-share order with level and focus, their types, and every question with its status", async () => {
     await shown();
     await waitFor(() => expect(document.activeElement).toBe(heading()));
+    await screen.findByRole("heading", { level: 2, name: "Prepare a set for later" });
     const topics = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(topics).toEqual(["Prepare a set for later", "Flux, Stokes and Divergence", "Multiple integrals"]);
     expect(screen.getAllByText("Level 2 of 5")).toHaveLength(2);
@@ -67,6 +81,41 @@ describe("questions view", () => {
     expect(location.hash).toBe("#drill");
     await waitFor(() => expect(document.activeElement).toBe(heading()));
     expect(heading().textContent).toMatch(/^Multiple integrals/);
+  });
+
+  it("a done question opened read-only shows no hints, only the feedback line about them", async () => {
+    const api = fakeApi();
+    const parts = block.parts.map((p) => (p.label === "a" ? { ...p, hints: { shown: ["HINT-ONE", "HINT-TWO", "HINT-THREE"], left: 1 } } : p));
+    api.open.mockResolvedValueOnce({ state: "done", block: { ...block, parts }, feedback: { ...feedback, hint: { rung: 3, label: "a" } } });
+    const { user } = await shown(api);
+    await user.click(within(rowFor("A done question about")).getByRole("button"));
+    expect(await screen.findByText("You used hints up to step 3 on part (a), which counts as help.")).toBeTruthy();
+    expect(screen.queryByText(/HINT-/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /hint for/i })).toBeNull();
+  });
+
+  it("a done question read back has its chat under the marking, where more can be asked about it", async () => {
+    const api = fakeApi();
+    const chat = [
+      { role: "student" as const, text: "asked before", beforeCommit: true }, { role: "tutor" as const, text: "REPLY-BEFORE", beforeCommit: true },
+    ];
+    api.open.mockResolvedValueOnce({ state: "done", block: { ...block, chat }, feedback: { ...feedback, chat: true } });
+    api.chat.mockResolvedValueOnce({
+      state: "replied", reply: "REPLY-AFTER",
+      exchanges: [...chat, { role: "student", text: "Why is (b) wrong?", beforeCommit: false }, { role: "tutor", text: "REPLY-AFTER", beforeCommit: false }],
+    });
+    const { user } = await shown(api);
+    await user.click(within(rowFor("A done question about")).getByRole("button"));
+    expect(await screen.findByText("You asked the chat before answering, which counts as help.")).toBeTruthy();
+    const region = screen.getByRole("region", { name: "Chat about this question" });
+    expect(screen.getByRole("main").contains(region)).toBe(true);
+    expect(within(region).getByText("REPLY-BEFORE")).toBeTruthy();
+    expect(within(region).queryByText(/Asking before you answer counts as help/)).toBeNull();
+    await user.type(within(region).getByLabelText("Your message"), "Why is (b) wrong?{Enter}");
+    expect(api.chat).toHaveBeenCalledWith(1, 7, "Why is (b) wrong?");
+    expect(await within(region).findByText("REPLY-AFTER")).toBeTruthy();
+    expect(within(region).getAllByRole("listitem")).toHaveLength(4);
+    expect(live()[0]!.textContent).toBe("The chat replied: REPLY-AFTER");
   });
 
   it("opening a done question shows it read-only with its stored feedback, and Back to questions returns", async () => {

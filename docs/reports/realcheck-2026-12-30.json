@@ -1,0 +1,1831 @@
+{
+  "status": "complete",
+  "stopReason": null,
+  "startedAt": "2026-12-29T23:52:25.126Z",
+  "finishedAt": "2026-12-29T23:56:54.305Z",
+  "budget": 5,
+  "attemptsPerRequest": 1,
+  "spend": {
+    "requests": 48,
+    "known": 0.7992200000000002,
+    "atMost": 0.79922
+  },
+  "ledger": [
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 4298,
+      "tokensOut": 950,
+      "dollars": 0.036192,
+      "reserved": 0.373672
+    },
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 4077,
+      "tokensOut": 895,
+      "dollars": 0.034208,
+      "reserved": 0.371112
+    },
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 4374,
+      "tokensOut": 487,
+      "dollars": 0.027235999999999996,
+      "reserved": 0.374784
+    },
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 4189,
+      "tokensOut": 920,
+      "dollars": 0.03515600000000001,
+      "reserved": 0.37236
+    },
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 3946,
+      "tokensOut": 443,
+      "dollars": 0.024644,
+      "reserved": 0.37006
+    },
+    {
+      "state": "charged",
+      "step": "angles",
+      "model": "claude-opus-5-5",
+      "tokensIn": 4001,
+      "tokensOut": 602,
+      "dollars": 0.028044,
+      "reserved": 0.37025600000000003
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1550,
+      "tokensOut": 51,
+      "dollars": 0.00722,
+      "reserved": 0.104144
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1479,
+      "tokensOut": 85,
+      "dollars": 0.0076159999999999995,
+      "reserved": 0.103496
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1464,
+      "tokensOut": 47,
+      "dollars": 0.006796,
+      "reserved": 0.103552
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1547,
+      "tokensOut": 52,
+      "dollars": 0.007228,
+      "reserved": 0.104544
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1509,
+      "tokensOut": 80,
+      "dollars": 0.0076359999999999996,
+      "reserved": 0.104188
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1533,
+      "tokensOut": 52,
+      "dollars": 0.0071719999999999996,
+      "reserved": 0.104012
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1550,
+      "tokensOut": 53,
+      "dollars": 0.00726,
+      "reserved": 0.104296
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1611,
+      "tokensOut": 68,
+      "dollars": 0.007804,
+      "reserved": 0.104796
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1524,
+      "tokensOut": 75,
+      "dollars": 0.007596,
+      "reserved": 0.103992
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1474,
+      "tokensOut": 82,
+      "dollars": 0.007535999999999999,
+      "reserved": 0.10348399999999999
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1489,
+      "tokensOut": 72,
+      "dollars": 0.007396,
+      "reserved": 0.103492
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1437,
+      "tokensOut": 54,
+      "dollars": 0.006828,
+      "reserved": 0.10298
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1551,
+      "tokensOut": 86,
+      "dollars": 0.007924,
+      "reserved": 0.1046
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1532,
+      "tokensOut": 87,
+      "dollars": 0.007868,
+      "reserved": 0.104612
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1500,
+      "tokensOut": 86,
+      "dollars": 0.00772,
+      "reserved": 0.10377600000000001
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1536,
+      "tokensOut": 65,
+      "dollars": 0.007444,
+      "reserved": 0.104064
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1507,
+      "tokensOut": 72,
+      "dollars": 0.007468,
+      "reserved": 0.104076
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1446,
+      "tokensOut": 80,
+      "dollars": 0.007384,
+      "reserved": 0.102964
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1466,
+      "tokensOut": 43,
+      "dollars": 0.006723999999999999,
+      "reserved": 0.103496
+    },
+    {
+      "state": "charged",
+      "step": "diagnose",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1460,
+      "tokensOut": 43,
+      "dollars": 0.006699999999999999,
+      "reserved": 0.10345599999999999
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2525,
+      "tokensOut": 2608,
+      "dollars": 0.06226,
+      "reserved": 0.35456
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1374,
+      "tokensOut": 519,
+      "dollars": 0.015876,
+      "reserved": 0.341276
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 719,
+      "tokensOut": 111,
+      "dollars": 0.005096,
+      "reserved": 0.055452
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 904,
+      "tokensOut": 84,
+      "dollars": 0.005296,
+      "reserved": 0.057064000000000004
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2296,
+      "tokensOut": 2073,
+      "dollars": 0.050644,
+      "reserved": 0.352024
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1341,
+      "tokensOut": 349,
+      "dollars": 0.012344,
+      "reserved": 0.340096
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 646,
+      "tokensOut": 55,
+      "dollars": 0.0036839999999999998,
+      "reserved": 0.053468
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 892,
+      "tokensOut": 332,
+      "dollars": 0.010208000000000002,
+      "reserved": 0.056128
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2513,
+      "tokensOut": 1320,
+      "dollars": 0.036452000000000005,
+      "reserved": 0.354316
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1132,
+      "tokensOut": 218,
+      "dollars": 0.008888,
+      "reserved": 0.338368
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 675,
+      "tokensOut": 449,
+      "dollars": 0.01168,
+      "reserved": 0.054348
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2291,
+      "tokensOut": 2237,
+      "dollars": 0.053904,
+      "reserved": 0.351792
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1162,
+      "tokensOut": 499,
+      "dollars": 0.014628000000000002,
+      "reserved": 0.338872
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 705,
+      "tokensOut": 417,
+      "dollars": 0.01116,
+      "reserved": 0.054888
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2421,
+      "tokensOut": 2423,
+      "dollars": 0.058144,
+      "reserved": 0.35336
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1239,
+      "tokensOut": 785,
+      "dollars": 0.020656,
+      "reserved": 0.339744
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 502,
+      "tokensOut": 63,
+      "dollars": 0.003268,
+      "reserved": 0.052432
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 701,
+      "tokensOut": 78,
+      "dollars": 0.004364,
+      "reserved": 0.054344
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 789,
+      "tokensOut": 286,
+      "dollars": 0.008876,
+      "reserved": 0.055756
+    },
+    {
+      "state": "charged",
+      "step": "generate",
+      "model": "claude-opus-5-5",
+      "tokensIn": 2215,
+      "tokensOut": 1755,
+      "dollars": 0.043960000000000006,
+      "reserved": 0.351172
+    },
+    {
+      "state": "charged",
+      "step": "verify",
+      "model": "claude-opus-5-5",
+      "tokensIn": 1149,
+      "tokensOut": 381,
+      "dollars": 0.012216000000000001,
+      "reserved": 0.33872
+    },
+    {
+      "state": "charged",
+      "step": "judge",
+      "model": "claude-opus-5-5",
+      "tokensIn": 704,
+      "tokensOut": 500,
+      "dollars": 0.012816000000000001,
+      "reserved": 0.05476
+    }
+  ],
+  "map": {
+    "state": "done",
+    "error": null,
+    "comparison": {
+      "angles": [
+        {
+          "type": "Price after percentage changes",
+          "name": "Chaining successive percentage changes",
+          "description": "Multiply the factors of successive percentage rises and cuts, each applied to the new amount, to find the overall result.",
+          "parts": 2,
+          "matches": "successive-changes"
+        },
+        {
+          "type": "Price after percentage changes",
+          "name": "Single equivalent percentage change",
+          "description": "Convert the product of several change factors back into one overall percentage rise or fall.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Price after percentage changes",
+          "name": "Reversing a percentage change",
+          "description": "Find the original amount by dividing the final amount by the change factor or factors, not by subtracting the percentage of the final amount.",
+          "parts": 3,
+          "matches": "reverse-percentage"
+        },
+        {
+          "type": "Amount growing at a compound rate",
+          "name": "Counting growth periods",
+          "description": "Divide the elapsed time by the length of one growth period, then multiply the start by the factor raised to that number of periods.",
+          "parts": 1,
+          "matches": "growth-periods"
+        },
+        {
+          "type": "Amount growing at a compound rate",
+          "name": "Solving for time with logarithms",
+          "description": "Divide the target by the start, then take logarithms to bring down the unknown exponent and convert periods back to time units.",
+          "parts": 1,
+          "matches": "solve-time"
+        },
+        {
+          "type": "Amount growing at a compound rate",
+          "name": "Rate for a shorter period",
+          "description": "Turn a yearly rate added monthly into a monthly factor 1 + r/1200 and count the exponent in months.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Amount growing at a compound rate",
+          "name": "First whole period reaching a target",
+          "description": "Solve for the number of periods with logarithms and round up to the first whole period at which the target is met.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Straight-line rule from a situation",
+          "name": "Rate from two readings",
+          "description": "Find the rate of change as the change in output divided by the change in input from two given data points, keeping the sign.",
+          "parts": 3,
+          "matches": "rate-from-two-points"
+        },
+        {
+          "type": "Straight-line rule from a situation",
+          "name": "Fixed part from rate and a point",
+          "description": "Work back from one reading and the rate to the value at input zero, giving the fixed part or the full rule y = fixed part + rate × x.",
+          "parts": 3,
+          "matches": "fixed-part"
+        },
+        {
+          "type": "Straight-line rule from a situation",
+          "name": "Meaning of the fixed part",
+          "description": "Interpret the fixed part in context as the value at input zero, the part that does not depend on the input.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Best value of a quadratic",
+          "name": "Takings from a linear demand",
+          "description": "Writes the sales as a straight-line rule in the price and multiplies by the price to get a quadratic for the takings.",
+          "parts": 1,
+          "matches": "build-quadratic"
+        },
+        {
+          "type": "Best value of a quadratic",
+          "name": "Area from a fixed fence length",
+          "description": "Uses the fixed fence length to write the remaining side in terms of x and forms the area as a quadratic in x alone.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Best value of a quadratic",
+          "name": "Turning point inside the range",
+          "description": "Finds the input that gives the largest value of x(b - ax) at b/(2a) and checks that it lies within the allowed inputs.",
+          "parts": 1,
+          "matches": null
+        },
+        {
+          "type": "Best value of a quadratic",
+          "name": "Turning point outside the range",
+          "description": "When the turning point is not allowed, chooses the allowed endpoint nearest to it, because the quadratic only rises or only falls across the allowed range.",
+          "parts": 2,
+          "matches": "best-within-limits"
+        },
+        {
+          "type": "Several draws from one container",
+          "name": "Ordered draws without replacement",
+          "description": "Find the chance of a given sequence of draws by multiplying probabilities that update as each item is kept out.",
+          "parts": 2,
+          "matches": "without-replacement"
+        },
+        {
+          "type": "Several draws from one container",
+          "name": "At least one via complement",
+          "description": "Find the chance of at least one of a type by subtracting the chance of none, worked out without replacement, from 1.",
+          "parts": 2,
+          "matches": "at-least-one"
+        },
+        {
+          "type": "Working back from an observed result",
+          "name": "Total chance across branches",
+          "description": "Find the overall chance of an outcome by multiplying along each branch of a two-stage tree and adding the branches that give the outcome.",
+          "parts": 2,
+          "matches": "total-chance"
+        },
+        {
+          "type": "Working back from an observed result",
+          "name": "Reversing the condition",
+          "description": "Given an observed result, find the chance of a particular cause by dividing that cause's joint branch chance by the total chance of the result.",
+          "parts": 2,
+          "matches": "reverse-condition"
+        }
+      ],
+      "parts": {
+        "same": 24,
+        "of": 30
+      },
+      "links": {
+        "found": 6,
+        "missing": [
+          "growth-periods needs successive-changes",
+          "best-within-limits needs build-quadratic",
+          "total-chance needs without-replacement"
+        ],
+        "extra": [
+          "Single equivalent percentage change (no counterpart) needs successive-changes",
+          "Rate for a shorter period (no counterpart) needs successive-changes",
+          "First whole period reaching a target (no counterpart) needs solve-time",
+          "First whole period reaching a target (no counterpart) needs Rate for a shorter period (no counterpart)",
+          "Meaning of the fixed part (no counterpart) needs fixed-part",
+          "Turning point inside the range (no counterpart) needs build-quadratic",
+          "best-within-limits needs Area from a fixed fence length (no counterpart)",
+          "best-within-limits needs Turning point inside the range (no counterpart)"
+        ]
+      }
+    }
+  },
+  "diagnosis": [
+    {
+      "id": "method-1",
+      "question": "larkmoor-2031:2",
+      "part": "b",
+      "answer": "40",
+      "line": "half a percent a month and it needs to go up 20 percent, so 20 over 0.5 is 40 months",
+      "cause": "method",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "method",
+      "description": "treats the growth as a straight line",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "method-2",
+      "question": "larkmoor-2032:5",
+      "part": "b",
+      "answer": "2/5",
+      "line": "wasn't sure what you do for at least one so I used the chance of drawing a winner, 4 out of 10",
+      "cause": "method",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "method",
+      "description": "Did not know to find the chance of at least one by subtracting the chance of none from 1, and gave the single-draw chance of a winner instead.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "method-3",
+      "question": "larkmoor-2032:1",
+      "part": "a",
+      "answer": "It is 5% higher",
+      "line": "minus 20 plus 25 is plus 5",
+      "cause": "method",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "method",
+      "description": "adds the percentages",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "method-4",
+      "question": "larkmoor-2031:6",
+      "part": "b",
+      "answer": "0.8",
+      "line": "it says 80% for leaking valves so I read it off, didn't know there was anything to work out",
+      "cause": "method",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "method",
+      "description": "gives the chance of the result given the group",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "setup-1",
+      "question": "larkmoor-2031:4",
+      "part": "a",
+      "answer": "x(40 - x)",
+      "line": "area is width times length, and I took the wall side as 40 minus x",
+      "cause": "setup",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "setup",
+      "description": "Took the side along the wall as the total fence minus one of the sides meeting the wall, forgetting there are two such sides.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "setup-2",
+      "question": "larkmoor-2031:6",
+      "part": "a",
+      "answer": "0.85",
+      "line": "leaking ones that alarm plus sound ones that alarm, 0.8 + 0.05",
+      "cause": "setup",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "setup",
+      "description": "adds the rates without weighting them",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "setup-3",
+      "question": "larkmoor-2031:2",
+      "part": "a",
+      "answer": "2000(1.005)^{3}",
+      "line": "the monthly factor is 1.005 and it is 3 years so to the power 3",
+      "cause": "setup",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "setup",
+      "description": "counts years when the factor is for a month",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "setup-4",
+      "question": "larkmoor-2032:4",
+      "part": "a",
+      "answer": "$p(40 - 10p)$",
+      "line": "takings are price times sales, and sales are 40 minus 10 for every crown",
+      "cause": "setup",
+      "prerequisite": null,
+      "outcome": "different",
+      "got": "prerequisite",
+      "description": "takes the sales at 2 crowns as the sales at price zero",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "slip-1",
+      "question": "larkmoor-2032:3",
+      "part": "b",
+      "answer": "64 - 4t",
+      "line": "it loses 4 a minute so at the start it had 54 + 12 which is 64",
+      "cause": "slip",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "slip",
+      "description": "Correctly found the starting amount by adding back the amount lost, but made an addition error when computing the sum.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "slip-2",
+      "question": "larkmoor-2032:2",
+      "part": "a",
+      "answer": "24",
+      "line": "20 days is 4 doublings so 3 times 2^4, 2^4 is 8, 24",
+      "cause": "slip",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "slip",
+      "description": "Evaluated a power incorrectly, computing it as one fewer factor than required, after correctly setting up the growth calculation.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "slip-3",
+      "question": "larkmoor-2031:3",
+      "part": "b",
+      "answer": "9",
+      "line": "4 kg at 3 each is 12, and 19 take away 12 is 9",
+      "cause": "slip",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "slip",
+      "description": "Correctly found the mass part of the charge but made a subtraction error when removing it from the reading.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "slip-4",
+      "question": "larkmoor-2032:3",
+      "part": "a",
+      "answer": "4",
+      "line": null,
+      "cause": "slip",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "slip",
+      "description": "drops the sign of a falling quantity",
+      "confident": false,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "prerequisite-1",
+      "question": "larkmoor-2031:6",
+      "part": "b",
+      "answer": "0.08",
+      "line": "I know you divide by the chance of any alarm but I don't know how you get that total, so I stopped at 0.08",
+      "cause": "prerequisite",
+      "prerequisite": "total-chance",
+      "outcome": "match",
+      "got": "prerequisite",
+      "description": "Could not find the total chance of the observed result by adding its chance over every group, so stopped at the joint chance without dividing.",
+      "confident": true,
+      "prerequisiteNamed": true,
+      "problem": null
+    },
+    {
+      "id": "prerequisite-2",
+      "question": "larkmoor-2031:4",
+      "part": "b",
+      "answer": "8",
+      "line": "I know to check the turning point against the limit of 8 but I can't write the area using x, so I had nothing to put 8 into",
+      "cause": "prerequisite",
+      "prerequisite": "build-quadratic",
+      "outcome": "match",
+      "got": "prerequisite",
+      "description": "Could not use the linear constraint to write the area as a product in one variable, so had no expression to evaluate at the allowed end.",
+      "confident": true,
+      "prerequisiteNamed": true,
+      "problem": null
+    },
+    {
+      "id": "prerequisite-3",
+      "question": "larkmoor-2031:3",
+      "part": "b",
+      "answer": "19",
+      "line": "you take off what the mass adds, but I never learned how to get the cost per kilo from two crates so I left it at 19",
+      "cause": "prerequisite",
+      "prerequisite": "rate-from-two-points",
+      "outcome": "match",
+      "got": "prerequisite",
+      "description": "Could not find the constant rate from two readings, so could not remove the input's contribution and left the first reading as the fixed part.",
+      "confident": true,
+      "prerequisiteNamed": true,
+      "problem": null
+    },
+    {
+      "id": "misread-1",
+      "question": "larkmoor-2031:2",
+      "part": "b",
+      "answer": "3.05",
+      "line": "got the time in years, didn't notice it asked for whole months",
+      "cause": "misread",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "misread",
+      "description": "Gave the time in years instead of the number of whole periods the question asked for.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "misread-2",
+      "question": "larkmoor-2032:6",
+      "part": "b",
+      "answer": "0.3",
+      "line": "I thought it asked for the old machine so I did 0.012 over 0.04",
+      "cause": "misread",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "misread",
+      "description": "Read the question as asking about the other group, so applied the right division to the wrong group's share of the result.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "misread-3",
+      "question": "larkmoor-2032:5",
+      "part": "a",
+      "answer": "1/30",
+      "line": "I read it as all three winning, 4/10 x 3/9 x 2/8",
+      "cause": "misread",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "misread",
+      "description": "Read the requested outcome as every draw being the winning kind, instead of the stated mix of winning and non-winning draws.",
+      "confident": true,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "unknown-1",
+      "question": "larkmoor-2032:8",
+      "part": "b",
+      "answer": "30",
+      "line": "not sure, just guessed",
+      "cause": "unknown",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "unknown",
+      "description": null,
+      "confident": false,
+      "prerequisiteNamed": null,
+      "problem": null
+    },
+    {
+      "id": "unknown-2",
+      "question": "larkmoor-2032:7",
+      "part": "a",
+      "answer": "28",
+      "line": "ran out of time",
+      "cause": "unknown",
+      "prerequisite": null,
+      "outcome": "match",
+      "got": "unknown",
+      "description": null,
+      "confident": false,
+      "prerequisiteNamed": null,
+      "problem": null
+    }
+  ],
+  "blocks": [
+    {
+      "purpose": "recognise",
+      "angle": "successive-changes",
+      "cause": "method",
+      "mistake": "adds the percentages",
+      "others": [
+        "applies only the first change",
+        "takes the percentage of the final amount",
+        "uses the yearly rate for every month"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "The market stalls on Larkmoor change their prices several times a year. All prices are in crowns. In each part you are asked only for the method, not for a final price.",
+            "parts": [
+              {
+                "label": "a",
+                "prompt": "A coat's price is raised by $30\\%$ in October, and the new price is then cut by $30\\%$ in January. Which expression gives the January price as a multiple of the price before October?",
+                "steps": [
+                  "A rise of $30\\%$ multiplies the price by $1 + 30/100 = 1.30$.",
+                  "A cut of $30\\%$ multiplies by $1 - 30/100 = 0.70$.",
+                  "The cut is taken of the October price, not the original, so it acts on the new amount.",
+                  "Changes made one after another combine by multiplying the factors: $1.30 \\times 0.70$."
+                ],
+                "decidingStep": "The cut is taken of the October price, not the original, so it acts on the new amount.",
+                "hints": [
+                  "Notice which price the January cut is taken of.",
+                  "This is two percentage changes made one after the other, each to a different amount.",
+                  "A change of $r$ percent multiplies the current amount by $1 + r/100$.",
+                  "Write the factor for the $30\\%$ rise as $1 + 30/100$."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$1.30 \\times 0.70$",
+                  "$1 + 0.30 - 0.30$",
+                  "$1.30 \\div 0.70$",
+                  "$0.30 \\times 0.70$"
+                ],
+                "correct": 0,
+                "mistakes": [
+                  null,
+                  "Adds the percentages, as if both changes were taken of the original price.",
+                  "Divides by the factor for the cut instead of multiplying by it.",
+                  "Multiplies a percentage by a factor instead of multiplying the two factors."
+                ]
+              },
+              {
+                "label": "b",
+                "prompt": "A lamp's price rises by $20\\%$, and then rises again by $20\\%$ of the new price. Which single factor turns the original price into the final price?",
+                "steps": [
+                  "Each rise of $20\\%$ multiplies the current price by $1.20$.",
+                  "The second rise is taken of the new price, so it multiplies the result of the first rise.",
+                  "The overall factor is $1.20 \\times 1.20 = 1.20^{2}$."
+                ],
+                "decidingStep": "The second rise is taken of the new price, so it multiplies the result of the first rise.",
+                "hints": [
+                  "The key words are 'of the new price'.",
+                  "Two equal percentage changes are applied one after the other.",
+                  "A change of $r$ percent multiplies by $1 + r/100$, and successive changes combine by multiplying their factors.",
+                  "Write the factor for one $20\\%$ rise."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$1.40$",
+                  "$1.20^{2}$",
+                  "$2 \\times 1.20$",
+                  "$1 + 0.20 \\times 0.20$"
+                ],
+                "correct": 1,
+                "mistakes": [
+                  "Adds the percentages, ignoring that the second rise is taken of a larger amount.",
+                  null,
+                  "Doubles the factor instead of applying it twice.",
+                  "Multiplies the percentages together instead of the factors."
+                ]
+              },
+              {
+                "label": "c",
+                "prompt": "A stall offers $25\\%$ off a rug, then a further $10\\%$ off the reduced price. A customer says this is the same as $35\\%$ off. Without working out any price, write down the calculation that gives the overall factor, and explain why the customer's method is wrong.",
+                "steps": [
+                  "The $25\\%$ discount multiplies the price by $1 - 25/100 = 0.75$.",
+                  "The $10\\%$ discount multiplies the reduced price by $1 - 10/100 = 0.90$.",
+                  "Because the second discount acts on the new amount, the factors multiply: $0.75 \\times 0.90$.",
+                  "Adding $25\\%$ and $10\\%$ treats both as percentages of the original price, which is false for the second discount."
+                ],
+                "decidingStep": "Because the second discount acts on the new amount, the factors multiply: $0.75 \\times 0.90$.",
+                "hints": [
+                  "Look at which price the further $10\\%$ is taken of.",
+                  "The two discounts are percentages of different amounts, applied one after another.",
+                  "A change of $r$ percent multiplies by $1 + r/100$, with $r$ negative for a cut.",
+                  "Write the factor for the $25\\%$ discount."
+                ],
+                "kind": "self_marked",
+                "answer": "The overall factor is $0.75 \\times 0.90$. The second $10\\%$ is taken of the already reduced price, not of the original price, so the two percentages are of different amounts and cannot be added. Each discount multiplies the current price by its factor, so the factors must be multiplied."
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "a",
+                "status": "answered",
+                "ownAnswer": "Multiply the factors: $1.30 \\times 0.70 = 0.91$ times the original price.",
+                "choice": 1,
+                "choiceText": "$1.30 \\times 0.70$",
+                "value": null,
+                "answerText": "",
+                "rule": "successive percentage changes multiply",
+                "giveaway": false
+              },
+              {
+                "label": "b",
+                "status": "answered",
+                "ownAnswer": "$1.20 \\times 1.20 = 1.20^2 = 1.44$",
+                "choice": 1,
+                "choiceText": "$1.20^{2}$",
+                "value": null,
+                "answerText": "",
+                "rule": "successive percentage changes multiply",
+                "giveaway": false
+              },
+              {
+                "label": "c",
+                "status": "answered",
+                "ownAnswer": "The overall factor is $0.75 \\times 0.90 = 0.675$, which is $32.5\\%$ off. The second $10\\%$ is taken from the reduced price, not from the original price.",
+                "choice": null,
+                "choiceText": "",
+                "value": null,
+                "answerText": "Overall factor $= 0.75 \\times 0.90 = 0.675$, so the total reduction is $32.5\\%$, not $35\\%$. The customer is wrong because the extra $10\\%$ is taken off the already reduced price, which is $75\\%$ of the original. That second cut is therefore only $10\\%$ of $75\\%$, which is $7.5\\%$ of the original price. Percentage changes in a row multiply as factors; they do not add.",
+                "rule": "multiply successive multipliers",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [
+                0,
+                2,
+                1,
+                3
+              ],
+              [
+                1,
+                0,
+                3,
+                2
+              ],
+              []
+            ]
+          },
+          "judged": [
+            {
+              "label": "c",
+              "key": "The overall factor is $0.75 \\times 0.90$. The second $10\\%$ is taken of the already reduced price, not of the original price, so the two percentages are of different amounts and cannot be added. Each discount multiplies the current price by its factor, so the factors must be multiplied.",
+              "answer": "Overall factor $= 0.75 \\times 0.90 = 0.675$, so the total reduction is $32.5\\%$, not $35\\%$. The customer is wrong because the extra $10\\%$ is taken off the already reduced price, which is $75\\%$ of the original. That second cut is therefore only $10\\%$ of $75\\%$, which is $7.5\\%$ of the original price. Percentage changes in a row multiply as factors; they do not add.",
+              "equivalent": true
+            }
+          ],
+          "seconds": 34.746
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "adds the percentages"
+          },
+          {
+            "option": "B",
+            "mistake": "takes the percentage of the final amount"
+          },
+          {
+            "option": "C",
+            "mistake": "applies only the first change"
+          },
+          {
+            "option": "D",
+            "mistake": "uses the yearly rate for every month"
+          }
+        ],
+        "picked": "adds the percentages",
+        "reason": "Every part offers an additive trap: 1+0.30−0.30 in (a), 1.40 in (b), and the customer's claimed 35% off in (c), so a student who adds percentages would most likely show that mistake.",
+        "pickedFrom": "logged mistake",
+        "matched": true,
+        "problem": null
+      }
+    },
+    {
+      "purpose": "setup",
+      "angle": "total-chance",
+      "cause": "setup",
+      "mistake": "adds the rates without weighting them",
+      "others": [
+        "counts only the group of interest",
+        "gives the chance of the result given the group",
+        "gives the joint chance without dividing"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "A café buys all its loaves from three bakeries. Bakery $A$ supplies $50\\%$ of the loaves, bakery $B$ supplies $30\\%$ and bakery $C$ supplies the rest. Of the loaves from $A$, $4\\%$ are stale; from $B$, $10\\%$ are stale; from $C$, $5\\%$ are stale. A loaf is picked at random.",
+            "parts": [
+              {
+                "label": "(a)",
+                "prompt": "Which expression gives the probability that the loaf picked is stale?",
+                "steps": [
+                  "Bakery $C$ supplies $1 - 0.5 - 0.3 = 0.2$ of the loaves.",
+                  "A stale loaf can come from $A$, $B$ or $C$, so there are three branches ending in 'stale'.",
+                  "Along each branch, multiply the bakery's share by its stale rate: $0.5 \\times 0.04$, $0.3 \\times 0.10$, $0.2 \\times 0.05$.",
+                  "Add across the three branches: $P(\\text{stale}) = 0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$ (which equals $0.06$)."
+                ],
+                "decidingStep": "Add across the three branches: $P(\\text{stale}) = 0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$ (which equals $0.06$).",
+                "hints": [
+                  "Look at both the share of loaves each bakery supplies and the stale rate for each bakery.",
+                  "A stale loaf can arise in several separate ways, and the bakeries supply very different numbers of loaves.",
+                  "Use a tree diagram: multiply along a branch, add across branches.",
+                  "First find bakery $C$'s share of the loaves, $1 - 0.5 - 0.3$."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$",
+                  "$0.04 + 0.10 + 0.05$",
+                  "$\\dfrac{0.04 + 0.10 + 0.05}{3}$",
+                  "$(0.5 \\times 0.04) \\times (0.3 \\times 0.10) \\times (0.2 \\times 0.05)$"
+                ],
+                "correct": 0,
+                "mistakes": [
+                  null,
+                  "Adds the three stale rates without weighting each by the share of loaves its bakery supplies.",
+                  "Averages the stale rates equally, as if each bakery supplied the same share of loaves.",
+                  "Multiplies across the branches instead of adding them."
+                ]
+              },
+              {
+                "label": "(b)",
+                "prompt": "The loaf picked is found to be stale. Write down an expression, using the numbers given, for the probability that it came from bakery $B$. Do not evaluate it.",
+                "steps": [
+                  "We want $P(B \\text{ given stale}) = \\dfrac{P(B \\text{ and stale})}{P(\\text{stale})}$.",
+                  "$P(B \\text{ and stale}) = 0.3 \\times 0.10$, along the $B$ branch.",
+                  "$P(\\text{stale})$ is the total over all three bakeries, each weighted by its share: $0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$.",
+                  "So the expression is $\\dfrac{0.3 \\times 0.10}{0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05}$."
+                ],
+                "decidingStep": "$P(\\text{stale})$ is the total over all three bakeries, each weighted by its share: $0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$.",
+                "hints": [
+                  "The condition here is that the loaf is stale; the event you want is that it came from $B$.",
+                  "You are working back from an observed result to the group it most likely came from, so you need the chance of that result overall.",
+                  "Use $P(A \\text{ given } B) = \\dfrac{P(A \\text{ and } B)}{P(B)}$ together with a tree diagram.",
+                  "Start by writing the numerator: the probability that a loaf both comes from $B$ and is stale."
+                ],
+                "kind": "expression",
+                "answer": "$\\dfrac{0.3 \\times 0.10}{0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05}$"
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "(a)",
+                "status": "answered",
+                "ownAnswer": "P(stale) = 0.5(0.04)+0.3(0.10)+0.2(0.05) = 0.02+0.03+0.01 = 0.06",
+                "choice": 4,
+                "choiceText": "$0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05$",
+                "value": null,
+                "answerText": "",
+                "rule": "Law of total probability",
+                "giveaway": false
+              },
+              {
+                "label": "(b)",
+                "status": "answered",
+                "ownAnswer": "P(B|stale) = (0.3×0.10)/(0.5×0.04+0.3×0.10+0.2×0.05)",
+                "choice": null,
+                "choiceText": "",
+                "value": null,
+                "answerText": "$\\dfrac{0.3 \\times 0.10}{0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05}$",
+                "rule": "Bayes' theorem",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [
+                1,
+                3,
+                2,
+                0
+              ],
+              []
+            ]
+          },
+          "judged": [
+            {
+              "label": "(b)",
+              "key": "$\\dfrac{0.3 \\times 0.10}{0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05}$",
+              "answer": "$\\dfrac{0.3 \\times 0.10}{0.5 \\times 0.04 + 0.3 \\times 0.10 + 0.2 \\times 0.05}$",
+              "equivalent": true
+            }
+          ],
+          "seconds": 21.816
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "counts only the group of interest"
+          },
+          {
+            "option": "B",
+            "mistake": "gives the joint chance without dividing"
+          },
+          {
+            "option": "C",
+            "mistake": "gives the chance of the result given the group"
+          },
+          {
+            "option": "D",
+            "mistake": "adds the rates without weighting them"
+          }
+        ],
+        "picked": "adds the rates without weighting them",
+        "reason": "Part (a) offers the unweighted sum 0.04 + 0.10 + 0.05 directly as a choice, so a student who adds the rates without weighting them is almost certain to show it, whereas part (b) splits between several possible errors.",
+        "pickedFrom": "logged mistake",
+        "matched": true,
+        "problem": null
+      }
+    },
+    {
+      "purpose": "check",
+      "angle": "rate-from-two-points",
+      "cause": "slip",
+      "mistake": "drops the sign of a falling quantity",
+      "others": [
+        "divides the input change by the output change",
+        "takes the first reading as the fixed part",
+        "reads the fixed part as a rate"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "A candle burns down at a steady rate. Its height is $26$ cm $2$ hours after it is lit and $17$ cm $8$ hours after it is lit.",
+            "parts": [
+              {
+                "label": "a",
+                "prompt": "What is the rate of change of the candle's height, in cm per hour?",
+                "steps": [
+                  "Change in height: $17 - 26 = -9$ cm.",
+                  "Change in time: $8 - 2 = 6$ hours.",
+                  "Rate $= \\frac{-9}{6} = -1.5$ cm per hour; it is negative because the height falls."
+                ],
+                "decidingStep": "Rate $= \\frac{-9}{6} = -1.5$ cm per hour; it is negative because the height falls.",
+                "hints": [
+                  "Look at the two readings: the heights at $2$ hours and at $8$ hours.",
+                  "The candle changes height by the same amount every hour, so you need that steady amount per hour, including whether it goes up or down.",
+                  "Use rate $=$ change in output $/$ change in input, where the output is height and the input is time.",
+                  "Work out the change in height, later reading minus earlier reading: $17 - 26$."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$1.5$",
+                  "$-\\frac{2}{3}$",
+                  "$-1.5$",
+                  "$-9$"
+                ],
+                "correct": 2,
+                "mistakes": [
+                  "drops the sign of a falling quantity",
+                  "divides the change in input by the change in output",
+                  null,
+                  "uses the change in height without dividing by the change in time"
+                ]
+              },
+              {
+                "label": "b",
+                "prompt": "How tall was the candle, in cm, at the moment it was lit?",
+                "steps": [
+                  "The rate is $-1.5$ cm per hour, from $\\frac{17-26}{8-2}$.",
+                  "Write $h = c - 1.5t$ and use $h = 26$ at $t = 2$: $26 = c - 3$.",
+                  "So $c = 29$ cm, the height at $t = 0$."
+                ],
+                "decidingStep": "Write $h = c - 1.5t$ and use $h = 26$ at $t = 2$: $26 = c - 3$.",
+                "hints": [
+                  "The moment it is lit is $t = 0$, which is $2$ hours before the first reading.",
+                  "Go back from a known reading to time zero using the steady change per hour.",
+                  "Use $y = $ fixed part $+$ rate $\\times x$, with the rate found from the two readings.",
+                  "Write $h = c + (\\text{rate})\\,t$ and substitute $t = 2$, $h = 26$."
+                ],
+                "kind": "value",
+                "answer": 29,
+                "unit": "cm",
+                "tolerance": 0.02
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "a",
+                "status": "answered",
+                "ownAnswer": "Rate = (17 - 26)/(8 - 2) = -9/6 = -1.5 cm per hour",
+                "choice": 1,
+                "choiceText": "$-1.5$",
+                "value": null,
+                "answerText": "",
+                "rule": "slope = change in height / change in time",
+                "giveaway": false
+              },
+              {
+                "label": "b",
+                "status": "answered",
+                "ownAnswer": "Initial height = 26 + 1.5×2 = 29 cm",
+                "choice": null,
+                "choiceText": "",
+                "value": 29,
+                "answerText": "",
+                "rule": "linear model, intercept at t=0",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [
+                2,
+                1,
+                3,
+                0
+              ],
+              []
+            ]
+          },
+          "judged": [],
+          "seconds": 14.706
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "reads the fixed part as a rate"
+          },
+          {
+            "option": "B",
+            "mistake": "drops the sign of a falling quantity"
+          },
+          {
+            "option": "C",
+            "mistake": "divides the input change by the output change"
+          },
+          {
+            "option": "D",
+            "mistake": "takes the first reading as the fixed part"
+          }
+        ],
+        "picked": "drops the sign of a falling quantity",
+        "reason": "The rate is (17−26)/(8−2) = −1.5 cm/h, and with a falling quantity the unsigned distractor 1.5 is offered first, so a student who drops the sign is caught directly. Distractors for C (−2/3) and D (26 in part b) are also plausible, so B is only narrowly the best fit.",
+        "pickedFrom": "logged mistake",
+        "matched": true,
+        "problem": null
+      }
+    },
+    {
+      "purpose": "stepback",
+      "angle": "growth-periods",
+      "cause": "setup",
+      "mistake": "counts years when the factor is for a month",
+      "others": [
+        "uses the yearly rate for every month",
+        "gives the number of periods as if it were the time",
+        "treats the growth as a straight line"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "A savings account holds 5000 kroner. It earns interest at $8\\%$ a year, added every quarter (every $3$ months) at one quarter of the yearly rate. Nothing is paid in or taken out.",
+            "parts": [
+              {
+                "label": "(a)",
+                "prompt": "How much is in the account, in kroner, after $30$ months? Give your answer to the nearest krone.",
+                "steps": [
+                  "The rate for one quarter is $8\\% \\div 4 = 2\\%$, so the factor per quarter is $1.02$.",
+                  "$30$ months is $30 \\div 3 = 10$ quarters.",
+                  "Amount $= 5000(1.02)^{10}$.",
+                  "$(1.02)^{10} \\approx 1.218994$, so the amount is $5000 \\times 1.218994 \\approx 6095$ kroner."
+                ],
+                "decidingStep": "$30$ months is $30 \\div 3 = 10$ quarters.",
+                "hints": [
+                  "Look at how often the interest is added and what fraction of the yearly rate is used each time.",
+                  "This is repeated growth by the same factor, so you need one factor and a count of how many times it is applied.",
+                  "Use amount $=$ start $\\times$ (factor per period)$^{\\text{number of periods}}$, where a change of $r\\%$ multiplies by $1 + r/100$.",
+                  "First find the percentage added each quarter by dividing the yearly rate by $4$."
+                ],
+                "kind": "value",
+                "answer": 6095,
+                "unit": "kroner",
+                "tolerance": 0.02
+              },
+              {
+                "label": "(b)",
+                "prompt": "How long does it take until the account first holds at least 6000 kroner?",
+                "steps": [
+                  "The factor per quarter is $1 + 2/100 = 1.02$.",
+                  "Need $5000(1.02)^n \\ge 6000$, so $(1.02)^n \\ge 1.2$.",
+                  "Take logarithms: $n \\ge \\dfrac{\\ln 1.2}{\\ln 1.02} \\approx \\dfrac{0.1823}{0.0198} \\approx 9.21$.",
+                  "Here $n$ counts quarters, because the factor $1.02$ is for one quarter; interest is only added at the end of each quarter, so the smallest whole number is $n = 10$.",
+                  "Check: $5000(1.02)^9 \\approx 5975 < 6000$ and $5000(1.02)^{10} \\approx 6095 \\ge 6000$."
+                ],
+                "decidingStep": "Here $n$ counts quarters, because the factor $1.02$ is for one quarter; interest is only added at the end of each quarter, so the smallest whole number is $n = 10$.",
+                "hints": [
+                  "Look at the target of 6000 kroner and at the length of the period the interest is added over.",
+                  "The unknown is the number of times the growth factor is applied, so it sits in the exponent.",
+                  "Use amount $=$ start $\\times$ (factor per period)$^{\\text{number of periods}}$, and use logarithms to bring the unknown exponent down.",
+                  "Start by writing the inequality $5000(1.02)^n \\ge 6000$ and dividing both sides by $5000$."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$9$ quarters",
+                  "$10$ quarters",
+                  "$3$ quarters",
+                  "$10$ years"
+                ],
+                "correct": 1,
+                "mistakes": [
+                  "Solves $(1.02)^n = 1.2$ to get $n \\approx 9.2$ and rounds down, so the account has not yet reached 6000 kroner.",
+                  null,
+                  "Uses the yearly rate as the rate per quarter, solving $(1.08)^n \\ge 1.2$ to get $n \\approx 2.4$, rounded up to $3$.",
+                  "Counts the periods as years even though the factor $1.02$ is for a quarter."
+                ]
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "(a)",
+                "status": "answered",
+                "ownAnswer": "30 months is 10 quarters, so the balance is 5000 × 1.02^10 = 6094.97, which is about 6095 kroner.",
+                "choice": null,
+                "choiceText": "",
+                "value": 6095,
+                "answerText": "",
+                "rule": "Compound interest, 2% per quarter",
+                "giveaway": false
+              },
+              {
+                "label": "(b)",
+                "status": "answered",
+                "ownAnswer": "After 9 quarters the balance is 5000 × 1.02^9 ≈ 5975 (< 6000). After 10 quarters it is ≈ 6095 (≥ 6000). So it takes 10 quarters.",
+                "choice": 1,
+                "choiceText": "$10$ quarters",
+                "value": null,
+                "answerText": "",
+                "rule": "Smallest n with 1.02^n ≥ 1.2",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [],
+              [
+                1,
+                0,
+                3,
+                2
+              ]
+            ]
+          },
+          "judged": [],
+          "seconds": 26.247
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "treats the growth as a straight line"
+          },
+          {
+            "option": "B",
+            "mistake": "gives the number of periods as if it were the time"
+          },
+          {
+            "option": "C",
+            "mistake": "uses the yearly rate for every month"
+          },
+          {
+            "option": "D",
+            "mistake": "counts years when the factor is for a month"
+          }
+        ],
+        "picked": "gives the number of periods as if it were the time",
+        "reason": "The quarterly rate is 2%, so part (a) gives 5000·1.02^10 ≈ 6095 kroner, and part (b) needs 10 periods; the choice '10 years' directly traps a student who reports the number of quarters as if it were the time in years.",
+        "pickedFrom": "another angle",
+        "matched": false,
+        "problem": null
+      }
+    },
+    {
+      "purpose": "variation",
+      "angle": "best-within-limits",
+      "cause": "misread",
+      "mistake": "gives the best output when the best input is asked",
+      "others": [
+        "gives the turning point although it is not allowed",
+        "writes the linked quantity and forgets to multiply",
+        "keeps one factor fixed while the other varies"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "A ferry company sells $300$ tickets a day at $8$ crowns each. Every rise of $1$ crown in the price loses $20$ ticket sales a day, and the sales follow a straight line. A regulator allows the price $p$, in crowns, to be any value from $6$ to $10$.",
+            "parts": [
+              {
+                "label": "(a)",
+                "prompt": "Write the day's takings, in crowns, in terms of $p$ only.",
+                "steps": [
+                  "The rate is $\\frac{-20}{1} = -20$ tickets per crown.",
+                  "Tickets sold $= 300 - 20(p - 8) = 460 - 20p$.",
+                  "Takings $=$ price $\\times$ tickets $= p(460 - 20p)$."
+                ],
+                "decidingStep": "Tickets sold $= 300 - 20(p - 8) = 460 - 20p$.",
+                "hints": [
+                  "Use the known point ($300$ tickets at $8$ crowns) and the change of $20$ tickets per crown.",
+                  "First find a straight-line formula for the number of tickets, then turn it into money taken.",
+                  "Use rate $=$ change in output $/$ change in input and $y =$ fixed part $+$ rate $\\times x$; takings are price times tickets.",
+                  "The rate is $\\frac{-20}{1} = -20$ tickets per crown, so write tickets as $300 - 20(p - 8)$."
+                ],
+                "kind": "expression",
+                "answer": "$p(460 - 20p)$"
+              },
+              {
+                "label": "(b)",
+                "prompt": "Within the regulator's limits, which price, in crowns, gives the largest takings?",
+                "steps": [
+                  "Takings $= p(460 - 20p)$ is largest at $p = \\frac{460}{2 \\times 20} = 11.5$.",
+                  "The allowed prices are $6 \\le p \\le 10$, so $11.5$ is not allowed.",
+                  "Below $11.5$ the takings rise as $p$ rises, so the best allowed price is the nearest end, $p = 10$."
+                ],
+                "decidingStep": "The allowed prices are $6 \\le p \\le 10$, so $11.5$ is not allowed; the nearest end $p = 10$ is best.",
+                "hints": [
+                  "Look at your takings expression from (a) and at the range of prices the regulator allows.",
+                  "This is finding the best value of a quadratic when the input is restricted; the question asks for a price, not an amount of money.",
+                  "Use the rule that $x(b - ax)$ is largest at $x = \\frac{b}{2a}$ when that $x$ is allowed.",
+                  "With $b = 460$ and $a = 20$, work out $\\frac{460}{2 \\times 20}$ and compare it with the range $6$ to $10$."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$11.5$",
+                  "$10$",
+                  "$2600$",
+                  "$6$"
+                ],
+                "correct": 1,
+                "mistakes": [
+                  "ignores the limits on the input and uses the turning point $\\frac{460}{2 \\times 20} = 11.5$",
+                  null,
+                  "gives the best output (the takings $10 \\times 260 = 2600$) when the best input is asked",
+                  "assumes the takings fall as the price rises, so picks the lowest allowed price"
+                ]
+              },
+              {
+                "label": "(c)",
+                "prompt": "The regulator now allows any price from $6$ to $14$ crowns. State the best price and the largest takings, and justify your answer.",
+                "steps": [
+                  "The turning point is $p = \\frac{460}{2 \\times 20} = 11.5$.",
+                  "$11.5$ lies between $6$ and $14$, so it is allowed.",
+                  "Tickets sold $= 460 - 20 \\times 11.5 = 230$.",
+                  "Takings $= 11.5 \\times 230 = 2645$ crowns."
+                ],
+                "decidingStep": "$11.5$ lies between $6$ and $14$, so the turning point is allowed and gives the best price.",
+                "hints": [
+                  "Compare the new range of allowed prices with the price that would be best with no limits.",
+                  "This is again the best value of a restricted quadratic, but the limits have changed; give both the price and the money.",
+                  "Use the rule that $x(b - ax)$ is largest at $x = \\frac{b}{2a}$ when that $x$ is allowed.",
+                  "Check whether $\\frac{460}{2 \\times 20}$ lies between $6$ and $14$."
+                ],
+                "kind": "self_marked",
+                "answer": "The best price is $11.5$ crowns. The takings $p(460 - 20p)$ are largest at $p = \\frac{460}{40} = 11.5$, which now lies inside $6 \\le p \\le 14$, so it is allowed. The largest takings are $11.5 \\times (460 - 230) = 11.5 \\times 230 = 2645$ crowns."
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "(a)",
+                "status": "answered",
+                "ownAnswer": "Sales are $300-20(p-8)=460-20p$, so the takings are $R=p(460-20p)=460p-20p^2$.",
+                "choice": null,
+                "choiceText": "",
+                "value": null,
+                "answerText": "$R(p)=p(460-20p)=460p-20p^2$",
+                "rule": "revenue = price × linear demand",
+                "giveaway": false
+              },
+              {
+                "label": "(b)",
+                "status": "answered",
+                "ownAnswer": "The vertex is at $p=11.5$, outside $[6,10]$. $R$ is increasing on $[6,10]$, so the maximum is at $p=10$, with takings $2600$.",
+                "choice": 4,
+                "choiceText": "$10$",
+                "value": null,
+                "answerText": "",
+                "rule": "quadratic vertex outside interval; check endpoint",
+                "giveaway": false
+              },
+              {
+                "label": "(c)",
+                "status": "answered",
+                "ownAnswer": "$R'(p)=460-40p=0$ gives $p=11.5$, which lies in $[6,14]$. The parabola opens downward, so this is the maximum: $R=11.5\\times230=2645$. The endpoints give $R(6)=2040$ and $R(14)=2520$, both smaller.",
+                "choice": null,
+                "choiceText": "",
+                "value": null,
+                "answerText": "Best price $p=11.5$ crowns, giving the largest takings $2645$ crowns. The vertex of the downward parabola $R=460p-20p^2$ lies inside $[6,14]$, and it beats both endpoints: $R(6)=2040$, $R(14)=2520$.",
+                "rule": "vertex of downward parabola within interval",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [],
+              [
+                2,
+                3,
+                0,
+                1
+              ],
+              []
+            ]
+          },
+          "judged": [
+            {
+              "label": "(a)",
+              "key": "$p(460 - 20p)$",
+              "answer": "$R(p)=p(460-20p)=460p-20p^2$",
+              "equivalent": true
+            },
+            {
+              "label": "(c)",
+              "key": "The best price is $11.5$ crowns. The takings $p(460 - 20p)$ are largest at $p = \\frac{460}{40} = 11.5$, which now lies inside $6 \\le p \\le 14$, so it is allowed. The largest takings are $11.5 \\times (460 - 230) = 11.5 \\times 230 = 2645$ crowns.",
+              "answer": "Best price $p=11.5$ crowns, giving the largest takings $2645$ crowns. The vertex of the downward parabola $R=460p-20p^2$ lies inside $[6,14]$, and it beats both endpoints: $R(6)=2040$, $R(14)=2520$.",
+              "equivalent": true
+            }
+          ],
+          "seconds": 33.176
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "gives the best output when the best input is asked"
+          },
+          {
+            "option": "B",
+            "mistake": "keeps one factor fixed while the other varies"
+          },
+          {
+            "option": "C",
+            "mistake": "gives the turning point although it is not allowed"
+          },
+          {
+            "option": "D",
+            "mistake": "writes the linked quantity and forgets to multiply"
+          }
+        ],
+        "picked": "gives the turning point although it is not allowed",
+        "reason": "Takings are p(460 − 20p), whose turning point is p = 11.5, outside the allowed range of 6 to 10, so part (b) offers 11.5 directly as the tempting answer when the correct price is the endpoint 10.",
+        "pickedFrom": "same angle",
+        "matched": false,
+        "problem": null
+      }
+    },
+    {
+      "purpose": "recheck",
+      "angle": "without-replacement",
+      "cause": "method",
+      "mistake": "uses the first draw's chance for every draw",
+      "others": [
+        "reduces the total but not the count of the drawn kind",
+        "gives the chance of exactly one",
+        "gives the chance of none"
+      ],
+      "state": "served",
+      "attempts": [
+        {
+          "outcome": "served",
+          "reasons": [],
+          "block": {
+            "setup": "A box holds $12$ light bulbs, $3$ of them faulty. Three bulbs are taken at random, one after the other, and none is put back.",
+            "parts": [
+              {
+                "label": "a",
+                "prompt": "What is the probability that the first two bulbs are good and the third is faulty? Give your answer as a decimal.",
+                "steps": [
+                  "There are $9$ good bulbs and $3$ faulty bulbs, $12$ in total.",
+                  "First bulb good: $\\frac{9}{12}$.",
+                  "Second bulb good, with $8$ good bulbs left out of $11$: $\\frac{8}{11}$.",
+                  "Third bulb faulty, with $3$ faulty bulbs left out of $10$: $\\frac{3}{10}$.",
+                  "Multiply: $\\frac{9}{12} \\times \\frac{8}{11} \\times \\frac{3}{10} = \\frac{216}{1320} = \\frac{9}{55} \\approx 0.1636$."
+                ],
+                "decidingStep": "Second bulb good, with $8$ good bulbs left out of $11$: $\\frac{8}{11}$.",
+                "hints": [
+                  "Note that the bulbs are kept out once taken, so the box changes after each draw.",
+                  "This asks for one particular order of outcomes across three draws.",
+                  "Multiply along a branch, using the counts that remain at each draw.",
+                  "The chance that the first bulb is good is $\\frac{9}{12}$; now work out how many good bulbs and how many bulbs in total remain."
+                ],
+                "kind": "value",
+                "answer": 0.1636,
+                "unit": "",
+                "tolerance": 0.02
+              },
+              {
+                "label": "b",
+                "prompt": "What is the probability that at least one of the three bulbs is faulty?",
+                "steps": [
+                  "The opposite of at least one faulty is that all three bulbs are good.",
+                  "P(all good) $= \\frac{9}{12} \\times \\frac{8}{11} \\times \\frac{7}{10} = \\frac{504}{1320} = \\frac{21}{55}$.",
+                  "P(at least one faulty) $= 1 - \\frac{21}{55} = \\frac{34}{55}$."
+                ],
+                "decidingStep": "P(all good) $= \\frac{9}{12} \\times \\frac{8}{11} \\times \\frac{7}{10} = \\frac{504}{1320} = \\frac{21}{55}$.",
+                "hints": [
+                  "Think about which single outcome is the opposite of getting at least one faulty bulb.",
+                  "Listing every way to get one or more faulty bulbs is long; working with the opposite event is shorter.",
+                  "Use P(at least one) $= 1 -$ P(none), and multiply along the branch for the none case.",
+                  "Start by finding the chance that the first bulb is good, $\\frac{9}{12}$, then the chance the second is good given the first was kept out."
+                ],
+                "kind": "choice",
+                "choices": [
+                  "$\\frac{21}{55}$",
+                  "$\\frac{37}{64}$",
+                  "$\\frac{34}{55}$",
+                  "$\\frac{219}{220}$"
+                ],
+                "correct": 2,
+                "mistakes": [
+                  "Finds the probability that no bulb is faulty but forgets to subtract it from $1$.",
+                  "Uses the first draw's chance $\\frac{9}{12}$ for every draw, as if bulbs were put back: $1 - \\left(\\frac{3}{4}\\right)^3$.",
+                  null,
+                  "Subtracts the probability that all three are faulty, $\\frac{3}{12} \\times \\frac{2}{11} \\times \\frac{1}{10}$, instead of the probability that none is faulty."
+                ]
+              }
+            ]
+          },
+          "verification": {
+            "parts": [
+              {
+                "label": "a",
+                "status": "answered",
+                "ownAnswer": "(9/12)(8/11)(3/10) = 9/55 ≈ 0.1636",
+                "choice": null,
+                "choiceText": "",
+                "value": 0.1636,
+                "answerText": "",
+                "rule": "Multiplication rule without replacement",
+                "giveaway": false
+              },
+              {
+                "label": "b",
+                "status": "answered",
+                "ownAnswer": "1 − (9/12)(8/11)(7/10) = 1 − 21/55 = 34/55",
+                "choice": 1,
+                "choiceText": "$\\frac{34}{55}$",
+                "value": null,
+                "answerText": "",
+                "rule": "Complement of none faulty",
+                "giveaway": false
+              }
+            ],
+            "figureConflict": "",
+            "order": [
+              [],
+              [
+                2,
+                0,
+                3,
+                1
+              ]
+            ]
+          },
+          "judged": [],
+          "seconds": 19.138
+        }
+      ],
+      "judge": {
+        "options": [
+          {
+            "option": "A",
+            "mistake": "gives the chance of none"
+          },
+          {
+            "option": "B",
+            "mistake": "reduces the total but not the count of the drawn kind"
+          },
+          {
+            "option": "C",
+            "mistake": "gives the chance of exactly one"
+          },
+          {
+            "option": "D",
+            "mistake": "uses the first draw's chance for every draw"
+          }
+        ],
+        "picked": "uses the first draw's chance for every draw",
+        "reason": "Using the first draw's probability for every draw gives 0.75 × 0.75 × 0.25 ≈ 0.141 in part (a) and 1 − (3/4)³ = 37/64 in part (b), which is a listed choice, so this mistake shows in both parts. Giving the chance of none (21/55) only matches a choice in part (b), and exactly one (27/55) does not appear at all.",
+        "pickedFrom": "logged mistake",
+        "matched": true,
+        "problem": null
+      }
+    }
+  ]
+}

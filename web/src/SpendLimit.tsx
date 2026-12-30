@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, type Api, type Spend } from "./api";
 
 /** Dollars to the cent: "$19.42". */
@@ -12,6 +12,8 @@ export function SpendLimit({ api, ceiling, onSaved }: { api: Api; ceiling: numbe
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  /** The field can be on the page twice: under the answers and in the chat. */
+  const id = useId();
 
   // The limit can arrive after the field is shown; it fills the field only while nothing has been typed.
   useEffect(() => {
@@ -35,16 +37,16 @@ export function SpendLimit({ api, ceiling, onSaved }: { api: Api; ceiling: numbe
 
   return (
     <form className="limit" onSubmit={(e) => void save(e)} noValidate>
-      <label className="alabel" htmlFor="spend-limit">Monthly limit ($)</label>
+      <label className="alabel" htmlFor={id}>Monthly limit ($)</label>
       <div className="limitrow">
         <input
-          ref={field} id="spend-limit" name="spend-limit" className="write limitfield" type="number" inputMode="decimal" min={1} max={500} step={0.01}
+          ref={field} id={id} name="spend-limit" className="write limitfield" type="number" inputMode="decimal" min={1} max={500} step={0.01}
           autoComplete="off" value={text} onChange={(e) => setText(e.currentTarget.value)}
-          aria-invalid={problem ? true : undefined} aria-describedby={problem ? "spend-limit-problem" : undefined}
+          aria-invalid={problem ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined}
         />
         <button type="submit" className="btn" aria-disabled={sending}>Save limit</button>
       </div>
-      {problem && <p className="problem" id="spend-limit-problem" role="alert">{problem}</p>}
+      {problem && <p className="problem" id={`${id}-problem`} role="alert">{problem}</p>}
     </form>
   );
 }

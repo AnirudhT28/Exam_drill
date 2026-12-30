@@ -64,4 +64,15 @@ describe("parseBlock", () => {
     const parts = (BLOCK_SCHEMA as any).properties.parts.items;
     expect(parts.required).toEqual(Object.keys(parts.properties));
   });
+
+  it("keeps a part's hint rungs, and a block stored before hints parses with none", () => {
+    const hints = ["look here", "what kind", "the rule", "first step"];
+    const withHints = parseBlock(reply([valuePart({ hints })]));
+    expect("block" in withHints && withHints.block.parts[0]!.hints).toEqual(hints);
+    const older = parseBlock(reply([valuePart()]));
+    expect("block" in older && "hints" in older.block.parts[0]!).toBe(false);
+    expect("block" in parseBlock(reply([valuePart({ hints: null })]))).toBe(true);
+    expect(parseBlock(reply([valuePart({ hints: "look here" })]))).toEqual({ problems: ["part 1: hints must be a list of texts"] });
+    expect((BLOCK_SCHEMA as any).properties.parts.items.required).toContain("hints");
+  });
 });

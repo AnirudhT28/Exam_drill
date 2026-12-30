@@ -62,4 +62,39 @@ describe("applyEvidence", () => {
     expect(run(5, [e("correct", 1, "stretch"), e("correct", 2, "stretch")]).level).toBe(5);
     expect(run(0, [e("miss", 1, "easy"), e("miss", 1, "easy")]).level).toBe(0);
   });
+
+  describe("hints", () => {
+    const h = (typeId: number, difficulty: StreakEntry["difficulty"] = "exam"): StreakEntry => ({ ...e("correct", typeId, difficulty), hint: true });
+
+    it("goes up on two correct blocks when one of them was answered with a hint, in either order", () => {
+      expect(run(2, [h(1), e("correct", 2)])).toEqual({ level: 3, streak: [] });
+      expect(run(2, [e("correct", 1), h(2)])).toEqual({ level: 3, streak: [] });
+    });
+    it("does not go up on two correct blocks that both used a hint, until one without a hint follows", () => {
+      expect(run(2, [h(1), h(2)]).level).toBe(2);
+      expect(run(2, [h(1), h(2), e("correct", 1)])).toEqual({ level: 3, streak: [] });
+      expect(run(2, [h(1), h(1)], true).level).toBe(2);
+      expect(run(2, [h(1), e("correct", 1)], true).level).toBe(3);
+    });
+    it("the block without a hint must pair with a block of another type", () => {
+      expect(run(2, [h(1), h(1), e("correct", 1)]).level).toBe(2);
+    });
+    it("moving to level 4 needs both without a hint", () => {
+      expect(run(3, [h(1), e("correct", 2)]).level).toBe(3);
+      expect(run(3, [e("correct", 1), h(2)]).level).toBe(3);
+      expect(run(3, [e("correct", 1), h(2), e("correct", 2)]).level).toBe(4);
+      expect(run(3, [e("correct", 1), h(2), e("correct", 1)]).level).toBe(3);
+      expect(run(3, [h(1), e("correct", 1), e("correct", 1)], true).level).toBe(4);
+    });
+    it("moving to level 5 needs only one without a hint", () => {
+      expect(run(4, [h(1, "stretch"), e("correct", 2, "stretch")]).level).toBe(5);
+    });
+    it("a correct block with a hint still ends a run of misses", () => {
+      expect(run(2, [e("miss"), h(1), e("miss")]).level).toBe(2);
+    });
+    it("an entry stored before hints counts as without a hint", () => {
+      const stored = JSON.parse('[{"evidence":"correct","typeId":1,"difficulty":"exam"}]') as StreakEntry[];
+      expect(applyEvidence({ level: 3, streak: stored }, e("correct", 2), { singleType: false }).level).toBe(4);
+    });
+  });
 });

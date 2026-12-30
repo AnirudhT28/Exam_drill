@@ -1,7 +1,9 @@
+import type { Purpose } from "../types.js";
 import type { Difficulty } from "./block.js";
 
-/** 0 to 1 easy, 2 to 3 exam, 4 to 5 stretch. */
-export function difficultyFor(level: number): Difficulty {
+/** 0 to 1 easy, 2 to 3 exam, 4 to 5 stretch. A recheck is always at the exam's own difficulty. */
+export function difficultyFor(level: number, purpose?: Purpose): Difficulty {
+  if (purpose === "recheck") return "exam";
   return level <= 1 ? "easy" : level <= 3 ? "exam" : "stretch";
 }
 
@@ -25,6 +27,13 @@ export function chooseTopic(topics: TopicState[], lastTopicId: number | null): n
     }
   }
   return best ? best.topicId : null;
+}
+
+/** The angle with the fewest questions written for it; the first of those that tie. */
+export function chooseAngle(angles: Array<{ angleId: number; uses: number }>): number {
+  const first = angles[0];
+  if (!first) throw new Error("no angles to choose from");
+  return angles.reduce((best, a) => (a.uses < best.uses ? a : best), first).angleId;
 }
 
 /** The type served least; ties by more references, then lower id. */

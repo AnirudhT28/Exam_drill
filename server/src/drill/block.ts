@@ -1,5 +1,10 @@
 export type Difficulty = "easy" | "exam" | "stretch";
-export type PartBase = { label: string; prompt: string; steps: string[]; decidingStep: string };
+/** How many hint rungs a part has: where to look, what kind of problem, the rule by name, the first step. */
+export const HINT_RUNGS = 4;
+/** The first rung that counts as help: from the rule's name on, the block was answered "with a hint". */
+export const HELP_RUNG = 3;
+/** `hints` is the part's hint rungs in order; absent on blocks stored before hints were written. */
+export type PartBase = { label: string; prompt: string; steps: string[]; decidingStep: string; hints?: string[] };
 /** `correct` is 0-based; `mistakes[i]` is null at the correct index. */
 export type ChoicePart = PartBase & { kind: "choice"; choices: string[]; correct: number; mistakes: Array<string | null> };
 /** `tolerance` is relative. */
@@ -24,6 +29,7 @@ const PART_PROPERTIES = {
   answer_text: { type: "string" },
   steps: { type: "array", items: { type: "string" } },
   deciding_step: { type: "string" },
+  hints: { type: "array", items: { type: "string" } },
 };
 
 /** The structured-output schema is flat: it cannot branch on kind. */
@@ -56,9 +62,12 @@ function parsePart(raw: unknown, at: string, problems: string[]): Part | null {
   if (!isText(raw.prompt)) bad("has an empty prompt");
   if (!isStrings(raw.steps) || raw.steps.filter((s) => s.trim() !== "").length === 0) bad("has no worked steps");
   if (!isText(raw.deciding_step)) bad("has no deciding step");
-  const base = {
+  // A block stored before hints were written has none; how many a new block must have is a check, not part of the form.
+  if (raw.hints != null && !isStrings(raw.hints)) bad("hints must be a list of texts");
+  const base: PartBase = {
     label: String(raw.label ?? ""), prompt: String(raw.prompt ?? ""),
     steps: isStrings(raw.steps) ? raw.steps : [], decidingStep: String(raw.deciding_step ?? ""),
+    ...(isStrings(raw.hints) ? { hints: raw.hints } : {}),
   };
 
   let part: Part | null = null;

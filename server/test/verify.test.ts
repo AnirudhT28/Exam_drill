@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ChoicePart, ExpressionPart, ValuePart } from "../src/drill/block.js";
-import { compareBlock, VERIFY_VERSION, verifyBlock, type Verification } from "../src/drill/verify.js";
+import { compareBlock, VERIFY_VERSION, verifyBlock, verifyRequest, type Verification } from "../src/drill/verify.js";
 import type { Ask } from "../src/llm/ask.js";
 import { FakeAskSeq } from "./fixtures.js";
 
@@ -35,6 +35,18 @@ describe("verifyBlock", () => {
     expect(fake.requests[0]!.step).toBe("verify");
     expect(fake.requests[0]!.courseId).toBe(3);
     expect(fake.requests[0]!.effort ?? "medium").toBe("medium");
+  });
+
+  it("sends no hint rung", async () => {
+    const fake = new FakeAskSeq([{ parts: [], figure_conflict: "" }]);
+    const hints = (label: string) => [1, 2, 3, 4].map((rung) => `HINT-${label}-${rung}`);
+    const b = block(choice({ hints: hints("a") }), value({ hints: hints("b") }), expr({ hints: hints("c") }));
+    const { request } = verifyRequest({ block: b, figurePath: null, seed: 1, courseId: 3 });
+    await verifyBlock({ block: b, figurePath: null, seed: 1, courseId: 3, ask: fake.ask });
+    for (const sent of [request, fake.requests[0]!]) {
+      expect(JSON.stringify(sent)).not.toContain("HINT-");
+      expect(JSON.stringify(sent).toLowerCase()).not.toContain("hint");
+    }
   });
 
   it("sends the figure image first when there is one", async () => {
