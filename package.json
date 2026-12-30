@@ -13,6 +13,7 @@
     "ceiling": "tsx server/src/cli.ts ceiling",
     "simulate": "tsx server/src/sim/simulate.ts",
     "realcheck": "tsx server/src/sim/realcheckMain.ts",
+    "demo": "tsx server/src/sim/demoMain.ts",
     "demo:seed": "tsx server/src/sim/demoSeed.ts",
     "dev": "vite web",
     "build:web": "vite build web"
