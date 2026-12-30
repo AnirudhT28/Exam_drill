@@ -264,6 +264,25 @@ describe("why a part was missed: reopening", () => {
   });
 });
 
+describe("why a part was missed: the mistake already named by the marking", () => {
+  const NAMED = "taking the normal component to be zero on the disc";
+  const found = (description: string) => why("b", { state: "done", line: "", cause: "method", confident: false, description });
+
+  it("is not said a second time under the part when the diagnosis gives the same words", () => {
+    show(withWhy({ parts: [found(` ${NAMED.toUpperCase()}. `)], unmarked: [] }));
+    const b = within(partOf("b"));
+    expect(b.getByText("This answer can come from:")).toBeTruthy();
+    expect(b.getByText("You did not see which method applies.")).toBeTruthy();
+    expect(b.queryByText(/^The mistake:/)).toBeNull();
+    expect(decline("b")).toBeTruthy();
+  });
+
+  it("is still followed by the diagnosis's own sentence when that says something else", () => {
+    show(withWhy({ parts: [found("dropped the sign of the normal")], unmarked: [] }));
+    expect(within(partOf("b")).getByText(/^The mistake:/).textContent).toBe("The mistake: dropped the sign of the normal");
+  });
+});
+
 describe("why a part was missed: that's not it", () => {
   const declined = (label: string) => why(label, { state: "declined", line: "", cause: "unknown", confident: false });
 

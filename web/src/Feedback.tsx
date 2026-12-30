@@ -247,7 +247,7 @@ function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, w
         {block.parts.map((part) => {
           const result = feedback.parts.find((r) => r.label === part.label);
           return result ? (
-            <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} why={<WhyPart label={part.label} why={diagnosis} />} />
+            <PartResult key={part.label} part={part} result={result} onSelfMark={onSelfMark} why={<WhyPart label={part.label} why={diagnosis} named={result.mistake} />} />
           ) : null;
         })}
       </ol>
@@ -275,8 +275,8 @@ function MarkedBlock({ block, feedback, onSelfMark, onNext, onReport, actions, w
       </div>
       {used.length > 0 && (
         <p className="quiet small actions-note" id={noteId}>
-          Next question uses the mistake named for {used.length === 1 ? "part" : "parts"} {letters(used)} to work out why you
-          missed {used.length === 1 ? "it" : "them"}, with every line left empty. This may cost money.
+          You left every line empty. Next question still works out why you missed {used.length === 1 ? "part" : "parts"} {letters(used)},
+          from the mistake named for your {used.length === 1 ? "answer" : "answers"}. This may cost money.
         </p>
       )}
     </>

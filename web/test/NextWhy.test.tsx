@@ -40,8 +40,8 @@ function later<T>() {
 const nextButton = () => screen.getByRole("button", { name: "Next question" });
 const lineOf = (label: string) => screen.getByRole<HTMLInputElement>("textbox", { name: `What did you do? (optional), part (${label})` });
 const findOut = () => screen.getByRole("button", { name: "Find out why" });
-const NOTE = "Next question uses the mistake named for part (b) to work out why you missed it, with every line left empty. This may cost money.";
-const note = () => screen.queryByText(/^Next question uses/);
+const NOTE = "You left every line empty. Next question still works out why you missed part (b), from the mistake named for your answer. This may cost money.";
+const note = () => screen.queryByText(/^You left every line empty/);
 const live = () => document.querySelector("[aria-live]")!;
 
 async function answer(user: User) {
@@ -116,7 +116,7 @@ describe("Next question after a miss with a named mistake", () => {
   it("names every such part and no other", async () => {
     const parts = ready.parts.map((p) => (p.label === "c" ? { ...p, right: false, mistake: "left out the factor $r$" } : p));
     await drill({ ...ready, parts, diagnosis: { parts: [why("b"), why("c"), why("d")], unmarked: [] } });
-    expect(note()!.textContent).toBe(NOTE.replace("part (b)", "parts (b) and (c)").replace("missed it", "missed them"));
+    expect(note()!.textContent).toBe(NOTE.replace("part (b)", "parts (b) and (c)").replace("your answer", "your answers"));
   });
 });
 

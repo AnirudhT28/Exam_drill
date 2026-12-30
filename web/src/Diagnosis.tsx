@@ -197,8 +197,17 @@ export function useDiagnosis(why: Why | undefined, questionId: number, stored: D
 }
 type State = ReturnType<typeof useDiagnosis>;
 
-/** Under one missed part: the field for what the student did, or, once it is sent, why the part was missed. */
-export function WhyPart({ label, why }: { label: string; why: State }) {
+/** Two sentences that say the same thing: alike but for case, spacing and a closing full stop. */
+const sameWords = (a: string, b: string) => {
+  const plain = (s: string) => s.trim().replace(/\s+/g, " ").replace(/\.$/, "").toLowerCase();
+  return plain(a) === plain(b);
+};
+
+/**
+ * Under one missed part: the field for what the student did, or, once it is sent, why the part was missed. `named` is the
+ * mistake the marking has already named for the chosen answer, just above: it is not said a second time.
+ */
+export function WhyPart({ label, why, named }: { label: string; why: State; named?: string | null }) {
   const id = useId();
   const part = why.view?.parts.find((p) => p.label === label);
   if (!part) return null;
@@ -224,7 +233,7 @@ export function WhyPart({ label, why }: { label: string; why: State }) {
           <>
             <p className="whyhead">{part.confident ? "What went wrong" : "What may have gone wrong"}</p>
             <p><MathText text={causeOf(part)} /></p>
-            {part.description && <p>The mistake: <MathText text={part.description} /></p>}
+            {part.description && !(named && sameWords(named, part.description)) && <p>The mistake: <MathText text={part.description} /></p>}
             <button
               type="button" className="quietlink" aria-disabled={busy} aria-label={`That’s not it, for part ${letter(label)}`}
               onClick={() => void why.decline(label)}
