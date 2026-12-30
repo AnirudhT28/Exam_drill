@@ -40,20 +40,17 @@ After checking an answer, you can describe how you approached each missed part a
 
 ### Try it on a made-up course
 
-No paper is needed to see the adaptive drill. This stores a small made-up course (3 topics, 12 angles) and its angle map, makes no model request and costs nothing:
+No paper is needed to see the adaptive drill:
 
 ```sh
-npm run demo:seed -- --data data/demo
-ANTHROPIC_API_KEY=<your key> npm start -- --port 5180 --data data/demo
+npm run demo
 ```
 
-Then open http://127.0.0.1:5180. The questions are written by the real model as you go, about 10 cents each, up to that directory's own spend limit.
+This stores a small made-up course (3 topics, 12 angles) in `data/demo`, builds the page, starts the drill at http://127.0.0.1:5180 and opens it in the browser. Ctrl-C stops it. Storing the course makes no model request and costs nothing. The questions are written by the real model as you go, roughly 10 cents each, up to a monthly limit of $5 that the command sets on a new demo directory; a limit you have set yourself is kept.
 
-A sign-in from the `ant` command works in place of a key, for about eight hours at a time:
+It needs a credential and looks for one in this order: `ANTHROPIC_API_KEY` in the environment, `ANTHROPIC_AUTH_TOKEN` in the environment, then a sign-in from the `ant` command (install it, run `ant auth login` once; a sign-in lasts about eight hours). With none of these it stops and says so.
 
-```sh
-ANTHROPIC_AUTH_TOKEN="$(ant auth print-credentials --access-token)" npm start -- --port 5180 --data data/demo
-```
+Options go after `--`: `npm run demo -- --port <1024-65535> --data <dir> --no-open`. `npm run demo:seed -- --data <dir>` only stores the course.
 
 ### Check the feature with made-up material
 
